@@ -1673,20 +1673,22 @@ fn ln(rot: String, valor: String, id: u16) -> Linha {
     Linha { rot, sub: String::new(), icone: None, ctls: if valor.is_empty() { Vec::new() } else { vec![(valor, id)] } }
 }
 
-/// (SF Symbol, glifo de reserva, nome, índice do painel) na ordem dos Ajustes do Safari
+/// (SF Symbols sem preenchimento, como na barra de ícones dos Ajustes do Safari do Mac)
 const PAINEIS: [(&str, &str, &str, u8); 12] = [
-    ("gearshape.fill", "\u{E713}", "General", 0),
-    ("square.grid.2x2", "\u{E8A9}", "Tabs", 1),
-    ("square.and.pencil", "\u{E70F}", "AutoFill", 8),
-    ("lock.fill", "\u{E8D7}", "Passwords", 9),
+    ("gearshape", "\u{E713}", "General", 0),
+    ("square.on.square", "\u{E8A9}", "Tabs", 1),
+    ("rectangle.and.pencil.and.ellipsis", "\u{E70F}", "AutoFill", 8),
+    ("key", "\u{E8D7}", "Passwords", 9),
     ("magnifyingglass", "\u{E721}", "Search", 2),
-    ("lock.shield.fill", "\u{EA18}", "Security", 10),
-    ("hand.raised.fill", "\u{E72E}", "Privacy", 3),
+    ("lock", "\u{EA18}", "Security", 10),
+    ("hand.raised", "\u{E72E}", "Privacy", 3),
     ("globe", "\u{E774}", "Websites", 11),
-    ("person.crop.circle", "\u{E77B}", "Profiles", 4),
-    ("rectangle.3.group", "\u{EA86}", "Extensions", 5),
-    ("icloud", "\u{E895}", "Sync", 6),
-    ("slider.horizontal.3", "\u{E90F}", "Advanced", 7),
+    ("person", "\u{E77B}", "Profiles", 4),
+    ("puzzlepiece.extension", "\u{EA86}", "Extensions", 5),
+    // no Safari do Mac a sincronização fica nos Ajustes do Sistema (iCloud); aqui o Safari é Chromium/WebView2,
+    // então este painel é a sincronização com o Chrome
+    ("arrow.trianglehead.2.clockwise.rotate.90", "\u{E895}", "Sync", 6),
+    ("gearshape.2", "\u{E90F}", "Advanced", 7),
 ];
 /// Título da janela/painel de Ajustes: nome do item selecionado (como no Safari do Mac)
 pub fn titulo_ajustes(painel: u8) -> String {
