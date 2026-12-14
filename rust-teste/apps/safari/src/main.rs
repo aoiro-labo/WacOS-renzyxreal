@@ -2227,6 +2227,12 @@ fn clique(x: f32, y: f32, direito: bool, duplo: bool) {
                 if k == 5 {
                     extensoes::listar();
                 }
+                if a().ajustes_janela {
+                    // o título da janela de Ajustes é o nome do painel escolhido (como no Safari do Mac)
+                    let titulo = ui::titulo_ajustes(k);
+                    let w_ = wz(&titulo);
+                    let _ = SetWindowTextW(a().hwnd, pc(&w_));
+                }
                 invalidar();
             }
             Acao::Extensao(i) => {
@@ -2788,6 +2794,12 @@ fn main() {
         a().vista = Vista::Ajustes;
         a().painel = arg_valor("--painel").and_then(|v| v.parse().ok()).unwrap_or(0);
         a().chrome_perfis = chrome::perfis();
+        // o título da janela é o nome do painel escolhido (como no Safari do Mac)
+        let titulo = ui::titulo_ajustes(a().painel);
+        let w_ = wz(&titulo);
+        unsafe {
+            let _ = SetWindowTextW(h, pc(&w_));
+        }
     } else {
     // as abas fixadas abrem em toda janela nova (menos na privada e nas fotos)
     if !a().privado && !app2d::modo_foto() {

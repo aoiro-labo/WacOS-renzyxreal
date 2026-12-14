@@ -289,6 +289,7 @@ pub fn fontes() {
         ("corpoR", f(13.0, n, T, None)),
         ("peq", f(11.0, n, L, None)),
         ("peqC", f(11.0, n, C, None)),
+        ("rotuloAjuste", f(11.0, sb, C, None)),
         ("lat", f(13.0, n, L, None)),
         ("latB", f(11.0, sb, L, None)),
         ("titulo", f(22.0, b, L, disp.as_deref())),
@@ -1672,21 +1673,26 @@ fn ln(rot: String, valor: String, id: u16) -> Linha {
     Linha { rot, sub: String::new(), icone: None, ctls: if valor.is_empty() { Vec::new() } else { vec![(valor, id)] } }
 }
 
-/// (ícone, nome, índice do painel) na ordem dos Ajustes do Safari
-const PAINEIS: [(&str, &str, u8); 12] = [
-    ("\u{E713}", "General", 0),
-    ("\u{E8A9}", "Tabs", 1),
-    ("\u{E70F}", "AutoFill", 8),
-    ("\u{E8D7}", "Passwords", 9),
-    ("\u{E721}", "Search", 2),
-    ("\u{EA18}", "Security", 10),
-    ("\u{E72E}", "Privacy", 3),
-    ("\u{E774}", "Websites", 11),
-    ("\u{E77B}", "Profiles", 4),
-    ("\u{EA86}", "Extensions", 5),
-    ("\u{E895}", "Sync", 6),
-    ("\u{E90F}", "Advanced", 7),
+/// (SF Symbol, glifo de reserva, nome, índice do painel) na ordem dos Ajustes do Safari
+const PAINEIS: [(&str, &str, &str, u8); 12] = [
+    ("gearshape.fill", "\u{E713}", "General", 0),
+    ("square.grid.2x2", "\u{E8A9}", "Tabs", 1),
+    ("square.and.pencil", "\u{E70F}", "AutoFill", 8),
+    ("lock.fill", "\u{E8D7}", "Passwords", 9),
+    ("magnifyingglass", "\u{E721}", "Search", 2),
+    ("lock.shield.fill", "\u{EA18}", "Security", 10),
+    ("hand.raised.fill", "\u{E72E}", "Privacy", 3),
+    ("globe", "\u{E774}", "Websites", 11),
+    ("person.crop.circle", "\u{E77B}", "Profiles", 4),
+    ("rectangle.3.group", "\u{EA86}", "Extensions", 5),
+    ("icloud", "\u{E895}", "Sync", 6),
+    ("slider.horizontal.3", "\u{E90F}", "Advanced", 7),
 ];
+/// Título da janela/painel de Ajustes: nome do item selecionado (como no Safari do Mac)
+pub fn titulo_ajustes(painel: u8) -> String {
+    let nome = PAINEIS.iter().find(|p| p.3 == painel).map(|p| p.2).unwrap_or("General");
+    t(nome)
+}
 
 fn ajustes(p: RectF) {
     let e = crate::escuro();
@@ -1695,20 +1701,33 @@ fn ajustes(p: RectF) {
     let n = PAINEIS.len() as f32;
     let bw = ((p.right - p.left - 24.0) / n).clamp(52.0, 74.0);
     let x_ini = (p.left + p.right) / 2.0 - n * bw / 2.0;
-    let topo = rf(p.left, p.top, p.right, p.top + 70.0);
-    fill(topo, mistura(fundo_pagina(), cor_barra(), 0.5), 0.0);
+    let topo = rf(p.left, p.top, p.right, p.top + 74.0);
+    fill(topo, mistura(fundo_pagina(), cor_barra(), 0.35), 0.0);
     fill(rf(p.left, topo.bottom - 0.5, p.right, topo.bottom), col(0.0, 0.0, 0.0, if e { 0.5 } else { 0.1 }), 0.0);
-    for (k, (g, rot, idx)) in PAINEIS.iter().enumerate() {
-        let b = rf(x_ini + k as f32 * bw, topo.top + 8.0, x_ini + (k as f32 + 1.0) * bw - 4.0, topo.bottom - 8.0);
+    let azul_ = azul();
+    for (k, (sym, gl, rot, idx)) in PAINEIS.iter().enumerate() {
+        let b = rf(x_ini + k as f32 * bw, topo.top + 6.0, x_ini + (k as f32 + 1.0) * bw - 4.0, topo.bottom - 6.0);
         let sel = a().painel == *idx;
         if sel {
-            fill(b, if e { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.07) }, 8.0);
+            fill(b, if e { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.07) }, 9.0);
         } else if quente(&b) {
-            fill(b, if e { col(1.0, 1.0, 1.0, 0.06) } else { col(0.0, 0.0, 0.0, 0.035) }, 8.0);
+            fill(b, if e { col(1.0, 1.0, 1.0, 0.055) } else { col(0.0, 0.0, 0.0, 0.03) }, 9.0);
         }
-        let c = if sel { azul() } else { cinza_c() };
-        glifo(g, "i16", rf(b.left, b.top + 2.0, b.right, b.top + 28.0), c);
-        text(&t(rot), tf("peqC"), rf(b.left - 4.0, b.top + 28.0, b.right + 4.0, b.bottom), if sel { azul() } else { texto_c() });
+        // ícones SF Symbols (como na barra de ícones dos Ajustes do Safari); glifo de reserva se o SVG faltar
+        let c_ic = azul_;
+        let cx = (b.left + b.right) / 2.0;
+        let ic = rf(cx - 12.0, b.top + 4.0, cx + 12.0, b.top + 28.0);
+        let desenhou = unsafe {
+            match rt().CreateSolidColorBrush(&c_ic, None) {
+                Ok(br) => comum::simbolo::draw(rt(), sym, ic, &br),
+                Err(_) => false,
+            }
+        };
+        if !desenhou {
+            glifo(gl, "i16", ic, c_ic);
+        }
+        let c_rot = if sel { azul_ } else { texto_c() };
+        text(&t(rot), if sel { tf("rotuloAjuste") } else { tf("peqC") }, rf(b.left, b.top + 30.0, b.right, b.bottom), c_rot);
         hit(b, Acao::PainelAjustes(*idx));
     }
     let corpo = rf(p.left, topo.bottom, p.right, p.bottom);
@@ -1717,7 +1736,7 @@ fn ajustes(p: RectF) {
     let x0 = (corpo.left + corpo.right) / 2.0 - w_ / 2.0;
     let mut y = corpo.top + 24.0 - a().rolagem;
     let y_ini = y;
-    let rad = if liquid() { 12.0 } else { 9.0 };
+    let rad = if liquid() { 12.0 } else { 10.0 };
     let caixa = |y: &mut f32, titulo: &str, linhas: &[Linha]| {
         if !titulo.is_empty() {
             text(titulo, tf("corpoB"), rf(x0 + 4.0, *y, x0 + w_, *y + 20.0), texto_c());
@@ -1733,7 +1752,8 @@ fn ajustes(p: RectF) {
             let lr = rf(c.left, ly, c.right, ly + alt(l));
             ly = lr.bottom;
             if k > 0 {
-                fill(rf(lr.left + 14.0, lr.top, lr.right - 14.0, lr.top + 0.5), col(0.0, 0.0, 0.0, if e { 0.4 } else { 0.08 }), 0.0);
+                let sep_l = lr.left + if l.icone.is_some() { 48.0 } else { 14.0 };
+                fill(rf(sep_l, lr.top, lr.right - 14.0, lr.top + 0.5), col(0.0, 0.0, 0.0, if e { 0.4 } else { 0.08 }), 0.0);
             }
             let mut tx = lr.left + 14.0;
             if let Some((chave, png)) = &l.icone {
@@ -1752,9 +1772,10 @@ fn ajustes(p: RectF) {
                     let on = valor == "1";
                     let sw = rf(cx - 38.0, ctl_t + 1.0, cx, ctl_t + 23.0);
                     let sr = (sw.bottom - sw.top) / 2.0;
-                    fill(sw, if on { azul() } else if e { rgb(80, 80, 84, 1.0) } else { rgb(225, 225, 228, 1.0) }, sr);
+                    fill(sw, if on { azul() } else if e { rgb(99, 99, 102, 1.0) } else { rgb(233, 233, 235, 1.0) }, sr);
                     let ccx = if on { sw.right - sr } else { sw.left + sr };
-                    circle(pt(ccx, (sw.top + sw.bottom) / 2.0), sr - 2.0, rgb(255, 255, 255, 1.0), true, 0.0);
+                    circle(pt(ccx, (sw.top + sw.bottom) / 2.0 + 0.6), sr - 1.5, col(0.0, 0.0, 0.0, 0.22), true, 0.0);
+                    circle(pt(ccx, (sw.top + sw.bottom) / 2.0), sr - 1.8, rgb(255, 255, 255, 1.0), true, 0.0);
                     hit(sw, Acao::Ajuste(*id));
                     cx = sw.left - 12.0;
                 } else {
@@ -1772,7 +1793,13 @@ fn ajustes(p: RectF) {
                         text(rot, tf("corpoC"), b, texto_c());
                     } else {
                         text(rot, tf("corpo"), rf(b.left + 10.0, b.top, b.right - 20.0, b.bottom), texto_c());
-                        chevron(rf(b.right - 20.0, b.top, b.right - 6.0, b.bottom), cinza_c(), 2, 0.6);
+                        // duplo chevron (cima/baixo) do botão de pop-up do macOS
+                        let cc = centro(&rf(b.right - 20.0, b.top, b.right - 6.0, b.bottom));
+                        let cch = cinza_c();
+                        linha(cc.x - 3.0, cc.y - 1.5, cc.x, cc.y - 4.0, cch, 1.3);
+                        linha(cc.x, cc.y - 4.0, cc.x + 3.0, cc.y - 1.5, cch, 1.3);
+                        linha(cc.x - 3.0, cc.y + 1.5, cc.x, cc.y + 4.0, cch, 1.3);
+                        linha(cc.x, cc.y + 4.0, cc.x + 3.0, cc.y + 1.5, cch, 1.3);
                     }
                     hit(b, Acao::Ajuste(*id));
                     cx = b.left - 8.0;
@@ -2592,9 +2619,9 @@ fn corpo() {
         let e = crate::escuro();
         fill(rf(0.0, 0.0, l.w, l.h), fundo_pagina(), 0.0);
         let topo = rf(0.0, 0.0, l.w, TITULO_AJUSTES);
-        fill(topo, mistura(fundo_pagina(), cor_barra(), 0.5), 0.0);
+        fill(topo, mistura(fundo_pagina(), cor_barra(), 0.35), 0.0);
         fill(rf(0.0, TITULO_AJUSTES - 0.5, l.w, TITULO_AJUSTES), col(0.0, 0.0, 0.0, if e { 0.5 } else { 0.1 }), 0.0);
-        text(&t("Safari Settings"), tf("tituloJanela"), rf(0.0, 0.0, l.w, TITULO_AJUSTES), texto_c());
+        text(&titulo_ajustes(a().painel), tf("tituloJanela"), rf(0.0, 0.0, l.w, TITULO_AJUSTES), texto_c());
         semaforos(19.0, 0.0);
         ajustes(rf(0.0, TITULO_AJUSTES, l.w, l.h));
         return;
