@@ -26,6 +26,8 @@ use crate::texto::t;
 use crate::{a, cmd, dados, tf, Acao, Secao, Tema, Vista};
 
 pub const BARRA: f32 = 52.0;
+/// altura da faixa de título da janela própria de Ajustes (bolinhas + nome)
+pub const TITULO_AJUSTES: f32 = 38.0;
 const LATERAL_W: f32 = 250.0;
 
 pub struct Layout {
@@ -105,6 +107,13 @@ fn tem_barra_abas() -> bool {
 }
 
 pub fn layout() -> Layout {
+    if a().ajustes_janela {
+        // janela própria de Ajustes: faixa de título em cima, painel de ajustes no resto
+        let sz = size();
+        let (w, h) = (sz.width, sz.height);
+        let vazio = rf(0.0, 0.0, 0.0, 0.0);
+        return Layout { w, h, lateral: vazio, barra: rf(0.0, 0.0, w, TITULO_AJUSTES), abas: vazio, favs: vazio, busca: vazio, loja: vazio, pagina: rf(0.0, TITULO_AJUSTES, w, h) };
+    }
     let mut l = layout_base();
     if crate::barra_oculta() {
         // tela cheia: a página ocupa tudo; a barra volta com o mouse no alto
@@ -270,6 +279,7 @@ pub fn fontes() {
         ("aba", f(12.0, n, C, None)),
         ("abaL", f(12.0, n, L, None)),
         ("abaB", f(12.0, m, C, None)),
+        ("tituloJanela", f(13.0, sb, C, None)),
         ("secao", f(20.0, b, L, disp.as_deref())),
         ("rotulo", f(12.0, n, C, None)),
         ("mono", f(30.0, m, C, disp.as_deref())),
@@ -2575,6 +2585,20 @@ pub fn pintar() {
 
 fn corpo() {
     a().hits.clear();
+    if a().ajustes_janela {
+        // janela própria de Ajustes (Safari > Ajustes… / Cmd+,): faixa de título com as bolinhas e o nome,
+        // e o painel de Ajustes (o mesmo desenho da página de Ajustes) no resto da janela
+        let l = layout();
+        let e = crate::escuro();
+        fill(rf(0.0, 0.0, l.w, l.h), fundo_pagina(), 0.0);
+        let topo = rf(0.0, 0.0, l.w, TITULO_AJUSTES);
+        fill(topo, mistura(fundo_pagina(), cor_barra(), 0.5), 0.0);
+        fill(rf(0.0, TITULO_AJUSTES - 0.5, l.w, TITULO_AJUSTES), col(0.0, 0.0, 0.0, if e { 0.5 } else { 0.1 }), 0.0);
+        text(&t("Safari Settings"), tf("tituloJanela"), rf(0.0, 0.0, l.w, TITULO_AJUSTES), texto_c());
+        semaforos(19.0, 0.0);
+        ajustes(rf(0.0, TITULO_AJUSTES, l.w, l.h));
+        return;
+    }
     // os cantos: fora da curva fica transparente (na janela o recorte já corta; na foto vira o canto de verdade)
     // Em Sequoia (DWM acrílico) o recorte e o fio são os do próprio DWM: nada de máscara D2D nem borda própria,
     // senão a curva de 10 pt do D2D briga com a curva do DWM e sobra folga/borda cortada no canto

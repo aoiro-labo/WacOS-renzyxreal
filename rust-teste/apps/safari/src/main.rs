@@ -170,6 +170,8 @@ pub struct App {
     /// a seção da barra lateral está aberta (clicar nela de novo recolhe)
     pub secao_aberta: bool,
     pub vista: Vista,
+    /// janela própria dos Ajustes do Safari (WacOSSafari.exe --janela-ajustes), sem abas nem WebView2
+    pub ajustes_janela: bool,
     pub busca: Option<Busca>,
     pub hits: Vec<(RectF, Acao)>,
     pub mouse: (f32, f32),
@@ -627,6 +629,37 @@ fn exec(js: &str) {
     }
 }
 
+fn achar_janela_ajustes() -> Option<HWND> {
+    unsafe extern "system" fn cb(h: HWND, l: LPARAM) -> BOOL {
+        let out = &mut *(l.0 as *mut Option<HWND>);
+        let pa = wz("WacOSSafariAjustes");
+        if !GetPropW(h, pc(&pa)).0.is_null() && IsWindowVisible(h).as_bool() {
+            *out = Some(h);
+            return FALSE;
+        }
+        TRUE
+    }
+    let mut out: Option<HWND> = None;
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut out as *mut _ as isize));
+    }
+    out
+}
+/// Safari > Ajustes… (Cmd+,): abre a janela própria de Ajustes (como no Mac), ou traz a que já está aberta
+fn abrir_ajustes_janela(painel: Option<u8>) {
+    if let Some(h) = achar_janela_ajustes() {
+        unsafe {
+            let _ = ShowWindow(h, SW_RESTORE);
+            let _ = SetForegroundWindow(h);
+        }
+        return;
+    }
+    let args = match painel {
+        Some(p) => format!("--janela-ajustes --painel {p}"),
+        None => "--janela-ajustes".to_string(),
+    };
+    abrir_janela(&args);
+}
 fn abrir_janela(args: &str) {
     let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     shell_open(&exe, Some(args));
@@ -634,6 +667,19 @@ fn abrir_janela(args: &str) {
 
 pub fn comando(c: u16) {
     use cmd::*;
+    if a().ajustes_janela {
+        // janela de Ajustes: só fechar (Cmd+W) e ampliar/restaurar; os demais comandos do Safari não se aplicam
+        match c {
+            FECHAR_ABA | FECHAR_JANELA => unsafe {
+                let _ = PostMessageW(a().hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+            },
+            AMPLIAR => unsafe {
+                let _ = ShowWindow(a().hwnd, if IsZoomed(a().hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
+            },
+            _ => {}
+        }
+        return;
+    }
     let atual = a().atual;
     match c {
         NOVA_JANELA => abrir_janela(&if a().perfil != "Personal" { format!("--perfil \"{}\"", a().perfil) } else { String::new() }),
@@ -694,12 +740,8 @@ pub fn comando(c: u16) {
         }
         LIMPAR_CACHE => web::limpar_cache(),
         IMPORTAR_CHROME | EXTENSOES => {
-            a().vista = Vista::Ajustes;
-            a().painel = if c == EXTENSOES { 5 } else { 4 };
-            a().chrome_perfis = chrome::perfis();
-            a().rolagem = 0.0;
-            posicionar();
-            invalidar();
+            // abre a janela de Ajustes já no painel certo (Perfis ou Extensões)
+            abrir_ajustes_janela(Some(if c == EXTENSOES { 5 } else { 4 }));
         }
         SINCRONIZAR => {
             // lê o Chrome numa thread (copiar o History e o SQLite levam tempo); o resultado volta por WM_WEB
@@ -999,12 +1041,8 @@ pub fn comando(c: u16) {
             nova_aba(Some("https://support.apple.com/guide/safari/welcome/mac"), true);
         }
         AJUSTES => {
-            a().chrome_perfis = chrome::perfis();
-            ui::animar("vista", 200);
-            a().vista = if a().vista == Vista::Ajustes { Vista::Pagina } else { Vista::Ajustes };
-            a().rolagem = 0.0;
-            posicionar();
-            invalidar();
+            // Safari > Ajustes… (Cmd+,): janela própria, como no Mac; a janela do navegador continua aberta
+            abrir_ajustes_janela(None);
         }
         PADRAO => padrao::tornar_padrao(),
         x if x == ui::cmd_destaques() => ui::mostrar_destaques(),
@@ -1217,6 +1255,10 @@ fn outras_janelas() -> Vec<(HWND, String, bool)> {
         let mut c = [0u16; 32];
         let n = GetClassNameW(h, &mut c);
         if String::from_utf16_lossy(&c[..n.max(0) as usize]) == "SafariJanela" && h != a().hwnd && IsWindowVisible(h).as_bool() {
+            let pa = wz("WacOSSafariAjustes");
+            if !GetPropW(h, pc(&pa)).0.is_null() {
+                return TRUE; // a janela de Ajustes não é uma janela de navegação
+            }
             let mut t_ = [0u16; 256];
             let k = GetWindowTextW(h, &mut t_);
             let p = wz("SafariPerfil");
@@ -2063,11 +2105,13 @@ fn criar_janela() -> Option<HWND> {
         let wk = mi.rcWork;
         let (ww, hh) = if app2d::modo_foto() {
             (arg_valor("--largura").and_then(|v| v.parse::<f32>().ok()).unwrap_or(1108.0), arg_valor("--altura").and_then(|v| v.parse::<f32>().ok()).unwrap_or(690.0))
+        } else if a().ajustes_janela {
+            (720.0f32.min((wk.right - wk.left) as f32 / k - 60.0), 620.0f32.min((wk.bottom - wk.top) as f32 / k - 40.0))
         } else {
             (1180.0f32.min((wk.right - wk.left) as f32 / k - 60.0), 800.0f32.min((wk.bottom - wk.top) as f32 / k - 40.0))
         };
         let (ww, hh) = ((ww * k) as i32, (hh * k) as i32);
-        let titulo = wz("Safari");
+        let titulo = if a().ajustes_janela { wz(&t("Safari Settings")) } else { wz("Safari") };
         let h = CreateWindowExW(
             WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP,
             pc(&cls),
@@ -2090,7 +2134,7 @@ fn criar_janela() -> Option<HWND> {
         let canto = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &canto as *const _ as _, 4);
         let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-        if !app2d::modo_foto() {
+        if !app2d::modo_foto() && !a().ajustes_janela {
             app2d::lembrar(h);
         }
         Some(h)
@@ -2565,7 +2609,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_QUERYENDSESSION => return LRESULT(1),
             WM_ENDSESSION if w_.0 != 0 => {
                 // o Windows vai desligar: todas as janelas guardam as abas (voltam juntas)
-                if !a().privado {
+                if !a().privado && !a().ajustes_janela {
                     let v: Vec<String> = a().abas.iter().filter(|t| !t.fixada && !t.inicio && !t.url.is_empty()).map(|t| t.url.clone()).collect();
                     dados::salvar_sessao_janela(std::process::id(), &v);
                     guardar_grupo_atual();
@@ -2593,7 +2637,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return LRESULT(1);
             }
             WM_DESTROY => {
-                if !a().privado && !app2d::modo_foto() {
+                if !a().privado && !app2d::modo_foto() && !a().ajustes_janela {
                     guardar_grupo_atual();
                     // a sessão: se ficaram outras janelas, esta foi fechada de propósito (não volta); se é a última,
                     // as abas dela ficam para a próxima abertura junto com as das que fecharam ao sair do Windows
@@ -2682,6 +2726,7 @@ fn main() {
         secao: Secao::Abas,
         secao_aberta: true,
         vista: Vista::Pagina,
+        ajustes_janela: tem_arg("--janela-ajustes"),
         busca: None,
         hits: Vec::new(),
         mouse: (-1.0, -1.0),
@@ -2728,7 +2773,22 @@ fn main() {
     let Some(h) = criar_janela() else { std::process::exit(1) };
     a().hwnd = h;
     marcar_janela();
+    if a().ajustes_janela {
+        unsafe {
+            let p = wz("WacOSSafariAjustes");
+            let _ = SetPropW(h, pc(&p), HANDLE(1 as *mut _));
+        }
+    }
     aplicar_cantos();
+    let url = urls.first().cloned();
+    if a().ajustes_janela {
+        // janela de Ajustes do Safari: uma aba vazia para os ajudantes que olham a aba atual não quebrarem;
+        // sem motor WebView2, sem abas fixadas e sem sessão
+        nova_aba(None, true);
+        a().vista = Vista::Ajustes;
+        a().painel = arg_valor("--painel").and_then(|v| v.parse().ok()).unwrap_or(0);
+        a().chrome_perfis = chrome::perfis();
+    } else {
     // as abas fixadas abrem em toda janela nova (menos na privada e nas fotos)
     if !a().privado && !app2d::modo_foto() {
         for u in dados::fixadas() {
@@ -2737,7 +2797,6 @@ fn main() {
             a().atual = i;
         }
     }
-    let url = urls.first().cloned();
     match &url {
         Some(u) => {
             // a 1ª URL na aba ativa; as outras em abas ao lado (o Windows manda uma por vez, os testes mandam várias)
@@ -2830,6 +2889,7 @@ fn main() {
         }
         _ => {}
     }
+    }
     // teste: importa um perfil do Chrome (a pasta dele) para o perfil desta janela
     if let Some(pc_) = arg_valor("--importar-chrome") {
         if let Some(c) = chrome::perfis().into_iter().find(|x| x.pasta == pc_) {
@@ -2849,10 +2909,12 @@ fn main() {
         }
     }
     reconstruir_menu();
-    if web::tem_runtime() {
-        web::iniciar();
-    } else {
-        a().erro_motor = true;
+    if !a().ajustes_janela {
+        if web::tem_runtime() {
+            web::iniciar();
+        } else {
+            a().erro_motor = true;
+        }
     }
     medir("antes de mostrar");
     app2d::show(h, SW_SHOWNORMAL);
