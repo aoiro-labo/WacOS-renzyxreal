@@ -14,6 +14,7 @@ use comum::ctxmenu::{self, Item};
 use comum::windows::Win32::Foundation::*;
 use comum::windows::Win32::Graphics::Direct2D::*;
 use comum::windows::Win32::Graphics::DirectWrite::*;
+use comum::windows::Win32::Graphics::Dwm::*;
 use comum::windows::Win32::Graphics::Gdi::*;
 use comum::windows::Win32::Graphics::Imaging::*;
 use comum::windows::Win32::System::Com::*;
@@ -1233,7 +1234,7 @@ fn lateral(l: &Layout) {
     if !vidro && GFX.get().is_some() {
         comum::tahoe::set_panel(a().hwnd, rf(0.0, 0.0, 0.0, 0.0), 0.0);
     }
-    if vidro {
+    if vidro && !sequoia_dwm() {
         // o painel de vidro de baixo (tahoe::frame) aparece pelo furo, no mesmo canto
         let rad = if liquid() { 18.0 } else { 0.0 };
         comum::tahoe::set_panel(a().hwnd, r, rad);
@@ -1254,6 +1255,10 @@ fn lateral(l: &Layout) {
     } else {
         if vidro {
             furar(r, 0.0);
+            if sequoia_dwm() && e {
+                // véu do Sequoia (mesmo do Finder: preto a 22 % no escuro; no claro, transparente)
+                fill(r, col(0.0, 0.0, 0.0, 0.22), 0.0);
+            }
         } else {
             fill(r, fundo_l, 0.0);
         }
@@ -2440,6 +2445,16 @@ static VIDRO_FALHOU: Global<bool> = Global::new(false);
 fn quer_vidro() -> bool {
     !app2d::modo_foto() && !*VIDRO_FALHOU.get()
 }
+/// Sequoia no Windows 11: o fundo da barra lateral é o acrílico do DWM (DWMSBT_TRANSIENTWINDOW), como no
+/// Finder/Ajustes; o DWM escurece no ativo e cai no fundo opaco quando inativo. Tahoe segue com o vidro da
+/// Composição (HostBackdropBrush + tint).
+pub fn sequoia_dwm() -> bool {
+    a().tema == Tema::Sequoia && comum::squircle::win11()
+}
+fn fundo_dwm(h: HWND, ligado: bool) {
+    let v = if ligado { 3i32 } else { 1i32 }; // DWMSBT_TRANSIENTWINDOW (acrílico) / DWMSBT_NONE
+    let _ = unsafe { DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(38), &v as *const _ as *const _, 4) };
+}
 /// o vidro de verdade na barra lateral: Tahoe e Sequoia (no Golden Gate ela é quase chapada)
 pub fn vidro_ativo() -> bool {
     GFX.get().is_some() && quer_vidro() && a().tema != Tema::Golden
@@ -2460,6 +2475,12 @@ pub fn vidro_tamanho() {
 pub fn vidro_tema() {
     let h = a().hwnd;
     if GFX.get().is_some() {
+        if sequoia_dwm() {
+            comum::tahoe::frame(h, false); // sem o vidro da Composição: o fundo é o acrílico do DWM
+            fundo_dwm(h, true);
+            comum::tahoe::set_panel(h, rf(0.0, 0.0, 0.0, 0.0), 0.0);
+            return;
+        }
         comum::tahoe::frame(h, true);
         comum::tahoe::size(h, crate::escuro(), false);
         if !vidro_ativo() {
@@ -2481,7 +2502,13 @@ pub fn pintar() {
     if quer_vidro() {
         let h = a().hwnd;
         if GFX.get().is_none() {
-            match comum::tahoe::Gfx::init(h) {
+            let sequoia = sequoia_dwm();
+            // Sequoia (DWM acrílico): a swap chain fica por baixo das janelas-filhas (o WebView2 aparece por cima);
+            // Tahoe mantém a swap chain por cima e o vidro da Composição por baixo.
+            // Sequoia (DWM acrílico): swap chain por baixo das janelas-filhas (o WebView2 aparece por cima);
+            // Tahoe mantém a swap chain por cima e o vidro da Composição por baixo.
+            let gfx = if sequoia { comum::tahoe::Gfx::init_below_children(h) } else { comum::tahoe::Gfx::init(h) };
+            match gfx {
                 Some(g) => {
                     *GFX.get() = Some(g);
                     // o quadro do DWM na janela inteira: senão a superfície do Windows aparecia numa coluna de 1 px
@@ -2489,8 +2516,12 @@ pub fn pintar() {
                     unsafe {
                         let _ = comum::windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea(h, &comum::windows::Win32::UI::Controls::MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 });
                     }
-                    comum::tahoe::frame(h, true);
-                    comum::tahoe::size(h, crate::escuro(), false);
+                    if sequoia {
+                        fundo_dwm(h, true);
+                    } else {
+                        comum::tahoe::frame(h, true);
+                        comum::tahoe::size(h, crate::escuro(), false);
+                    }
                     vidro_tamanho();
                 }
                 None => *VIDRO_FALHOU.get() = true,

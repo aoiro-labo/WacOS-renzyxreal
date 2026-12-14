@@ -1119,6 +1119,15 @@ pub fn aplicar_cantos() {
             let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &c as *const _ as _, 4);
             return;
         }
+        // Sequoia no Windows 11: cantos pelo DWM (com o quadro desligado/região o acrílico do sistema não aparece)
+        if ui::sequoia_dwm() {
+            let _ = SetWindowRgn(h, None, true);
+            let p = DWMNCRP_USEWINDOWSTYLE;
+            let _ = DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, &p as *const _ as _, 4);
+            let c = DWMWCP_ROUND;
+            let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &c as *const _ as _, 4);
+            return;
+        }
         // sem o quadro do DWM: senão ele ainda desenha a borda e o fundo do retângulo inteiro por fora do recorte
         let c = DWMWCP_DONOTROUND;
         let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &c as *const _ as _, 4);
@@ -2060,7 +2069,7 @@ fn criar_janela() -> Option<HWND> {
         let (ww, hh) = ((ww * k) as i32, (hh * k) as i32);
         let titulo = wz("Safari");
         let h = CreateWindowExW(
-            WS_EX_APPWINDOW,
+            WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP,
             pc(&cls),
             pc(&titulo),
             WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN,
@@ -2259,6 +2268,9 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_NCACTIVATE => {
                 a().ativo = w_.0 != 0;
                 invalidar();
+                // o DWM precisa ver o WM_NCACTIVATE para saber que a janela esta ativa (acrilico do sistema):
+                // sem o DefWindowProc o fundo fica sempre no fallback inativo
+                let _ = DefWindowProcW(h, m, w_, l);
                 return LRESULT(1);
             }
             WM_PAINT => return wm_paint(h, ui::pintar),
