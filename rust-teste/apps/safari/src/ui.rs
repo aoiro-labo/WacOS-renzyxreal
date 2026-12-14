@@ -2454,6 +2454,14 @@ pub fn sequoia_dwm() -> bool {
 pub fn fundo_dwm(h: HWND, ligado: bool) {
     let v: i32 = if ligado { 3 } else { 1 }; // DWMSBT_TRANSIENTWINDOW (acrílico) / DWMSBT_NONE
     unsafe {
+        if ligado {
+            // fio de 1 px do DWM na cor da janela (mesmo par do Finder). Em Sequoia os cantos são os do próprio DWM
+            // (o D2D não recorta nem desenha a borda), então o fio acompanha a curva dele sem folga
+            let e = crate::escuro();
+            let (r, g, b): (u32, u32, u32) = if e { (88, 88, 92) } else { (196, 196, 200) };
+            let cor: u32 = r | (g << 8) | (b << 16); // COLORREF 0x00BBGGRR
+            let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(34), &cor as *const _ as *const _, 4);
+        }
         let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(38), &v as *const _ as *const _, 4);
         if ligado && GetForegroundWindow() == h {
             // backdrop definido com a janela já ativa pode ficar preso no fallback inativo até o próximo
@@ -2568,7 +2576,9 @@ pub fn pintar() {
 fn corpo() {
     a().hits.clear();
     // os cantos: fora da curva fica transparente (na janela o recorte já corta; na foto vira o canto de verdade)
-    let cantos = com_cantos();
+    // Em Sequoia (DWM acrílico) o recorte e o fio são os do próprio DWM: nada de máscara D2D nem borda própria,
+    // senão a curva de 10 pt do D2D briga com a curva do DWM e sobra folga/borda cortada no canto
+    let cantos = com_cantos() && !sequoia_dwm();
     let mascara = if cantos {
         let l0 = layout();
         clear(col(0.0, 0.0, 0.0, 0.0));
