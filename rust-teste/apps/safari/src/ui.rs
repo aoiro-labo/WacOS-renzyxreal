@@ -2451,9 +2451,16 @@ fn quer_vidro() -> bool {
 pub fn sequoia_dwm() -> bool {
     a().tema == Tema::Sequoia && comum::squircle::win11()
 }
-fn fundo_dwm(h: HWND, ligado: bool) {
-    let v = if ligado { 3i32 } else { 1i32 }; // DWMSBT_TRANSIENTWINDOW (acrílico) / DWMSBT_NONE
-    let _ = unsafe { DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(38), &v as *const _ as *const _, 4) };
+pub fn fundo_dwm(h: HWND, ligado: bool) {
+    let v: i32 = if ligado { 3 } else { 1 }; // DWMSBT_TRANSIENTWINDOW (acrílico) / DWMSBT_NONE
+    unsafe {
+        let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(38), &v as *const _ as *const _, 4);
+        if ligado && GetForegroundWindow() == h {
+            // backdrop definido com a janela já ativa pode ficar preso no fallback inativo até o próximo
+            // WM_NCACTIVATE: avisa o DWM que a janela está ativa (mesma receita do TranslucentFlyouts)
+            let _ = DefWindowProcW(h, WM_NCACTIVATE, WPARAM(1), LPARAM(0));
+        }
+    }
 }
 /// o vidro de verdade na barra lateral: Tahoe e Sequoia (no Golden Gate ela é quase chapada)
 pub fn vidro_ativo() -> bool {
@@ -2477,6 +2484,13 @@ pub fn vidro_tema() {
     if GFX.get().is_some() {
         if sequoia_dwm() {
             comum::tahoe::frame(h, false); // sem o vidro da Composição: o fundo é o acrílico do DWM
+            unsafe {
+                // o frame(false) acima zera o canto para DEFAULT e o Tahoe pode ter deixado o HostBackdropBrush ligado
+                let off: i32 = 0; // DWMWA_USE_HOSTBACKDROPBRUSH
+                let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(17), &off as *const _ as *const _, 4);
+                let canto: i32 = 2; // DWMWCP_ROUND
+                let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(33), &canto as *const _ as *const _, 4);
+            }
             fundo_dwm(h, true);
             comum::tahoe::set_panel(h, rf(0.0, 0.0, 0.0, 0.0), 0.0);
             return;
@@ -2503,12 +2517,11 @@ pub fn pintar() {
         let h = a().hwnd;
         if GFX.get().is_none() {
             let sequoia = sequoia_dwm();
-            // Sequoia (DWM acrílico): a swap chain fica por baixo das janelas-filhas (o WebView2 aparece por cima);
-            // Tahoe mantém a swap chain por cima e o vidro da Composição por baixo.
-            // Sequoia (DWM acrílico): swap chain por baixo das janelas-filhas (o WebView2 aparece por cima);
-            // Tahoe mantém a swap chain por cima e o vidro da Composição por baixo.
-            let gfx = if sequoia { comum::tahoe::Gfx::init_below_children(h) } else { comum::tahoe::Gfx::init(h) };
-            match gfx {
+            // A swap chain fica sempre por cima das janelas-filhas: o Tahoe precisa dela acima para o vidro da
+            // Composição (que fica por baixo) aparecer pelo furo; o Sequoia usa o acrílico do DWM e abre um furo
+            // transparente na área da página viva do WebView2 (ver corpo()). Assim a troca de tema em tempo real
+            // funciona sem recriar a swap chain.
+            match comum::tahoe::Gfx::init(h) {
                 Some(g) => {
                     *GFX.get() = Some(g);
                     // o quadro do DWM na janela inteira: senão a superfície do Windows aparecia numa coluna de 1 px
@@ -2574,6 +2587,12 @@ fn corpo() {
         fill(rf(0.0, 0.0, l.w, l.h), fundo_pagina(), 0.0);
     } else {
         clear(fundo_pagina());
+    }
+    // Swap chain por cima das janelas-filhas: com a página viva do WebView2 na frente (não é a Página Inicial, não
+    // há sugestões/foto/erro), a área dela vira um furo transparente para o motor aparecer por baixo; o fundo
+    // opaco acima só existe para os casos desenhados pelo próprio Safari.
+    if quer_vidro() && GFX.get().is_some() && a().vista == Vista::Pagina && !a().cur().inicio && a().sugestoes.is_empty() && !a().erro_motor && !app2d::modo_foto() {
+        furar(l.pagina, 0.0);
     }
     let p = l.pagina;
     // área da página

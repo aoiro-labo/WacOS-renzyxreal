@@ -2271,6 +2271,10 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 // o DWM precisa ver o WM_NCACTIVATE para saber que a janela esta ativa (acrilico do sistema):
                 // sem o DefWindowProc o fundo fica sempre no fallback inativo
                 let _ = DefWindowProcW(h, m, w_, l);
+                if w_.0 != 0 && ui::sequoia_dwm() {
+                    // reaplica o acrílico depois que o DWM sabe que a janela ficou ativa
+                    ui::fundo_dwm(h, true);
+                }
                 return LRESULT(1);
             }
             WM_PAINT => return wm_paint(h, ui::pintar),
