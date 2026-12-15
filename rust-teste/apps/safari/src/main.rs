@@ -872,6 +872,7 @@ pub fn comando(c: u16) {
             ui::animar("lateral", 260);
             a().ajustes.barra_lateral = !a().ajustes.barra_lateral;
             dados::salvar_ajustes(&a().ajustes);
+            avisar_ajustes_mudou();
             posicionar();
             invalidar();
         }
@@ -935,18 +936,21 @@ pub fn comando(c: u16) {
         BARRA_FAVORITOS => {
             a().ajustes.barra_favoritos = !a().ajustes.barra_favoritos;
             dados::salvar_ajustes(&a().ajustes);
+            avisar_ajustes_mudou();
             posicionar();
             invalidar();
         }
         SEMPRE_ABAS => {
             a().ajustes.sempre_barra_abas = !a().ajustes.sempre_barra_abas;
             dados::salvar_ajustes(&a().ajustes);
+            avisar_ajustes_mudou();
             posicionar();
             invalidar();
         }
         LAYOUT_COMPACTO => {
             a().ajustes.layout = if a().ajustes.layout == "compacto" { "separado".into() } else { "compacto".into() };
             dados::salvar_ajustes(&a().ajustes);
+            avisar_ajustes_mudou();
             posicionar();
             invalidar();
         }
@@ -1438,6 +1442,32 @@ fn publicar_sites_abertos() {
     // primeira linha: carimbo de tempo (epoch) para a janela de Ajustes ignorar arquivos de janelas fechadas
     let conteudo = format!("#{}\n{}", dados::agora(), v.join("\n"));
     let _ = std::fs::write(&arq, conteudo);
+}
+
+/// avisa as outras janelas do Safari (outros processos) que ajustes.txt mudou
+pub fn avisar_ajustes_mudou() {
+    unsafe {
+        let m = comum::util::reg_msg("WacOSSafariAjustesMudou");
+        let _ = PostMessageW(comum::windows::Win32::UI::WindowsAndMessaging::HWND_BROADCAST, m, WPARAM(0), LPARAM(0));
+    }
+}
+
+/// recarrega ajustes.txt numa janela aberta e aplica o que muda o desenho/layout na hora
+/// (trocar Separado/Compacto nos Ajustes atualiza as janelas do navegador sem reabrir)
+fn aplicar_ajustes_externos() {
+    let novo = dados::ajustes();
+    let antes = a().ajustes.clone();
+    a().ajustes = novo;
+    if a().ajustes_janela {
+        invalidar();
+        return;
+    }
+    if antes.zoom != a().ajustes.zoom {
+        ui::aplicar_zoom_padrao(a().ajustes.zoom);
+    }
+    reconstruir_menu();
+    posicionar();
+    invalidar();
 }
 
 fn conferir_tema() {
@@ -2872,6 +2902,13 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     }
                 }
                 PostQuitMessage(0);
+                return LRESULT(0);
+            }
+        // ajustes do Safari gravados por outra janela (Ajustes ou navegador): aplica na hora
+            _ if m == comum::util::reg_msg("WacOSSafariAjustesMudou") => {
+                if !app2d::modo_foto() {
+                    aplicar_ajustes_externos();
+                }
                 return LRESULT(0);
             }
         // tema trocado nos Ajustes (comum::tema::avisar)

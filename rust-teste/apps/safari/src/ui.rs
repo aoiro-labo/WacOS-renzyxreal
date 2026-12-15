@@ -2301,7 +2301,7 @@ fn aplicar_zoom_dominio(dom: &str, z: f64) {
         }
     }
 }
-fn aplicar_zoom_padrao(z: f64) {
+pub fn aplicar_zoom_padrao(z: f64) {
     aplicar_zoom_dominio("", z);
 }
 
@@ -5260,6 +5260,8 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
         _ => {}
     }
     dados::salvar_ajustes(&a().ajustes);
+    // avisa as janelas do navegador (outro processo) para aplicarem os ajustes na hora
+    crate::avisar_ajustes_mudou();
     crate::reconstruir_menu();
     crate::posicionar();
     crate::invalidar();
@@ -6117,6 +6119,7 @@ pub fn home_edit_fechar(tecla: i32) {
         };
         a().ajustes.homepage = u;
         dados::salvar_ajustes(&a().ajustes);
+        crate::avisar_ajustes_mudou();
     }
     crate::invalidar();
 }
