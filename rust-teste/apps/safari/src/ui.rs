@@ -540,9 +540,17 @@ fn icone_lupa(r: RectF, c: Cor) {
 }
 
 fn semaforos(cy: f32, x0: f32) {
+    let (raio, passo, x1) = if liquid() { (7.0, 23.0, 25.75) } else { (6.0, 20.0, 20.0) };
+    semaforos_dim(cy, x0, raio, passo, x1);
+}
+/// Na janela de Ajustes do Safari as bolinhas seguem o padrao dos apps do WacOS (Ajustes/Finder) e do mock
+/// do Sequoia: 14 pt de diametro e 23 pt entre centros.
+fn semaforos_ajustes(cy: f32) {
+    semaforos_dim(cy, 0.0, 7.0, 23.0, 20.0);
+}
+fn semaforos_dim(cy: f32, x0: f32, raio: f32, passo: f32, x1: f32) {
     let e = crate::escuro();
     let golden = a().tema == Tema::Golden;
-    let (raio, passo, x1) = if liquid() { (7.0, 23.0, 25.75) } else { (6.0, 20.0, 20.0) };
     let aceso = a().ativo || a().luzes;
     let cores = semaforo::pick([rgb(255, 95, 87, 1.0), rgb(254, 188, 46, 1.0), rgb(40, 200, 64, 1.0)], semaforo::Kind::Fill);
     for (i, c) in cores.into_iter().enumerate() {
@@ -1854,18 +1862,15 @@ fn ajustes(p: RectF) {
         let marca = |cb: RectF| {
             // caixa de seleção no estilo do Finder do WacOS (cor de destaque, canto 4,5, visto branco em polilinha)
             fill(cb, aj_azul(), 4.5);
-            let (s_, l_, k_) = (cb.left, cb.top, (cb.right - cb.left) / 18.0);
-            linha(s_ + 4.2 * k_, l_ + 9.3 * k_, s_ + 7.4 * k_, l_ + 12.6 * k_, rgb(255, 255, 255, 1.0), 2.0 * k_);
-            linha(s_ + 7.4 * k_, l_ + 12.6 * k_, s_ + 13.8 * k_, l_ + 5.6 * k_, rgb(255, 255, 255, 1.0), 2.0 * k_);
+            // mesmo visto do checkbox do Finder (14 pt) escalado para a caixa de 18 pt do Safari
+            let (s_, l_, k_) = (cb.left, cb.top, (cb.right - cb.left) / 14.0);
+            linha(s_ + 3.5 * k_, l_ + 7.0 * k_, s_ + 6.0 * k_, l_ + 10.0 * k_, rgb(255, 255, 255, 1.0), 1.6 * k_);
+            linha(s_ + 6.0 * k_, l_ + 10.0 * k_, s_ + 10.5 * k_, l_ + 3.5 * k_, rgb(255, 255, 255, 1.0), 1.6 * k_);
         };
         let vazia = |cb: RectF| {
-            if e {
-                fill(cb, col(1.0, 1.0, 1.0, 0.17), 4.5);
-                stroke_rect(cb, col(1.0, 1.0, 1.0, 0.25), 4.5, 0.8);
-            } else {
-                fill(cb, rgb(255, 255, 255, 1.0), 4.5);
-                stroke_rect(cb, col(0.0, 0.0, 0.0, 0.2), 4.5, 1.0);
-            }
+            // caixa vazia como no Finder: fundo translucido no escuro, branco no claro, aro de 1 pt por dentro
+            fill(cb, if e { col(1.0, 1.0, 1.0, 0.12) } else { rgb(255, 255, 255, 1.0) }, 4.5);
+            stroke_rect(inflate(cb, -0.5), if e { col(1.0, 1.0, 1.0, 0.22) } else { col(0.0, 0.0, 0.0, 0.22) }, 4.0, 1.0);
         };
         for l in linhas {
             let so_bool = l.ctls.len() == 1 && (l.ctls[0].0 == "0" || l.ctls[0].0 == "1");
@@ -2806,7 +2811,7 @@ fn corpo() {
         fill(topo, aj_barra(), 0.0);
         fill(rf(0.0, TITULO_AJUSTES - 0.5, l.w, TITULO_AJUSTES), col(0.0, 0.0, 0.0, if e { 0.45 } else { 0.1 }), 0.0);
         text(&titulo_ajustes(a().painel), tf("tituloJanela"), rf(0.0, 0.0, l.w, TITULO_AJUSTES), aj_texto());
-        semaforos(17.0, 0.0);
+        semaforos_ajustes(17.0);
         ajustes(rf(0.0, TITULO_AJUSTES, l.w, l.h));
         return;
     }
