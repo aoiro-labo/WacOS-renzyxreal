@@ -1711,23 +1711,26 @@ pub fn titulo_ajustes(painel: u8) -> String {
     t(nome)
 }
 
-fn aj_quente() -> bool {
-    a().tema == Tema::Sequoia && crate::escuro()
-}
+/// Cores da janela de Ajustes: seguem o tema e a aparencia do WacOS (claro/escuro, Sequoia/Tahoe/Golden,
+/// tinta do papel de parede no Tahoe e cor de destaque de Ajustes > Aparencia).
 fn aj_fundo() -> Cor {
-    if aj_quente() { rgb(46, 36, 34, 1.0) } else { fundo_pagina() }
+    let base = fundo_pagina();
+    if a().tema == Tema::Tahoe { tinted(base) } else { base }
 }
 fn aj_barra() -> Cor {
-    if aj_quente() { rgb(55, 48, 47, 1.0) } else { mistura(fundo_pagina(), cor_barra_base(), 0.35) }
+    mistura(aj_fundo(), cor_barra_base(), 0.35)
 }
 fn aj_texto() -> Cor {
-    if aj_quente() { rgb(235, 232, 232, 1.0) } else { texto_c() }
+    texto_c()
 }
 fn aj_cinza() -> Cor {
-    if aj_quente() { rgb(176, 168, 166, 1.0) } else { cinza_c() }
+    cinza_c()
 }
 fn aj_azul() -> Cor {
-    if aj_quente() { rgb(70, 125, 252, 1.0) } else { azul() }
+    match comum::ajustes::destaque_rgb() {
+        Some((r, g, b)) => col(r, g, b, 1.0),
+        None => azul(),
+    }
 }
 /// Caixa de desenho de cada símbolo SF na barra de ícones, medida na captura do Safari (janela de 1040):
 /// símbolos largos (AutoFill, Extensões, Sincronizar, Avançado) são mais largos que 28 px, a chave é mais alta
@@ -1749,7 +1752,6 @@ fn icone_painel(sym: &str) -> (f32, f32) {
 
 fn ajustes(p: RectF) {
     let e = crate::escuro();
-    let seq = aj_quente();
     fill(p, aj_fundo(), 0.0);
     // as abas no alto (barra de ícones da janela de Ajustes do Safari)
     let n = PAINEIS.len() as f32;
@@ -1763,7 +1765,7 @@ fn ajustes(p: RectF) {
         let b = rf(x_ini + k as f32 * bw, topo.top + 6.0, x_ini + (k as f32 + 1.0) * bw - 4.0, topo.bottom - 6.0);
         let sel = a().painel == *idx;
         if sel {
-            fill(b, if seq { rgb(70, 63, 62, 1.0) } else if e { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.07) }, 9.0);
+            fill(b, if e { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.07) }, 9.0);
         } else if quente(&b) {
             fill(b, if e { col(1.0, 1.0, 1.0, 0.055) } else { col(0.0, 0.0, 0.0, 0.03) }, 9.0);
         }
@@ -1771,8 +1773,6 @@ fn ajustes(p: RectF) {
         // no cinza claro; glifo de reserva se o SVG faltar
         let c_ic = if sel {
             azul_
-        } else if seq {
-            rgb(208, 203, 201, 1.0)
         } else if e {
             rgb(205, 205, 210, 1.0)
         } else {
@@ -1794,8 +1794,6 @@ fn ajustes(p: RectF) {
         }
         let c_rot = if sel {
             azul_
-        } else if seq {
-            rgb(205, 200, 198, 1.0)
         } else if e {
             rgb(200, 200, 205, 1.0)
         } else {
@@ -1834,14 +1832,10 @@ fn ajustes(p: RectF) {
             *y += 2.0;
         }
         let botao = |b: RectF, rot: &str, id: u16, cheio: bool| {
-            if seq {
-                // botão do Safari no escuro (medido na captura): corpo cinza-quente, fio claro em cima e escuro embaixo
-                fill(b, rgb(98, 91, 89, 1.0), 6.0);
-                fill(rf(b.left + 5.0, b.top + 0.5, b.right - 5.0, b.top + 1.5), rgb(130, 124, 122, 1.0), 0.0);
-                fill(rf(b.left + 5.0, b.bottom - 1.5, b.right - 5.0, b.bottom - 0.5), rgb(78, 71, 70, 1.0), 0.0);
-            } else if e {
-                fill(b, rgb(70, 68, 67, 1.0), 6.0);
-                stroke_rect(b, col(0.0, 0.0, 0.0, 0.25), 6.0, 0.5);
+            if e {
+                // botao dos Ajustes do WacOS no escuro: branco translucido sobre o fundo do tema, fio claro em cima
+                fill(b, col(1.0, 1.0, 1.0, 0.17), 6.0);
+                fill(rf(b.left + 5.0, b.top + 0.5, b.right - 5.0, b.top + 1.5), col(1.0, 1.0, 1.0, 0.06), 0.0);
             } else {
                 fill(rf(b.left, b.top + 0.6, b.right, b.bottom + 0.8), col(0.0, 0.0, 0.0, 0.12), 6.0);
                 fill(b, rgb(255, 255, 255, 1.0), 6.0);
@@ -1858,25 +1852,19 @@ fn ajustes(p: RectF) {
             hit(b, Acao::Ajuste(id));
         };
         let marca = |cb: RectF| {
-            // caixa de seleção no estilo do Finder do WacOS (azul, canto 4,5, visto branco em polilinha)
-            if seq {
-                fill(cb, rgb(60, 118, 248, 1.0), 4.5);
-            } else if e {
-                fill(cb, azul(), 4.5);
-            } else {
-                fill(cb, rgb(0, 99, 225, 1.0), 4.5);
-            }
+            // caixa de seleção no estilo do Finder do WacOS (cor de destaque, canto 4,5, visto branco em polilinha)
+            fill(cb, aj_azul(), 4.5);
             let (s_, l_, k_) = (cb.left, cb.top, (cb.right - cb.left) / 18.0);
             linha(s_ + 4.2 * k_, l_ + 9.3 * k_, s_ + 7.4 * k_, l_ + 12.6 * k_, rgb(255, 255, 255, 1.0), 2.0 * k_);
             linha(s_ + 7.4 * k_, l_ + 12.6 * k_, s_ + 13.8 * k_, l_ + 5.6 * k_, rgb(255, 255, 255, 1.0), 2.0 * k_);
         };
         let vazia = |cb: RectF| {
-            if seq {
-                fill(cb, rgb(86, 79, 77, 1.0), 4.5);
-                stroke_rect(cb, col(1.0, 1.0, 1.0, 0.18), 4.5, 0.8);
+            if e {
+                fill(cb, col(1.0, 1.0, 1.0, 0.17), 4.5);
+                stroke_rect(cb, col(1.0, 1.0, 1.0, 0.25), 4.5, 0.8);
             } else {
-                fill(cb, if e { rgb(99, 99, 102, 1.0) } else { rgb(255, 255, 255, 1.0) }, 4.5);
-                stroke_rect(cb, if e { col(1.0, 1.0, 1.0, 0.25) } else { col(0.0, 0.0, 0.0, 0.2) }, 4.5, 1.0);
+                fill(cb, rgb(255, 255, 255, 1.0), 4.5);
+                stroke_rect(cb, col(0.0, 0.0, 0.0, 0.2), 4.5, 1.0);
             }
         };
         for l in linhas {
@@ -1923,22 +1911,16 @@ fn ajustes(p: RectF) {
                 }
                 let b = rf(ctl_l, topo_l, ctl_r, topo_l + 27.0);
                 if *id == 41 {
-                    // campo do URL inicial: fundo escuro e borda azul de foco, como no Safari do Mac
-                    fill(b, if seq { rgb(40, 32, 30, 1.0) } else if e { rgb(47, 47, 50, 1.0) } else { rgb(255, 255, 255, 1.0) }, 5.0);
+                    // campo do URL inicial: fundo tonalizado pelo tema e borda na cor de destaque
+                    fill(b, if e { mistura(aj_fundo(), rgb(255, 255, 255, 1.0), 0.07) } else { rgb(255, 255, 255, 1.0) }, 5.0);
                     stroke_rect(b, t_b, 5.0, 2.0);
                     text(valor, tf("ajCorpo"), rf(b.left + 9.0, b.top, b.right - 9.0, b.bottom), t_c);
                     hit(b, Acao::Ajuste(*id));
                 } else {
                     botao(b, valor, *id, false);
-                    // cap azul com o duplo chevron (pop-up do Safari no escuro)
+                    // cap na cor de destaque com o duplo chevron
                     let cap = rf(b.right - 25.0, b.top + 2.0, b.right - 2.0, b.bottom - 2.0);
-                    if seq {
-                        fill(rf(cap.left, cap.top, cap.right, cap.top + 10.0), rgb(72, 110, 226, 1.0), 5.0);
-                        fill(rf(cap.left, cap.bottom - 10.0, cap.right, cap.bottom), rgb(52, 88, 204, 1.0), 5.0);
-                        fill(rf(cap.left, cap.top + 4.0, cap.right, cap.bottom - 4.0), rgb(58, 96, 214, 1.0), 0.0);
-                    } else {
-                        fill(cap, azul(), 5.0);
-                    }
+                    fill(cap, t_b, 5.0);
                     let cc = centro(&cap);
                     let bc = rgb(255, 255, 255, 1.0);
                     linha(cc.x - 3.2, cc.y - 1.4, cc.x, cc.y - 4.0, bc, 1.5);
