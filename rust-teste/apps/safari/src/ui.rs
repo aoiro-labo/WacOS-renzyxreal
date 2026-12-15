@@ -264,7 +264,7 @@ pub fn fontes() {
     let f = |s: f32, w_: DWRITE_FONT_WEIGHT, al: DWRITE_TEXT_ALIGNMENT, fam: Option<&str>| fmt_full(s, w_, al, false, fam);
     let wrap = fmt_full(13.0, DWRITE_FONT_WEIGHT_NORMAL, L, true, None);
     let wrapc = fmt_full(12.0, DWRITE_FONT_WEIGHT_NORMAL, C, true, None);
-    let aj_wrap = fmt_full(12.0, DWRITE_FONT_WEIGHT_NORMAL, L, true, None);
+    let aj_wrap = fmt_full(11.0, DWRITE_FONT_WEIGHT_NORMAL, L, true, None);
     let aj_dica = fmt_full(13.0, DWRITE_FONT_WEIGHT_NORMAL, L, true, None);
     unsafe {
         let _ = wrap.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
@@ -283,7 +283,7 @@ pub fn fontes() {
         ("aba", f(12.0, n, C, None)),
         ("abaL", f(12.0, n, L, None)),
         ("abaB", f(12.0, m, C, None)),
-        ("tituloJanela", f(16.0, sb, C, None)),
+        ("tituloJanela", f(15.0, sb, C, None)),
         ("secao", f(20.0, b, L, disp.as_deref())),
         ("rotulo", f(12.0, n, C, None)),
         ("mono", f(30.0, m, C, disp.as_deref())),
@@ -294,23 +294,25 @@ pub fn fontes() {
         ("peq", f(11.0, n, L, None)),
         ("peqC", f(11.0, n, C, None)),
         ("peqR", f(11.0, n, T, None)),
-        ("ajCorpo", f(15.0, n, L, None)),
-        ("ajCorpoB", f(14.0, sb, L, None)),
-        ("ajCorpoC", f(15.0, n, C, None)),
-        ("ajCorpoCB", f(15.0, sb, C, None)),
-        ("ajCorpoR", f(15.0, n, T, None)),
-        ("ajCorpoML", f(14.0, n, L, None)),
-        ("ajCorpoNL", f(13.0, n, L, None)),
-        ("ajCorpoMR", f(14.0, n, T, None)),
-        ("ajCorpoNR", f(13.0, n, T, None)),
-        ("ajPeqL", f(12.0, n, L, None)),
-        ("ajPeqR", f(12.0, n, T, None)),
+        ("ajCorpo", f(13.0, n, L, None)),
+        ("ajCorpoB", f(13.0, sb, L, None)),
+        ("ajCorpoC", f(13.0, n, C, None)),
+        ("ajCorpoCB", f(13.0, sb, C, None)),
+        ("ajCorpoR", f(13.0, n, T, None)),
+        ("ajCorpoML", f(12.0, n, L, None)),
+        ("ajCorpoNL", f(11.0, n, L, None)),
+        ("ajMiniL", f(10.0, n, L, None)),
+        ("ajCorpoMR", f(12.0, n, T, None)),
+        ("ajCorpoNR", f(11.0, n, T, None)),
+        ("ajMiniR", f(10.0, n, T, None)),
+        ("ajPeqL", f(11.0, n, L, None)),
+        ("ajPeqR", f(11.0, n, T, None)),
         ("ajPeq13R", f(13.0, n, T, None)),
         ("ajWrap", aj_wrap),
         ("ajDica", aj_dica),
-        ("ajAjuda", f(17.0, m, C, None)),
-        ("ajRotulo", f(12.5, sb, C, None)),
-        ("ajRotuloN", f(12.5, n, C, None)),
+        ("ajAjuda", f(16.0, m, C, None)),
+        ("ajRotulo", f(12.0, sb, C, None)),
+        ("ajRotuloN", f(12.0, n, C, None)),
         ("rotuloAjuste", f(11.0, sb, C, None)),
         ("lat", f(13.0, n, L, None)),
         ("latB", f(11.0, sb, L, None)),
@@ -1790,14 +1792,12 @@ fn aj_fonte_rotulo(rot: &str, col_esq: f32) -> &'static IDWriteTextFormat {
     let w = text_w(tf("ajCorpoR"), rot);
     if w <= col_esq - 4.0 {
         tf("ajCorpoR")
-    } else if w * 14.0 / 15.0 <= col_esq - 4.0 {
+    } else if w * 12.0 / 13.0 <= col_esq - 4.0 {
         tf("ajCorpoMR")
-    } else if w * 13.0 / 15.0 <= col_esq - 4.0 {
+    } else if w * 11.0 / 13.0 <= col_esq - 4.0 {
         tf("ajCorpoNR")
-    } else if w * 12.0 / 15.0 <= col_esq - 4.0 {
-        tf("ajPeqR")
     } else {
-        tf("peqR")
+        tf("ajMiniR")
     }
 }
 /// Fonte de um texto de caixa (à esquerda): diminui um pouco quando não cabe na largura disponível.
@@ -1805,14 +1805,12 @@ fn aj_fonte_texto(rot: &str, largura: f32) -> &'static IDWriteTextFormat {
     let w = text_w(tf("ajCorpo"), rot);
     if w <= largura {
         tf("ajCorpo")
-    } else if w * 14.0 / 15.0 <= largura {
+    } else if w * 12.0 / 13.0 <= largura {
         tf("ajCorpoML")
-    } else if w * 13.0 / 15.0 <= largura {
+    } else if w * 11.0 / 13.0 <= largura {
         tf("ajCorpoNL")
-    } else if w * 12.0 / 15.0 <= largura {
-        tf("ajPeqL")
     } else {
-        tf("peq")
+        tf("ajMiniL")
     }
 }
 
@@ -2031,19 +2029,20 @@ fn ajustes(p: RectF) {
             *y += 2.0;
         }
         let botao = |b: RectF, rot: &str, id: u16, cheio: bool| {
-            let rad = if vidro { (b.bottom - b.top) / 2.0 } else { 6.0 };
+            let rad = if vidro { (b.bottom - b.top) / 2.0 } else { 5.5 };
             if vidro {
-                // Tahoe (Ajustes do WacOS): botão em cápsula cinza translúcida, sem sombra nem borda
+                // Tahoe/Golden (Ajustes do WacOS): botão em cápsula cinza translúcida, sem sombra nem borda
                 let al = if e { 0.12 } else { 0.07 };
                 fill(b, if e { col(1.0, 1.0, 1.0, al) } else { col(0.0, 0.0, 0.0, al) }, rad);
             } else if e {
-                // botão dos controles do WacOS (janelas/src/controles.rs): cinza 88,88,90 e brilho de 1 px em cima
-                fill(b, rgb(88, 88, 90, 1.0), rad);
-                fill(rf(b.left + rad, b.top + 0.5, b.right - rad, b.top + 1.5), col(1.0, 1.0, 1.0, 0.10), 0.0);
+                // botão dos Ajustes do WacOS no escuro: branco 17% + fio claro em cima
+                fill(b, col(1.0, 1.0, 1.0, 0.17), rad);
+                fill(rf(b.left + 4.0, b.top + 0.5, b.right - 4.0, b.top + 1.3), col(1.0, 1.0, 1.0, 0.06), 0.0);
             } else {
+                // botão dos Ajustes do WacOS no claro: sombra fina embaixo, branco, fio 8% de 0,6 px
                 fill(rf(b.left, b.top + 0.5, b.right, b.bottom + 0.8), col(0.0, 0.0, 0.0, 0.10), rad);
                 fill(b, rgb(255, 255, 255, 1.0), rad);
-                stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), col(0.0, 0.0, 0.0, 0.16), rad, 1.0);
+                stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), col(0.0, 0.0, 0.0, 0.08), rad, 0.6);
             }
             if quente(&b) && !inativa {
                 fill(b, if e { col(1.0, 1.0, 1.0, 0.05) } else { col(0.0, 0.0, 0.0, 0.03) }, rad);
@@ -2051,7 +2050,7 @@ fn ajustes(p: RectF) {
             if cheio {
                 text(rot, tf("ajCorpoC"), b, t_c);
             } else {
-                text(rot, tf("ajCorpo"), rf(b.left + 9.0, b.top, b.right - 36.0, b.bottom), t_c);
+                text(rot, tf("ajCorpo"), rf(b.left + 9.0, b.top, b.right - 30.0, b.bottom), t_c);
             }
             hit(b, Acao::Ajuste(id));
         };
@@ -2083,7 +2082,7 @@ fn ajustes(p: RectF) {
                 } else {
                     caixa_vazia(cb);
                 }
-                let tx = cb.right + 10.0;
+                let tx = cb.right + 8.0;
                 text(&l.rot, aj_fonte_texto(&l.rot, ctl_r - tx - 4.0), rf(tx, topo_l, ctl_r, topo_l + 26.0), t_c);
                 if !l.sub.is_empty() {
                     let sw = (ctl_r - tx).max(40.0);
@@ -2094,7 +2093,7 @@ fn ajustes(p: RectF) {
             } else if so_popup {
                 let (valor, id) = &l.ctls[0];
                 let compacto_abas = matches!(*id, 1000 | 1001);
-                let alt_pop = if compacto_abas { 29.0 } else { 27.0 };
+                let alt_pop = 26.0;
                 // rótulo alinhado à direita na coluna da esquerda, com dois-pontos como no Safari do Mac
                 let rot = if l.rot.ends_with(':') || l.rot.ends_with('：') || l.rot.ends_with('…') || l.rot.ends_with("...") { l.rot.clone() } else { format!("{}:", l.rot) };
                 let fonte_rot = aj_fonte_rotulo(&rot, col_esq);
@@ -2105,10 +2104,10 @@ fn ajustes(p: RectF) {
                     text(&l.sub, tf("ajPeqR"), rf(lab_l, topo_l + 22.0, lab_r, topo_l + 40.0), t_g);
                 }
                 let larg_ctl = if compacto_abas {
-                    // largura do botão de menu do Safari 26: 162 px ("自動", opções até 5 caracteres) e
-                    // 104 px ("手動"); cresce se o texto do idioma atual não couber
-                    let base = if *id == 1000 { 162.0 } else { 104.0 };
-                    (text_w(tf("ajCorpo"), valor) + 11.0 + 25.0 + 20.0).max(base).min(ctl_r - ctl_l)
+                    // largura do botão de menu proporcional ao Safari 26 com a fonte dos Ajustes (13 pt):
+                    // 140 px ("自動", opções até 5 caracteres) e 90 px ("手動"); cresce se o texto não couber
+                    let base = if *id == 1000 { 140.0 } else { 90.0 };
+                    (text_w(tf("ajCorpo"), valor) + 9.0 + 26.0 + 16.0).max(base).min(ctl_r - ctl_l)
                 } else {
                     ctl_r - ctl_l
                 };
@@ -2119,37 +2118,37 @@ fn ajustes(p: RectF) {
                     if vidro {
                         let rad = if golden { 12.0 } else { 8.0 };
                         let (fillc, borda, bw_) = if e {
-                            (col(1.0, 1.0, 1.0, 0.10), if inativa { col(1.0, 1.0, 1.0, 0.10) } else { t_b }, if inativa { 0.5 } else { 2.0 })
+                            (col(1.0, 1.0, 1.0, 0.12), if inativa { col(1.0, 1.0, 1.0, 0.10) } else { t_b }, if inativa { 0.5 } else { 2.0 })
                         } else {
-                            (col(0.0, 0.0, 0.0, 0.055), if inativa { col(0.0, 0.0, 0.0, 0.10) } else { t_b }, if inativa { 0.5 } else { 2.0 })
+                            (col(0.0, 0.0, 0.0, 0.07), if inativa { col(0.0, 0.0, 0.0, 0.10) } else { t_b }, if inativa { 0.5 } else { 2.0 })
                         };
                         fill(b, fillc, rad);
                         stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), borda, rad - 0.5, bw_);
-                        text(valor, tf("ajCorpo"), rf(b.left + 11.0, b.top, b.right - 11.0, b.bottom), t_c);
+                        text(valor, tf("ajCorpo"), rf(b.left + 10.0, b.top, b.right - 10.0, b.bottom), t_c);
                     } else {
                         let (fillc, borda, bw_) = if e {
-                            (rgb(30, 30, 31, 1.0), if inativa { rgb(70, 70, 72, 1.0) } else { t_b }, if inativa { 1.0 } else { 2.0 })
+                            (col(1.0, 1.0, 1.0, 0.17), if inativa { col(1.0, 1.0, 1.0, 0.12) } else { t_b }, if inativa { 0.6 } else { 2.0 })
                         } else {
-                            (rgb(255, 255, 255, 1.0), if inativa { rgb(196, 196, 198, 1.0) } else { t_b }, if inativa { 1.0 } else { 2.0 })
+                            (rgb(255, 255, 255, 1.0), if inativa { rgb(196, 196, 198, 1.0) } else { t_b }, if inativa { 0.6 } else { 2.0 })
                         };
-                        fill(b, fillc, 6.0);
-                        stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), borda, 5.5, bw_);
-                        text(valor, tf("ajCorpo"), rf(b.left + 11.0, b.top, b.right - 11.0, b.bottom), t_c);
+                        fill(b, fillc, 5.5);
+                        stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), borda, 5.0, bw_);
+                        text(valor, tf("ajCorpo"), rf(b.left + 9.0, b.top, b.right - 9.0, b.bottom), t_c);
                     }
                     if !inativa {
                         dica(b, &aj_txt("Homepage address", "ホームページのアドレス"));
                     }
                     hit(b, Acao::Ajuste(*id));
                 } else if vidro {
-                    // pop-up do Tahoe/Golden como no Safari 26: campo arredondado translúcido, valor à esquerda
-                    // e as duas setinhas na cor do texto à direita (sem o quadrado na cor de destaque)
+                    // pop-up do Tahoe/Golden como no Safari 26: campo arredondado translúcido (mesma face dos
+                    // botões dos Ajustes), valor à esquerda e as duas setinhas na cor do texto à direita
                     let rad = if golden { 12.0 } else { 8.0 };
-                    fill(b, if e { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.06) }, rad);
+                    fill(b, if e { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.07) }, rad);
                     if quente(&b) && !inativa {
                         fill(b, if e { col(1.0, 1.0, 1.0, 0.04) } else { col(0.0, 0.0, 0.0, 0.03) }, rad);
                     }
                     let cy_ = (b.top + b.bottom) / 2.0;
-                    text(valor, tf("ajCorpo"), rf(b.left + 11.0, b.top, b.right - 30.0, b.bottom), t_c);
+                    text(valor, tf("ajCorpo"), rf(b.left + 10.0, b.top, b.right - 30.0, b.bottom), t_c);
                     let mx = b.right - 14.0;
                     let (w_, gap, hh) = (4.2f32, 2.1f32, 2.73f32);
                     comum::app2d::polyline(&[pt(mx - w_, cy_ - gap), pt(mx, cy_ - gap - hh), pt(mx + w_, cy_ - gap)], t_c, 1.4, false);
@@ -2159,26 +2158,27 @@ fn ajustes(p: RectF) {
                     // pop-up do Sequoia como nos controles do WacOS (janelas/src/controles.rs): corpo de raio
                     // 5,5, quadrado de raio 4,0 na cor de destaque e as duas setinhas brancas; sem foco, o
                     // quadrado some e as setinhas ficam na cor do texto
-                    let rad = 6.0;
+                    // pop-up do Sequoia com a mesma face dos botões dos Ajustes do WacOS e o quadrado de destaque
+                    // dos controles do WacOS (janelas/src/controles.rs): q = h-6, 3 px de folga, canto 4,0
+                    let rad = 5.5;
                     if !e {
-                        // como no Safari 26 do Sequoia: branco, fio de 1 px cinza-escuro e sombra curta embaixo
-                        fill(rf(b.left, b.top + 1.0, b.right, b.bottom + 1.8), col(0.0, 0.0, 0.0, 0.09), rad);
+                        fill(rf(b.left, b.top + 0.5, b.right, b.bottom + 0.8), col(0.0, 0.0, 0.0, 0.10), rad);
                         fill(b, rgb(255, 255, 255, 1.0), rad);
-                        stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), col(0.0, 0.0, 0.0, 0.16), rad, 1.0);
+                        stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), col(0.0, 0.0, 0.0, 0.08), rad, 0.6);
                     } else {
-                        fill(b, rgb(88, 88, 90, 1.0), rad);
+                        fill(b, col(1.0, 1.0, 1.0, 0.17), rad);
+                        fill(rf(b.left + 4.0, b.top + 0.5, b.right - 4.0, b.top + 1.3), col(1.0, 1.0, 1.0, 0.06), 0.0);
                     }
                     if quente(&b) && !inativa {
                         fill(b, if e { col(1.0, 1.0, 1.0, 0.05) } else { col(0.0, 0.0, 0.0, 0.03) }, rad);
                     }
                     let hgt = b.bottom - b.top;
-                    // quadrado de 21 px (num corpo de 29) com 4 px de folga nas bordas, como na captura do Safari 26
-                    let q = hgt - 8.0;
+                    let q = hgt - 6.0;
                     let cy_ = (b.top + b.bottom) / 2.0;
-                    let sq = rf(b.right - 4.0 - q, cy_ - q / 2.0, b.right - 4.0, cy_ + q / 2.0);
-                    text(valor, tf("ajCorpo"), rf(b.left + 11.0, b.top, sq.left - 6.0, b.bottom), t_c);
+                    let sq = rf(b.right - 3.0 - q, cy_ - q / 2.0, b.right - 3.0, cy_ + q / 2.0);
+                    text(valor, tf("ajCorpo"), rf(b.left + 9.0, b.top, sq.left - 6.0, b.bottom), t_c);
                     if !inativa {
-                        fill(sq, t_b, 5.0);
+                        fill(sq, t_b, 4.0);
                     }
                     let (mx, w_, gap, hh) = ((sq.left + sq.right) / 2.0, q * 0.2, q * 0.1, q * 0.13);
                     let seta = if inativa { t_c } else { rgb(255, 255, 255, 1.0) };
@@ -2218,12 +2218,16 @@ fn ajustes(p: RectF) {
                         hit(rf(cb.left - 2.0, topo_l, cb.right + 8.0, topo_l + 27.0), Acao::Ajuste(*id));
                         cx += 22.0;
                     } else {
+                        // botões dos Ajustes do WacOS: altura 22 (Sequoia/Golden) ou 24 (Tahoe, cápsula) e
+                        // largura = texto + 22 (ou + 28 no Tahoe), mínimo 60
                         let rot = valor.trim_start_matches('!');
-                        let tw = (text_w(tf("ajCorpo"), rot) + 26.0).max(60.0);
+                        let (bh, folga) = if vidro { (24.0, 28.0) } else { (22.0, 22.0) };
+                        let tw = (text_w(tf("ajCorpoC"), rot) + folga).max(60.0);
                         if cx + tw > ctl_r && cx > ctl_l {
                             cx = ctl_l;
                         }
-                        botao(rf(cx, topo_l, cx + tw, topo_l + 27.0), rot, *id, true);
+                        let by = topo_l + (26.0 - bh) / 2.0;
+                        botao(rf(cx, by, cx + tw, by + bh), rot, *id, true);
                         cx += tw + 8.0;
                     }
                 }
@@ -2302,9 +2306,9 @@ fn ajustes(p: RectF) {
                 let r = t("Tab layout");
                 if r.ends_with(':') || r.ends_with('：') || r.ends_with('…') || r.ends_with("...") { r } else { format!("{r}:") }
             };
-            let (tw, th, gap) = (96.0f32, 68.0f32, 24.0f32);
+            let (tw, th, gap) = (84.0f32, 60.0f32, 21.0f32);
             let tx0 = ctl_l;
-            let ty = y + 6.0;
+            let ty = y + 5.0;
             text(&rot, tf("ajCorpoR"), rf(lab_l, ty, lab_r, ty + th), t_c);
             let compacto = aj.layout == "compacto";
             let cor_anel = if inativa { t_g } else { t_b };
@@ -2324,42 +2328,42 @@ fn ajustes(p: RectF) {
                 unsafe {
                     if let Some(lb) = comum::linear(rt(), stops, pt(t_.left, t_.top), pt(t_.right, t_.bottom)) {
                         let br: ID2D1Brush = lb.cast().unwrap();
-                        rt().FillRoundedRectangle(&comum::rr(t_, 8.0, 8.0), &br);
+                        rt().FillRoundedRectangle(&comum::rr(t_, 7.0, 7.0), &br);
                     }
                 }
-                // mini janela do Safari (clara no modo claro, escura no escuro)
-                let w = rf(t_.left + 14.0, t_.top + 14.0, t_.right - 5.0, t_.bottom - 4.0);
+                // mini janela do Safari (clara no modo claro, escura no escuro), proporcional aos 84×60
+                let w = rf(t_.left + 12.0, t_.top + 12.0, t_.right - 4.0, t_.bottom - 3.0);
                 let (wc, wb) = if e { (rgb(40, 40, 42, 1.0), col(1.0, 1.0, 1.0, 0.14)) } else { (rgb(248, 248, 250, 1.0), col(0.0, 0.0, 0.0, 0.12)) };
-                fill(w, wc, 5.0);
-                stroke_rect(rf(w.left + 0.5, w.top + 0.5, w.right - 0.5, w.bottom - 0.5), wb, 4.5, 0.5);
+                fill(w, wc, 4.5);
+                stroke_rect(rf(w.left + 0.5, w.top + 0.5, w.right - 0.5, w.bottom - 0.5), wb, 4.0, 0.5);
                 let cores = [rgb(255, 95, 87, 1.0), rgb(254, 188, 46, 1.0), rgb(40, 200, 64, 1.0)];
                 for (i, c) in cores.into_iter().enumerate() {
-                    circle(pt(w.left + 8.0 + i as f32 * 5.5, w.top + 7.5), 1.7, c, true, 0.0);
+                    circle(pt(w.left + 7.0 + i as f32 * 4.8, w.top + 6.5), 1.5, c, true, 0.0);
                 }
                 let barra = if e { col(1.0, 1.0, 1.0, 0.16) } else { col(0.0, 0.0, 0.0, 0.10) };
                 if tile_compacto {
                     // compacto: barra de endereço curta e as abas em pílulas na mesma linha
-                    fill(rf(w.left + 24.0, w.top + 4.5, w.right - 25.0, w.top + 10.5), barra, 3.0);
-                    fill(rf(w.right - 21.0, w.top + 4.5, w.right - 13.0, w.top + 10.5), barra, 3.0);
-                    fill(rf(w.right - 11.0, w.top + 4.5, w.right - 4.0, w.top + 10.5), barra, 3.0);
+                    fill(rf(w.left + 21.0, w.top + 4.0, w.right - 22.0, w.top + 9.5), barra, 2.5);
+                    fill(rf(w.right - 19.0, w.top + 4.0, w.right - 12.0, w.top + 9.5), barra, 2.5);
+                    fill(rf(w.right - 10.0, w.top + 4.0, w.right - 4.0, w.top + 9.5), barra, 2.5);
                 } else {
                     // separado: barra de endereço larga e a barra de abas embaixo, com três abas
-                    fill(rf(w.left + 24.0, w.top + 4.5, w.right - 5.0, w.top + 10.5), barra, 3.0);
-                    let ty2 = w.top + 14.0;
-                    fill(rf(w.left + 1.0, ty2, w.right - 1.0, w.bottom - 1.0), if e { rgb(32, 32, 34, 1.0) } else { rgb(242, 242, 245, 1.0) }, 3.0);
+                    fill(rf(w.left + 21.0, w.top + 4.0, w.right - 4.0, w.top + 9.5), barra, 2.5);
+                    let ty2 = w.top + 12.0;
+                    fill(rf(w.left + 1.0, ty2, w.right - 1.0, w.bottom - 1.0), if e { rgb(32, 32, 34, 1.0) } else { rgb(242, 242, 245, 1.0) }, 2.5);
                     let ativa = if e { col(1.0, 1.0, 1.0, 0.16) } else { col(0.0, 0.0, 0.0, 0.09) };
                     let apagada = if e { col(1.0, 1.0, 1.0, 0.06) } else { col(0.0, 0.0, 0.0, 0.04) };
-                    fill(rf(w.left + 2.0, ty2, w.left + 26.0, ty2 + 9.0), ativa, 2.5);
-                    fill(rf(w.left + 28.0, ty2, w.left + 46.0, ty2 + 9.0), apagada, 2.5);
-                    fill(rf(w.left + 48.0, ty2, w.left + 66.0, ty2 + 9.0), apagada, 2.5);
+                    fill(rf(w.left + 2.0, ty2, w.left + 23.0, ty2 + 8.0), ativa, 2.0);
+                    fill(rf(w.left + 25.0, ty2, w.left + 41.0, ty2 + 8.0), apagada, 2.0);
+                    fill(rf(w.left + 43.0, ty2, w.left + 59.0, ty2 + 8.0), apagada, 2.0);
                 }
-                stroke_rect(rf(t_.left + 0.5, t_.top + 0.5, t_.right - 0.5, t_.bottom - 0.5), if e { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.1) }, 7.5, 0.5);
+                stroke_rect(rf(t_.left + 0.5, t_.top + 0.5, t_.right - 0.5, t_.bottom - 0.5), if e { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.1) }, 6.5, 0.5);
                 if compacto == tile_compacto {
-                    stroke_rect(inflate(t_, 2.0), cor_anel, 10.0, 3.0);
+                    stroke_rect(inflate(t_, 2.0), cor_anel, 9.0, 3.0);
                 }
                 let rotulo = if tile_compacto { t("Compact") } else { t("Separate") };
-                text(&rotulo, if compacto == tile_compacto { tf("ajCorpoCB") } else { tf("ajCorpoC") }, rf(t_.left - 16.0, t_.bottom + 7.0, t_.right + 16.0, t_.bottom + 25.0), t_c);
-                let area = rf(t_.left - 4.0, t_.top - 4.0, t_.right + 4.0, t_.bottom + 26.0);
+                text(&rotulo, if compacto == tile_compacto { tf("ajCorpoCB") } else { tf("ajCorpoC") }, rf(t_.left - 16.0, t_.bottom + 6.0, t_.right + 16.0, t_.bottom + 22.0), t_c);
+                let area = rf(t_.left - 4.0, t_.top - 4.0, t_.right + 4.0, t_.bottom + 24.0);
                 hit(area, Acao::Ajuste(if tile_compacto { 901 } else { 900 }));
                 let dica_txt = if tile_compacto {
                     aj_txt("Shows tabs in the toolbar. The selected tab is the Smart Search field.", "ツールバーにタブを表示します。選択中のタブがスマート検索フィールドです。")
@@ -2368,7 +2372,7 @@ fn ajustes(p: RectF) {
                 };
                 dica(area, &dica_txt);
             }
-            y = ty + th + 7.0 + 20.0 + 8.0;
+            y = ty + th + 6.0 + 16.0 + 8.0;
             // "タブバーにカラーを表示" aparece no Tahoe/Golden (no Safari 26 do Sequoia atual não existe)
             if vidro {
                 caixa(
@@ -2405,7 +2409,7 @@ fn ajustes(p: RectF) {
                 } else {
                     caixa_vazia(cb);
                 }
-                text(rot_n, aj_fonte_texto(rot_n, ctl_r - cb.right - 14.0), rf(cb.right + 10.0, y, ctl_r, y + 29.0), t_c);
+                text(rot_n, aj_fonte_texto(rot_n, ctl_r - cb.right - 12.0), rf(cb.right + 8.0, y, ctl_r, y + 29.0), t_c);
                 hit(rf(cb.left - 3.0, y, ctl_r, y + 29.0), Acao::Ajuste(*id));
                 y += 29.0;
             }
@@ -2421,9 +2425,9 @@ fn ajustes(p: RectF) {
             for (jp_pref, en_pref, jp_desc, en_desc) in ajuda_atalhos {
                 let pref = if aj_ja() { jp_pref } else { en_pref };
                 let desc = if aj_ja() { jp_desc } else { en_desc };
-                text(pref, tf("ajCorpoR"), rf(lab_l, y, lab_r, y + 20.0), t_c);
-                text(desc, tf("ajCorpo"), rf(ctl_l, y, ctl_r, y + 20.0), t_c);
-                y += 21.0;
+                text(pref, tf("ajCorpoR"), rf(lab_l, y, lab_r, y + 18.0), t_c);
+                text(desc, tf("ajCorpo"), rf(ctl_l, y, ctl_r, y + 18.0), t_c);
+                y += 19.0;
             }
             y += 8.0;
         }
