@@ -289,6 +289,7 @@ pub fn fontes() {
         ("corpoR", f(13.0, n, T, None)),
         ("peq", f(11.0, n, L, None)),
         ("peqC", f(11.0, n, C, None)),
+        ("peqR", f(11.0, n, T, None)),
         ("rotuloAjuste", f(11.0, sb, C, None)),
         ("lat", f(13.0, n, L, None)),
         ("latB", f(11.0, sb, L, None)),
@@ -1666,6 +1667,7 @@ fn visao_abas(p: RectF) {
 struct Linha {
     rot: String,
     sub: String,
+    #[allow(dead_code)]
     icone: Option<(u32, Vec<u8>)>,
     ctls: Vec<(String, u16)>,
 }
@@ -1701,7 +1703,7 @@ fn ajustes(p: RectF) {
     fill(p, fundo_pagina(), 0.0);
     // as abas no alto (como a barra de ícones da janela de Ajustes do Safari)
     let n = PAINEIS.len() as f32;
-    let bw = ((p.right - p.left - 24.0) / n).clamp(52.0, 74.0);
+    let bw = ((p.right - p.left - 24.0) / n).clamp(52.0, 78.0);
     let x_ini = (p.left + p.right) / 2.0 - n * bw / 2.0;
     let topo = rf(p.left, p.top, p.right, p.top + 74.0);
     fill(topo, mistura(fundo_pagina(), cor_barra(), 0.35), 0.0);
@@ -1715,8 +1717,9 @@ fn ajustes(p: RectF) {
         } else if quente(&b) {
             fill(b, if e { col(1.0, 1.0, 1.0, 0.055) } else { col(0.0, 0.0, 0.0, 0.03) }, 9.0);
         }
-        // ícones SF Symbols (como na barra de ícones dos Ajustes do Safari); glifo de reserva se o SVG faltar
-        let c_ic = azul_;
+        // ícones SF Symbols (como na barra de ícones dos Ajustes do Safari): o selecionado no azul de destaque,
+        // os demais no cinza claro; glifo de reserva se o SVG faltar
+        let c_ic = if sel { azul_ } else if e { rgb(205, 205, 210, 1.0) } else { rgb(90, 90, 95, 1.0) };
         let cx = (b.left + b.right) / 2.0;
         let ic = rf(cx - 12.0, b.top + 4.0, cx + 12.0, b.top + 28.0);
         let desenhou = unsafe {
@@ -1728,97 +1731,170 @@ fn ajustes(p: RectF) {
         if !desenhou {
             glifo(gl, "i16", ic, c_ic);
         }
-        let c_rot = if sel { azul_ } else { texto_c() };
+        let c_rot = if sel { azul_ } else if e { rgb(200, 200, 205, 1.0) } else { rgb(60, 60, 65, 1.0) };
         text(&t(rot), if sel { tf("rotuloAjuste") } else { tf("peqC") }, rf(b.left, b.top + 30.0, b.right, b.bottom), c_rot);
         hit(b, Acao::PainelAjustes(*idx));
     }
     let corpo = rf(p.left, topo.bottom, p.right, p.bottom);
     push_clip(corpo);
-    let w_ = (corpo.right - corpo.left - 60.0).min(640.0);
-    let x0 = (corpo.left + corpo.right) / 2.0 - w_ / 2.0;
-    let mut y = corpo.top + 24.0 - a().rolagem;
+    // Formulário em duas colunas como nos Ajustes do Safari do Mac: rótulos à direita na coluna da esquerda,
+    // controles (pop-ups largos, botões, caixas de seleção) na coluna da direita.
+    let disp = corpo.right - corpo.left;
+    let col_esq = 300.0f32.min((disp - 430.0).max(160.0));
+    let col_dir = (disp - 96.0 - col_esq - 18.0).clamp(260.0, 560.0);
+    let total = col_esq + 18.0 + col_dir;
+    let x_ini = (corpo.left + corpo.right) / 2.0 - total / 2.0;
+    let lab_l = x_ini;
+    let lab_r = x_ini + col_esq;
+    let ctl_l = lab_r + 18.0;
+    let ctl_r = ctl_l + col_dir;
+    let mut y = corpo.top + 22.0 - a().rolagem;
     let y_ini = y;
-    let rad = if liquid() { 12.0 } else { 10.0 };
+    let titulo_painel = titulo_ajustes(a().painel);
     let caixa = |y: &mut f32, titulo: &str, linhas: &[Linha]| {
-        if !titulo.is_empty() {
-            text(titulo, tf("corpoB"), rf(x0 + 4.0, *y, x0 + w_, *y + 20.0), texto_c());
-            *y += 26.0;
+        // O título do próprio painel não se repete no conteúdo (como no Safari do Mac); os demais são cabeçalhos
+        // de seção alinhados com a coluna dos controles.
+        if !titulo.is_empty() && titulo != titulo_painel {
+            *y += 4.0;
+            text(titulo, tf("corpoB"), rf(ctl_l, *y, ctl_r, *y + 18.0), texto_c());
+            *y += 22.0;
+        } else if !titulo.is_empty() {
+            *y += 2.0;
         }
-        let alt = |l: &Linha| if l.sub.is_empty() { 40.0 } else { 50.0 };
-        let h: f32 = linhas.iter().map(alt).sum();
-        let c = rf(x0, *y, x0 + w_, *y + h);
-        fill(c, if e { rgb(44, 44, 46, 1.0) } else { rgb(255, 255, 255, 1.0) }, rad);
-        stroke_rect(c, col(0.0, 0.0, 0.0, if e { 0.3 } else { 0.07 }), rad, 0.5);
-        let mut ly = c.top;
-        for (k, l) in linhas.iter().enumerate() {
-            let lr = rf(c.left, ly, c.right, ly + alt(l));
-            ly = lr.bottom;
-            if k > 0 {
-                let sep_l = lr.left + if l.icone.is_some() { 48.0 } else { 14.0 };
-                fill(rf(sep_l, lr.top, lr.right - 14.0, lr.top + 0.5), col(0.0, 0.0, 0.0, if e { 0.4 } else { 0.08 }), 0.0);
+        let botao = |b: RectF, rot: &str, id: u16, cheio: bool| {
+            fill(b, if e { rgb(70, 68, 67, 1.0) } else { rgb(255, 255, 255, 1.0) }, 6.0);
+            stroke_rect(b, col(0.0, 0.0, 0.0, if e { 0.25 } else { 0.12 }), 6.0, 0.5);
+            if quente(&b) {
+                fill(b, col(1.0, 1.0, 1.0, if e { 0.06 } else { 0.0 }), 6.0);
             }
-            let mut tx = lr.left + 14.0;
-            if let Some((chave, png)) = &l.icone {
-                let ic = rf(tx, (lr.top + lr.bottom) / 2.0 - 12.0, tx + 24.0, (lr.top + lr.bottom) / 2.0 + 12.0);
-                match bitmap((*chave, 2), png) {
-                    Some(b) => desenha_bmp(&b, ic, 1.0),
-                    None => glifo("\u{EA86}", "i16", ic, cinza_c()),
-                }
-                tx += 34.0;
-            }
-            // controles da direita para a esquerda
-            let mut cx = lr.right - 12.0;
-            for (valor, id) in &l.ctls {
-                let ctl_t = lr.top + (alt(l) - 24.0) / 2.0;
-                if valor == "0" || valor == "1" {
-                    let on = valor == "1";
-                    let sw = rf(cx - 38.0, ctl_t + 1.0, cx, ctl_t + 23.0);
-                    let sr = (sw.bottom - sw.top) / 2.0;
-                    fill(sw, if on { azul() } else if e { rgb(99, 99, 102, 1.0) } else { rgb(233, 233, 235, 1.0) }, sr);
-                    let ccx = if on { sw.right - sr } else { sw.left + sr };
-                    circle(pt(ccx, (sw.top + sw.bottom) / 2.0 + 0.6), sr - 1.5, col(0.0, 0.0, 0.0, 0.22), true, 0.0);
-                    circle(pt(ccx, (sw.top + sw.bottom) / 2.0), sr - 1.8, rgb(255, 255, 255, 1.0), true, 0.0);
-                    hit(sw, Acao::Ajuste(*id));
-                    cx = sw.left - 12.0;
-                } else {
-                    let simples = valor.starts_with('!');
-                    let rot = valor.trim_start_matches('!');
-                    let tw = text_w(tf("corpo"), rot) + if simples { 24.0 } else { 34.0 };
-                    let b = rf(cx - tw, ctl_t, cx, ctl_t + 24.0);
-                    let rb = if liquid() { 12.0 } else { 6.0 };
-                    fill(b, if e { rgb(70, 70, 74, 1.0) } else { rgb(244, 244, 246, 1.0) }, rb);
-                    stroke_rect(b, col(0.0, 0.0, 0.0, 0.1), rb, 0.5);
-                    if quente(&b) {
-                        fill(b, col(0.0, 0.0, 0.0, 0.05), rb);
-                    }
-                    if simples {
-                        text(rot, tf("corpoC"), b, texto_c());
-                    } else {
-                        text(rot, tf("corpo"), rf(b.left + 10.0, b.top, b.right - 20.0, b.bottom), texto_c());
-                        // duplo chevron (cima/baixo) do botão de pop-up do macOS
-                        let cc = centro(&rf(b.right - 20.0, b.top, b.right - 6.0, b.bottom));
-                        let cch = cinza_c();
-                        linha(cc.x - 3.0, cc.y - 1.5, cc.x, cc.y - 4.0, cch, 1.3);
-                        linha(cc.x, cc.y - 4.0, cc.x + 3.0, cc.y - 1.5, cch, 1.3);
-                        linha(cc.x - 3.0, cc.y + 1.5, cc.x, cc.y + 4.0, cch, 1.3);
-                        linha(cc.x, cc.y + 4.0, cc.x + 3.0, cc.y + 1.5, cch, 1.3);
-                    }
-                    hit(b, Acao::Ajuste(*id));
-                    cx = b.left - 8.0;
-                }
-            }
-            if l.sub.is_empty() {
-                text(&l.rot, tf("corpo"), rf(tx, lr.top, cx - 8.0, lr.bottom), texto_c());
+            if cheio {
+                text(rot, tf("corpoC"), b, texto_c());
             } else {
-                text(&l.rot, tf("corpo"), rf(tx, lr.top + 7.0, cx - 8.0, lr.top + 27.0), texto_c());
-                text(&l.sub, tf("peq"), rf(tx, lr.top + 26.0, cx - 8.0, lr.bottom - 6.0), cinza_c());
+                text(rot, tf("corpo"), rf(b.left + 10.0, b.top, b.right - 34.0, b.bottom), texto_c());
             }
+            hit(b, Acao::Ajuste(id));
+        };
+        for l in linhas {
+            let so_bool = l.ctls.len() == 1 && (l.ctls[0].0 == "0" || l.ctls[0].0 == "1");
+            let so_popup = l.ctls.len() == 1 && !so_bool && !l.ctls[0].0.starts_with('!');
+            let vazio = l.ctls.is_empty();
+            let h = if so_bool {
+                if l.sub.is_empty() { 30.0 } else { 48.0 }
+            } else if vazio && l.sub.is_empty() {
+                24.0
+            } else if l.sub.is_empty() {
+                34.0
+            } else {
+                44.0
+            };
+            let topo_l = *y;
+            if so_bool {
+                // caixa de seleção do macOS com o rótulo à direita (como em "Abrir arquivos seguros" no Safari)
+                let (valor, id) = &l.ctls[0];
+                let on = valor == "1";
+                let cb = rf(ctl_l, topo_l + 3.0, ctl_l + 18.0, topo_l + 21.0);
+                if on {
+                    fill(cb, azul(), 4.5);
+                    unsafe {
+                        if let Ok(br) = rt().CreateSolidColorBrush(&rgb(255, 255, 255, 1.0), None) {
+                            let _ = comum::simbolo::draw(rt(), "checkmark", rf(cb.left + 3.0, cb.top + 3.0, cb.right - 3.0, cb.bottom - 3.0), &br);
+                        }
+                    }
+                } else {
+                    fill(cb, if e { rgb(99, 99, 102, 1.0) } else { rgb(255, 255, 255, 1.0) }, 4.5);
+                    stroke_rect(cb, if e { col(1.0, 1.0, 1.0, 0.25) } else { col(0.0, 0.0, 0.0, 0.2) }, 4.5, 1.0);
+                }
+                let tx = cb.right + 9.0;
+                text(&l.rot, tf("corpo"), rf(tx, topo_l, ctl_r, topo_l + 24.0), texto_c());
+                if !l.sub.is_empty() {
+                    let sw = (ctl_r - tx).max(40.0);
+                    let alt = 16.0 * ((text_w(tf("wrap"), &l.sub) / sw).ceil().max(1.0));
+                    text(&l.sub, tf("wrap"), rf(tx, topo_l + 22.0, ctl_r, topo_l + 22.0 + alt), cinza_c());
+                }
+                hit(rf(cb.left - 3.0, topo_l, ctl_r, topo_l + h), Acao::Ajuste(*id));
+            } else if so_popup {
+                let (valor, id) = &l.ctls[0];
+                // rótulo alinhado à direita na coluna da esquerda, com dois-pontos como no Safari do Mac
+                let rot = if l.rot.ends_with(':') || l.rot.ends_with('：') || l.rot.ends_with('…') || l.rot.ends_with("...") { l.rot.clone() } else { format!("{}:", l.rot) };
+                if l.sub.is_empty() {
+                    text(&rot, tf("corpoR"), rf(lab_l, topo_l, lab_r, topo_l + 26.0), texto_c());
+                } else {
+                    text(&rot, tf("corpoR"), rf(lab_l, topo_l + 1.0, lab_r, topo_l + 22.0), texto_c());
+                    text(&l.sub, tf("peqR"), rf(lab_l, topo_l + 21.0, lab_r, topo_l + 38.0), cinza_c());
+                }
+                let b = rf(ctl_l, topo_l, ctl_r, topo_l + 27.0);
+                if *id == 41 {
+                    // campo do URL inicial: borda azul de foco, como no Safari do Mac
+                    fill(b, if e { rgb(47, 47, 50, 1.0) } else { rgb(255, 255, 255, 1.0) }, 5.0);
+                    stroke_rect(b, col(0.25, 0.5, 0.95, 1.0), 5.0, 2.0);
+                    text(valor, tf("corpo"), rf(b.left + 9.0, b.top, b.right - 9.0, b.bottom), texto_c());
+                    hit(b, Acao::Ajuste(*id));
+                } else {
+                    botao(b, valor, *id, false);
+                    // cap azul com o duplo chevron (pop-up do Safari no escuro)
+                    let cap = rf(b.right - 25.0, b.top + 2.0, b.right - 2.0, b.bottom - 2.0);
+                    fill(cap, azul(), 5.0);
+                    let cc = centro(&cap);
+                    let bc = rgb(255, 255, 255, 1.0);
+                    linha(cc.x - 3.2, cc.y - 1.4, cc.x, cc.y - 4.0, bc, 1.5);
+                    linha(cc.x, cc.y - 4.0, cc.x + 3.2, cc.y - 1.4, bc, 1.5);
+                    linha(cc.x - 3.2, cc.y + 1.4, cc.x, cc.y + 4.0, bc, 1.5);
+                    linha(cc.x, cc.y + 4.0, cc.x + 3.2, cc.y + 1.4, bc, 1.5);
+                }
+            } else if vazio {
+                if l.sub.is_empty() {
+                    // linha só de aviso / lista vazia, na coluna dos controles
+                    text(&l.rot, tf("corpo"), rf(ctl_l, topo_l, ctl_r, topo_l + 24.0), cinza_c());
+                } else {
+                    text(&l.rot, tf("corpoR"), rf(lab_l, topo_l, lab_r, topo_l + 24.0), texto_c());
+                    text(&l.sub, tf("peqR"), rf(lab_l, topo_l + 21.0, lab_r, topo_l + 40.0), cinza_c());
+                }
+            } else {
+                // botões de ação (e linhas com vários controles, ex.: extensões): rótulo na coluna da esquerda,
+                // controles lado a lado começando na coluna da direita
+                if l.sub.is_empty() {
+                    text(&l.rot, tf("corpoR"), rf(lab_l, topo_l, lab_r, topo_l + 26.0), texto_c());
+                } else {
+                    text(&l.rot, tf("corpoR"), rf(lab_l, topo_l + 1.0, lab_r, topo_l + 22.0), texto_c());
+                    text(&l.sub, tf("peqR"), rf(lab_l, topo_l + 21.0, lab_r, topo_l + 38.0), cinza_c());
+                }
+                let mut cx = ctl_l;
+                for (valor, id) in &l.ctls {
+                    if valor == "0" || valor == "1" {
+                        let on = valor == "1";
+                        let cb = rf(cx, topo_l + 4.0, cx + 18.0, topo_l + 22.0);
+                        if on {
+                            fill(cb, azul(), 4.5);
+                            unsafe {
+                                if let Ok(br) = rt().CreateSolidColorBrush(&rgb(255, 255, 255, 1.0), None) {
+                                    let _ = comum::simbolo::draw(rt(), "checkmark", rf(cb.left + 3.0, cb.top + 3.0, cb.right - 3.0, cb.bottom - 3.0), &br);
+                                }
+                            }
+                        } else {
+                            fill(cb, if e { rgb(99, 99, 102, 1.0) } else { rgb(255, 255, 255, 1.0) }, 4.5);
+                            stroke_rect(cb, if e { col(1.0, 1.0, 1.0, 0.25) } else { col(0.0, 0.0, 0.0, 0.2) }, 4.5, 1.0);
+                        }
+                        hit(cb, Acao::Ajuste(*id));
+                        cx += 26.0;
+                    } else {
+                        let rot = valor.trim_start_matches('!');
+                        let tw = (text_w(tf("corpo"), rot) + 26.0).max(56.0);
+                        if cx + tw > ctl_r && cx > ctl_l {
+                            cx = ctl_l;
+                        }
+                        botao(rf(cx, topo_l, cx + tw, topo_l + 27.0), rot, *id, true);
+                        cx += tw + 8.0;
+                    }
+                }
+            }
+            *y += h;
         }
-        *y += h + 26.0;
+        *y += 18.0;
     };
     let nota = |y: &mut f32, s: &str| {
-        let alt = 18.0 * ((text_w(tf("wrap"), s) / (w_ - 8.0)).ceil().max(1.0));
-        text(s, tf("wrap"), rf(x0 + 4.0, *y - 16.0, x0 + w_ - 4.0, *y - 16.0 + alt), cinza_c());
+        let w_ = ctl_r - ctl_l;
+        let alt = 16.0 * ((text_w(tf("wrap"), s) / (w_ - 4.0)).ceil().max(1.0));
+        text(s, tf("wrap"), rf(ctl_l, *y - 12.0, ctl_r, *y - 12.0 + alt), cinza_c());
         *y += alt;
     };
     let aj = a().ajustes.clone();
@@ -1826,18 +1902,32 @@ fn ajustes(p: RectF) {
     match a().painel {
         0 => {
             let padrao_txt = if crate::padrao::eh_padrao() { t("Safari is your default web browser.") } else { t("Safari is not your default web browser.") };
+            let hist = match aj.remover_hist_dias { 1 => t("After one day"), 7 => t("After one week"), 14 => t("After two weeks"), 30 => t("After one month"), 365 => t("After one year"), _ => t("Manually") };
+            let pasta = if aj.pasta_downloads.is_empty() { t("Downloads") } else { std::path::Path::new(&aj.pasta_downloads).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() };
             caixa(
                 &mut y,
                 &t("General"),
                 &[
-                    ln(padrao_txt, if crate::padrao::eh_padrao() { String::new() } else { t("Set Default…") }, 10),
                     ln(t("Safari opens with"), if aj.abrir_com == "sessao" { t("All windows from last session") } else { t("A new window") }, 13),
                     ln(t("New windows and tabs open with"), match aj.abrir_aba.as_str() { "vazia" => t("Empty Page"), "home" => t("Homepage"), _ => t("Start Page") }, 40),
-                    ln(t("Homepage"), if aj.homepage.is_empty() { t("Not Set") } else { dados::dominio(&aj.homepage) }, 41),
+                    ln(t("Homepage"), if aj.homepage.is_empty() { t("Not Set") } else { aj.homepage.clone() }, 41),
+                ],
+            );
+            caixa(
+                &mut y,
+                "",
+                &[
+                    ln(t("Remove history items"), hist, 30),
                     ln(t("Profile"), a().perfil.clone(), 11),
-                    ln(t("File download location"), if aj.pasta_downloads.is_empty() { t("Downloads") } else { std::path::Path::new(&aj.pasta_downloads).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() }, 28),
+                ],
+            );
+            caixa(
+                &mut y,
+                "",
+                &[
+                    ln(t("File download location"), pasta, 28),
                     ln(t("Ask where to save each download"), b(aj.perguntar_download), 29),
-                    ln(t("Remove history items"), match aj.remover_hist_dias { 1 => t("After one day"), 7 => t("After one week"), 14 => t("After two weeks"), 30 => t("After one month"), 365 => t("After one year"), _ => t("Manually") }, 30),
+                    ln(padrao_txt, if crate::padrao::eh_padrao() { String::new() } else { format!("!{}", t("Set Default…")) }, 10),
                 ],
             );
         }
@@ -1858,7 +1948,7 @@ fn ajustes(p: RectF) {
             caixa(&mut y, &t("Search"), &[ln(t("Search engine"), dados::nome_motor(&aj.motor).to_string(), 0), ln(t("Show suggestions while typing"), b(aj.sugestoes), 14)]);
         }
         3 => {
-            caixa(&mut y, &t("Privacy"), &[ln(t("Prevent cross-site tracking"), b(aj.bloquear_rastreadores), 4), ln(t("Clear History and Website Data"), t("Clear History…"), 12)]);
+            caixa(&mut y, &t("Privacy"), &[ln(t("Prevent cross-site tracking"), b(aj.bloquear_rastreadores), 4), ln(t("Clear History and Website Data"), format!("!{}", t("Clear History…")), 12)]);
         }
         4 => {
             let perfis = dados::perfis();
