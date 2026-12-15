@@ -321,7 +321,7 @@ pub fn fontes() {
         ("ajPeq13R", f(13.0, n, T, None)),
         ("ajWrap", aj_wrap),
         ("ajDica", aj_dica),
-        ("ajAjuda", f(12.0, sb, C, None)),
+        ("ajAjuda", f(14.0, sb, C, None)),
         ("ajRotulo", f(10.0, sb, C, None)),
         ("ajRotuloN", f(10.0, n, C, None)),
         ("rotuloAjuste", f(11.0, sb, C, None)),
@@ -4207,14 +4207,14 @@ fn ajustes(p: RectF) {
     pop_clip();
     // Botão "?" de ajuda no canto inferior direito, como no Safari 26 do Mac
     let sz = size();
-    // (na captura de 4K: círculo de 20 px com centro a 30 px da direita e 30 px de baixo)
-    let ajuda = rf(sz.width - 40.0, sz.height - 40.0, sz.width - 20.0, sz.height - 20.0);
+    // círculo de 24 px (um pouco maior que os 20 px anteriores) com o centro a 30 px da direita e de baixo
+    let ajuda = rf(sz.width - 42.0, sz.height - 42.0, sz.width - 18.0, sz.height - 18.0);
     let hov_aj = quente(&ajuda) && !inativa;
     if !e {
-        fill(rf(ajuda.left, ajuda.top + 0.8, ajuda.right, ajuda.bottom + 1.3), col(0.0, 0.0, 0.0, 0.10), 10.0);
-        fill(ajuda, rgb(255, 255, 255, if hov_aj { 1.0 } else { 0.96 }), 10.0);
+        fill(rf(ajuda.left, ajuda.top + 0.8, ajuda.right, ajuda.bottom + 1.3), col(0.0, 0.0, 0.0, 0.10), 12.0);
+        fill(ajuda, rgb(255, 255, 255, if hov_aj { 1.0 } else { 0.96 }), 12.0);
     } else {
-        circle(centro(&ajuda), 10.0, if hov_aj { col(1.0, 1.0, 1.0, 0.20) } else { col(1.0, 1.0, 1.0, 0.12) }, true, 0.0);
+        circle(centro(&ajuda), 12.0, if hov_aj { col(1.0, 1.0, 1.0, 0.20) } else { col(1.0, 1.0, 1.0, 0.12) }, true, 0.0);
     }
     text("?", tf("ajAjuda"), ajuda, if e { rgb(235, 235, 238, 1.0) } else { rgb(90, 90, 94, 1.0) });
     hit(ajuda, Acao::AjudaAjustes);

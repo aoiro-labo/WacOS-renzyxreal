@@ -2262,8 +2262,9 @@ fn criar_janela() -> Option<HWND> {
         let (ww, hh) = if app2d::modo_foto() {
             (arg_valor("--largura").and_then(|v| v.parse::<f32>().ok()).unwrap_or(1108.0), arg_valor("--altura").and_then(|v| v.parse::<f32>().ok()).unwrap_or(690.0))
         } else if a().ajustes_janela {
-            // 832 px + ~1,5 caractere (16 px) = 848 px, como pedido pelo usuário
-            (848.0f32.min((wk.right - wk.left) as f32 / k - 60.0), 600.0f32.min((wk.bottom - wk.top) as f32 / k - 40.0))
+            // 848 px é a largura de quando há 10 categorias; o Safari do WacOS tem 12 (Sync a mais),
+            // então soma 2 espaços de categoria (~66 px cada) = 980 px
+            (980.0f32.min((wk.right - wk.left) as f32 / k - 60.0), 600.0f32.min((wk.bottom - wk.top) as f32 / k - 40.0))
         } else {
             (1180.0f32.min((wk.right - wk.left) as f32 / k - 60.0), 800.0f32.min((wk.bottom - wk.top) as f32 / k - 40.0))
         };
