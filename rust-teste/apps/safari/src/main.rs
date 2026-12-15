@@ -2040,6 +2040,22 @@ fn ao_evento(e: web::Ev) {
                 invalidar();
             }
         }
+        Ev::LogoGrande(dom, png) => {
+            // logo em alta resolução para os blocos da Página Inicial (icones\grandes\<domínio>.png)
+            if !dom.is_empty() && !a().privado {
+                let chave = format!("grande:{dom}");
+                if !a().icones_dom.contains_key(&chave) {
+                    let p = dados::pasta().join("icones").join("grandes");
+                    let _ = std::fs::create_dir_all(&p);
+                    let arq = p.join(format!("{dom}.png"));
+                    if !arq.exists() {
+                        let _ = std::fs::write(&arq, &png);
+                    }
+                    a().icones_dom.insert(chave, png);
+                    invalidar();
+                }
+            }
+        }
         Ev::Cor(id, s) => {
             if let Some(t) = a().aba_mut(id) {
                 t.cor = ui::cor_css(&s);
@@ -3147,20 +3163,32 @@ fn main() {
     std::process::exit(run());
 }
 
-/// completa os ícones dos sites que ainda não têm favicon gravado (favoritos e histórico): busca o ícone
-/// de 64 px do domínio numa thread e manda a janela gravar em icones\<domínio>.png. Assim a Página
-/// Inicial, a barra de favoritos, as abas e sugestões mostram o ícone do site sem precisar visitá-lo antes.
+/// largura e altura de um PNG (cabeçalho IHDR); None se os bytes não forem PNG
+fn png_tamanho(b: &[u8]) -> Option<(u32, u32)> {
+    if b.len() < 24 || !b.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return None;
+    }
+    Some((u32::from_be_bytes([b[16], b[17], b[18], b[19]]), u32::from_be_bytes([b[20], b[21], b[22], b[23]])))
+}
+/// completa os ícones dos sites que ainda não têm favicon gravado (favoritos e histórico): numa thread,
+/// busca o favicon pequeno (64 px) e o logo em alta resolução do domínio. O logo vem primeiro do
+/// apple-touch-icon do próprio site (logo oficial, 120–180 px) e, se não houver, do serviço de ícones do
+/// Google em 128 px; fica em icones\grandes\<domínio>.png para os blocos da Página Inicial (Favoritos,
+/// Visitados com Frequência, Lista de Leitura, pastas) e o pequeno em icones\<domínio>.png para abas,
+/// barra de favoritos, sugestões e a lista de Websites. Assim tudo mostra o ícone sem precisar visitar o site.
 fn buscar_favicons_faltando() {
-    let mut doms: Vec<String> = Vec::new();
+    let base = dados::pasta().join("icones");
+    let mut alvos: Vec<(String, bool, bool)> = Vec::new();
     let mut add = |u: &str| {
         let d = dados::dominio(u);
-        if d.is_empty() || d.contains(' ') || !d.contains('.') || doms.iter().any(|x| x == &d) {
+        if d.is_empty() || d.contains(' ') || !d.contains('.') || alvos.iter().any(|x| x.0 == d) {
             return;
         }
-        if dados::pasta().join("icones").join(format!("{d}.png")).exists() {
-            return;
+        let falta_p = !base.join(format!("{d}.png")).exists();
+        let falta_g = !base.join("grandes").join(format!("{d}.png")).exists();
+        if falta_p || falta_g {
+            alvos.push((d, falta_p, falta_g));
         }
-        doms.push(d);
     };
     for f in a().favoritos.iter().take(40) {
         add(&f.url);
@@ -3168,16 +3196,44 @@ fn buscar_favicons_faltando() {
     for h in a().historico.iter().rev().take(160) {
         add(&h.url);
     }
-    doms.truncate(24);
-    if doms.is_empty() {
+    alvos.truncate(24);
+    if alvos.is_empty() {
         return;
     }
     std::thread::spawn(move || {
-        for d in doms {
-            let caminho = format!("/s2/favicons?domain={}&sz=64", comum::rede::url_encode(&d));
-            let Some(png) = comum::rede::get("www.google.com", &caminho, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) WacOS-Safari", 256 * 1024) else { continue };
-            if png.starts_with(&[0x89, b'P', b'N', b'G']) {
-                web::postar(web::Ev::IconeSite(d, png));
+        const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15";
+        for (d, falta_p, falta_g) in alvos {
+            if falta_p {
+                let caminho = format!("/s2/favicons?domain={}&sz=64", comum::rede::url_encode(&d));
+                if let Some(png) = comum::rede::get("www.google.com", &caminho, UA, 256 * 1024) {
+                    if png_tamanho(&png).is_some() {
+                        web::postar(web::Ev::IconeSite(d.clone(), png));
+                    }
+                }
+            }
+            if falta_g {
+                let mut achado: Option<Vec<u8>> = None;
+                for caminho in ["/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"] {
+                    if let Some(png) = comum::rede::get(&d, caminho, UA, 512 * 1024) {
+                        if let Some((w, h)) = png_tamanho(&png) {
+                            if w >= 64 && h >= 64 {
+                                achado = Some(png);
+                                break;
+                            }
+                        }
+                    }
+                }
+                if achado.is_none() {
+                    let caminho = format!("/s2/favicons?domain={}&sz=128", comum::rede::url_encode(&d));
+                    if let Some(png) = comum::rede::get("www.google.com", &caminho, UA, 256 * 1024) {
+                        if png_tamanho(&png).is_some() {
+                            achado = Some(png);
+                        }
+                    }
+                }
+                if let Some(png) = achado {
+                    web::postar(web::Ev::LogoGrande(d, png));
+                }
             }
         }
     });

@@ -24,6 +24,8 @@ pub enum Ev {
     Icone(u32, Vec<u8>),
     /// favicon buscado em segundo plano para um domínio que ainda não tinha ícone gravado
     IconeSite(String, Vec<u8>),
+    /// logo em alta resolução (apple-touch-icon / favicon de 128 px) para os blocos da Página Inicial
+    LogoGrande(String, Vec<u8>),
     Cor(u32, String),
     NovaJanela(String),
     Busca(i32, i32),

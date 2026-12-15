@@ -335,36 +335,36 @@ pub fn fontes() {
     }
 }
 
-pub fn carregar_icones() {
-    let p = dados::pasta().join("icones");
-    if let Ok(rd) = std::fs::read_dir(p) {
+/// lê os PNGs de uma pasta de ícones para `icones_dom` (só acrescenta o que ainda não está lá);
+/// `prefixo` separa os favicons pequenos dos logos em alta resolução (ex.: "grande:")
+fn carregar_dir_icones(pasta: &std::path::Path, prefixo: &str) {
+    if let Ok(rd) = std::fs::read_dir(pasta) {
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().into_owned();
             if let Some(d) = n.strip_suffix(".png") {
+                let chave = format!("{prefixo}{d}");
+                if a().icones_dom.contains_key(&chave) {
+                    continue;
+                }
                 if let Ok(b) = std::fs::read(e.path()) {
-                    a().icones_dom.insert(d.to_string(), b);
+                    a().icones_dom.insert(chave, b);
                 }
             }
         }
     }
 }
+pub fn carregar_icones() {
+    let p = dados::pasta().join("icones");
+    carregar_dir_icones(&p, "");
+    // logos em alta resolução (apple-touch-icon / favicon de 128 px) usados nos blocos da Página Inicial
+    carregar_dir_icones(&p.join("grandes"), "grande:");
+}
 /// acrescenta os favicons que o navegador gravou depois que esta janela abriu (a janela de Ajustes e
 /// outro processo: quando o site aberto ganha o icone, a lista de Websites passa a mostra-lo sem reabrir)
 pub fn recarregar_icones() {
     let p = dados::pasta().join("icones");
-    if let Ok(rd) = std::fs::read_dir(p) {
-        for e in rd.flatten() {
-            let n = e.file_name().to_string_lossy().into_owned();
-            if let Some(d) = n.strip_suffix(".png") {
-                if a().icones_dom.contains_key(d) {
-                    continue;
-                }
-                if let Ok(b) = std::fs::read(e.path()) {
-                    a().icones_dom.insert(d.to_string(), b);
-                }
-            }
-        }
-    }
+    carregar_dir_icones(&p, "");
+    carregar_dir_icones(&p.join("grandes"), "grande:");
 }
 
 pub fn vidro_dos_menus() {
@@ -426,6 +426,16 @@ fn icone_do_site(url: &str, chave_aba: Option<u32>) -> Option<ID2D1Bitmap> {
     let d = dados::dominio(url);
     let png = a().icones_dom.get(&d)?.clone();
     bitmap((chave_dom(&d), 2), &png)
+}
+/// logo do site em alta resolução (apple-touch-icon do próprio site ou favicon de 128 px guardado em
+/// icones\grandes\<domínio>.png) para os blocos grandes da Página Inicial: Favoritos, Visitados com
+/// Frequência, Lista de Leitura, Abas Fechadas Recentemente e pastas de favoritos
+fn logo_do_site(url: &str, chave_aba: Option<u32>) -> Option<ID2D1Bitmap> {
+    let d = dados::dominio(url);
+    if let Some(png) = a().icones_dom.get(&format!("grande:{d}")).cloned() {
+        return bitmap((chave_dom(&d), 4), &png);
+    }
+    icone_do_site(url, chave_aba)
 }
 
 // ------------------------------------------------------------------ peças
@@ -1487,7 +1497,7 @@ fn tile_pasta(r: RectF, nome: &str, ac: Acao) {
     for (k, u) in urls.iter().enumerate() {
         let (cx, cy) = ((k % 2) as f32, (k / 2) as f32);
         let q = rf(r.left + 10.0 + cx * 24.0, r.top + 10.0 + cy * 24.0, r.left + 30.0 + cx * 24.0, r.top + 30.0 + cy * 24.0);
-        match icone_do_site(u, None) {
+        match logo_do_site(u, None) {
             Some(b) => desenha_bmp(&b, q, 1.0),
             None => fill(q, col(0.5, 0.5, 0.5, 0.3), 5.0),
         }
@@ -1503,7 +1513,7 @@ fn tile(r: RectF, titulo: &str, url: &str, ac: Acao) {
     let rad = if a().tema == Tema::Golden { 15.0 } else { 14.0 };
     let hot = quente(&rf(r.left, r.top, r.right, r.bottom + 30.0));
     sombra(r, rad, if hot { 1.6 } else { 0.8 });
-    if let Some(b) = icone_do_site(url, None) {
+    if let Some(b) = logo_do_site(url, None) {
         fill(r, if e { rgb(58, 58, 60, 1.0) } else { rgb(255, 255, 255, 1.0) }, rad);
         let p = centro(&r);
         desenha_bmp(&b, rf(p.x - 16.0, p.y - 16.0, p.x + 16.0, p.y + 16.0), 1.0);
@@ -1627,7 +1637,7 @@ fn pagina_inicial(p: RectF) {
             }
             let ic = rf(r.left + 14.0, r.top + 18.0, r.left + 50.0, r.top + 54.0);
             fill(ic, if e { rgb(70, 70, 72, 1.0) } else { rgb(236, 236, 238, 1.0) }, 8.0);
-            if let Some(b) = icone_do_site(&l.url, None) {
+            if let Some(b) = logo_do_site(&l.url, None) {
                 desenha_bmp(&b, inflate(ic, -9.0), 1.0);
             } else {
                 glifo("\u{E7BC}", "i16", ic, cinza_c());
