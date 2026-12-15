@@ -280,7 +280,7 @@ pub fn ajustar_altura_ajustes(altura_conteudo: f32) {
         }
         let s_ = GetDpiForWindow(h).max(96) as f32 / 96.0;
         let largura = wr.right - wr.left;
-        let desejada = ((ui::TITULO_AJUSTES + ui::BARRA_AJUSTES + altura_conteudo) * s_).round() as i32;
+        let desejada = ((ui::altura_titulo_ajustes() + ui::BARRA_AJUSTES + altura_conteudo) * s_).round() as i32;
         let mut nova = desejada;
         let (mut x, mut y) = (wr.left, wr.top);
         let primeira = *AJ_ALTURA_INICIAL.get();
@@ -1218,15 +1218,6 @@ pub fn aplicar_cantos() {
             let p = DWMNCRP_USEWINDOWSTYLE;
             let _ = DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, &p as *const _ as _, 4);
             let c = if a().tela_cheia { DWMWCP_DONOTROUND } else { DWMWCP_ROUND };
-            let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &c as *const _ as _, 4);
-            return;
-        }
-        // Sequoia no Windows 11: cantos pelo DWM (com o quadro desligado/região o acrílico do sistema não aparece)
-        if ui::sequoia_dwm() {
-            let _ = SetWindowRgn(h, None, true);
-            let p = DWMNCRP_USEWINDOWSTYLE;
-            let _ = DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, &p as *const _ as _, 4);
-            let c = DWMWCP_ROUND;
             let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &c as *const _ as _, 4);
             return;
         }
@@ -2509,13 +2500,6 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_NCACTIVATE => {
                 a().ativo = w_.0 != 0;
                 invalidar();
-                // o DWM precisa ver o WM_NCACTIVATE para saber que a janela esta ativa (acrilico do sistema):
-                // sem o DefWindowProc o fundo fica sempre no fallback inativo
-                let _ = DefWindowProcW(h, m, w_, l);
-                if w_.0 != 0 && ui::sequoia_dwm() {
-                    // reaplica o acrílico depois que o DWM sabe que a janela ficou ativa
-                    ui::fundo_dwm(h, true);
-                }
                 return LRESULT(1);
             }
             WM_PAINT => return wm_paint(h, ui::pintar),

@@ -409,18 +409,34 @@ pub fn is_dark_theme() -> bool {
 }
 /// acompanha o tema (o vidro fica só no painel da barra lateral, recortado por set_panel)
 pub fn size(h: HWND, dark: bool, reduce: bool) {
+    size_estilo(h, dark, reduce, false)
+}
+/// sequoia=true: material da lateral do macOS 15, como o Finder/Ajustes daqui fazem:
+/// desfoque do fundo com véu preto por cima, sem a face do vidro do Tahoe. O Finder usa o acrílico do DWM
+/// (que já escurece) com véu de 22 %; aqui o desfoque da Composição não escurece, então o véu é 55 % para
+/// dar o mesmo resultado.
+pub fn size_estilo(h: HWND, dark: bool, reduce: bool, sequoia: bool) {
     est().dark = dark;
     let Some(w) = est().wins.get(&(h.0 as isize)) else { return };
     // a "face" do vidro da barra lateral (guia macOS26-Theme-Reference, seção 29): escuro 74 % de um cinza 0,176; claro
     // 71 % de 0,95. Reduzir transparência: quase opaco.
     let a = if reduce {
         0.97
+    } else if sequoia {
+        if dark { 0.55 } else { 0.65 }
     } else if dark {
         0.74
     } else {
         0.71
     };
-    let _ = w.tint.SetColor(ucol(if dark { col(0.176, 0.176, 0.185, a) } else { col(0.95, 0.95, 0.955, a) }));
+    let cor = if sequoia {
+        if dark { col(0.0, 0.0, 0.0, a) } else { col(1.0, 1.0, 1.0, a) }
+    } else if dark {
+        col(0.176, 0.176, 0.185, a)
+    } else {
+        col(0.95, 0.95, 0.955, a)
+    };
+    let _ = w.tint.SetColor(ucol(cor));
 }
 /// Recorte do vidro = o painel flutuante da barra lateral (DIPs). Fora dele a janela é só o desenho D2D.
 pub fn set_panel(h: HWND, r: RectF, radius: f32) {

@@ -27,10 +27,13 @@ use crate::{a, cmd, dados, tf, Acao, Secao, Tema, Vista};
 
 pub const BARRA: f32 = 52.0;
 /// altura da faixa de título da janela própria de Ajustes (bolinhas + nome)
-/// faixa de título com 52 px (altura da janela modelo Audacity / barra normal do Safari; as luzes ficam
-/// com o centro em y=26 como manda a especificação) e barra de abas com 50 px
-pub const TITULO_AJUSTES: f32 = 52.0;
-pub const BARRA_AJUSTES: f32 = 50.0;
+/// altura da faixa de título da janela de Ajustes (NSToolbar ausente): Sequoia 52 (luzes em y=25.5) e
+/// Tahoe/Golden Gate 32 (luzes em y=16), conforme a especificação corrigida
+pub fn altura_titulo_ajustes() -> f32 {
+    if a().tema == Tema::Sequoia { 52.0 } else { 32.0 }
+}
+/// barra de categorias (abas) da janela de Ajustes
+pub const BARRA_AJUSTES: f32 = 54.0;
 const LATERAL_W: f32 = 250.0;
 
 pub struct Layout {
@@ -115,7 +118,8 @@ pub fn layout() -> Layout {
         let sz = size();
         let (w, h) = (sz.width, sz.height);
         let vazio = rf(0.0, 0.0, 0.0, 0.0);
-        return Layout { w, h, lateral: vazio, barra: rf(0.0, 0.0, w, TITULO_AJUSTES), abas: vazio, favs: vazio, busca: vazio, loja: vazio, pagina: rf(0.0, TITULO_AJUSTES, w, h) };
+        let ht = altura_titulo_ajustes();
+        return Layout { w, h, lateral: vazio, barra: rf(0.0, 0.0, w, ht), abas: vazio, favs: vazio, busca: vazio, loja: vazio, pagina: rf(0.0, ht, w, h) };
     }
     let mut l = layout_base();
     if crate::barra_oculta() {
@@ -136,12 +140,12 @@ fn layout_base() -> Layout {
     let abertura = if a().ajustes.barra_lateral { p } else { 1.0 - p };
     let lat = abertura > 0.001 && a().vista == Vista::Pagina;
     let fora = (1.0 - abertura) * (LATERAL_W + 16.0);
-    // Sequoia: painel colado na borda esquerda e de altura inteira (como o painel de grupos de abas da
-    // gravação de referência). Tahoe/Golden Gate (liquid): painel de vidro menor, flutuante, com 8 px de
-    // margem em volta e canto arredondado (o mesmo estilo do Finder/Ajustes do WacOS).
+    // Tahoe: painel de vidro menor, flutuante, com 8 px de margem em volta e canto arredondado (o mesmo
+    // estilo do Finder/Ajustes do WacOS). Sequoia e Golden Gate: painel colado na borda esquerda, de
+    // altura inteira (como o painel de grupos de abas da gravação de referência).
     let lateral = if !lat {
         rf(0.0, 0.0, 0.0, h)
-    } else if liquid() {
+    } else if a().tema == Tema::Tahoe {
         rf(8.0 - fora, 8.0, 8.0 + LATERAL_W - fora, h - 8.0)
     } else {
         rf(-fora, 0.0, LATERAL_W - fora, h)
@@ -161,7 +165,7 @@ fn layout_base() -> Layout {
     let lh = if a().vista == Vista::Pagina && !a().privado && !a().abas.is_empty() && !a().cur().inicio && crate::extensoes::id_da_loja(&a().cur().url).is_some() { 44.0 } else { 0.0 };
     let loja = rf(x0, y, w, y + lh);
     y += lh;
-    let pagina = rf(if lat && liquid() { (lateral.right + 8.0 * abertura).max(0.0) } else { x0 }, y, w, h);
+    let pagina = rf(if lat && a().tema == Tema::Tahoe { (lateral.right + 8.0 * abertura).max(0.0) } else { x0 }, y, w, h);
     Layout { w, h, lateral, barra, abas, favs, busca, loja, pagina }
 }
 
@@ -668,7 +672,8 @@ fn semaforos_ajustes(cy: f32) {
     let golden = a().tema == Tema::Golden;
     let ativo = a().ativo;
     let luzes = a().luzes;
-    let (raio, passo, x1) = if a().tema == Tema::Sequoia { (6.0f32, 20.0f32, 25.5f32) } else { (7.0f32, 23.0f32, 26.0f32) };
+    // janela sem NSToolbar: Tahoe/Golden com centro vermelho em (16,16); Sequoia em (25.5,25.5)
+    let (raio, passo, x1) = if a().tema == Tema::Sequoia { (6.0f32, 20.0f32, 25.5f32) } else { (7.0f32, 23.0f32, 16.0f32) };
     let cores = semaforo::pick([rgb(255, 95, 87, 1.0), rgb(254, 188, 46, 1.0), rgb(40, 200, 64, 1.0)], semaforo::Kind::Fill);
     for (i, c) in cores.into_iter().enumerate() {
         let x = x1 + i as f32 * passo;
@@ -1435,6 +1440,11 @@ fn lateral(l: &Layout) {
     let e = crate::escuro();
     let fundo_l = if liquid() {
         if e { rgb(44, 44, 46, 1.0) } else { rgb(246, 246, 247, 1.0) }
+    } else if e && !a().ativo {
+        // Sequoia inativo: material opaco (cor de fallback do acrílico no Finder/Ajustes inativos)
+        rgb(66, 66, 66, 1.0)
+    } else if e {
+        tinted(rgb(40, 40, 42, 1.0))
     } else {
         tinted(if e { rgb(40, 40, 42, 1.0) } else { rgb(232, 232, 232, 1.0) })
     };
@@ -1442,16 +1452,15 @@ fn lateral(l: &Layout) {
     if !vidro && GFX.get().is_some() {
         comum::tahoe::set_panel(a().hwnd, rf(0.0, 0.0, 0.0, 0.0), 0.0);
     }
-    if vidro && !sequoia_dwm() {
-        // o painel de vidro de baixo (tahoe::frame) aparece pelo furo: arredondado e flutuante no
-        // Tahoe/Golden (como Finder/Ajustes); reto e de altura inteira no Sequoia
-        let rad = if liquid() { if a().tema == Tema::Golden { 16.0 } else { 18.0 } } else { 0.0 };
+    if vidro {
+        // o painel de vidro de baixo (tahoe::frame) aparece pelo furo; reto e de altura inteira no
+        // Sequoia (rad 0), arredondado/18 no painel flutuante do Tahoe
+        let rad = if a().tema == Tema::Tahoe { 18.0 } else { 0.0 };
         comum::tahoe::set_panel(a().hwnd, r, rad);
     }
-    if liquid() {
-        // Tahoe/Golden Gate: painel de vidro menor e flutuante (8 px de margem, canto 18/16), como o
-        // Finder e os Ajustes do WacOS — o visual "de vidro" do sistema, não o painel colado do Sequoia
-        let rad = if a().tema == Tema::Golden { 16.0 } else { 18.0 };
+    if a().tema == Tema::Tahoe {
+        // Tahoe: painel de vidro menor e flutuante (8 px de margem, canto 18), como o Finder/Ajustes
+        let rad = 18.0;
         sombra(r, rad, 1.6);
         if vidro {
             furar(r, rad);
@@ -1459,29 +1468,24 @@ fn lateral(l: &Layout) {
             fill(r, fundo_l, rad);
         }
         stroke_rect(r, if e { col(1.0, 1.0, 1.0, 0.1) } else { col(0.0, 0.0, 0.0, 0.08) }, rad, 0.5);
-        if a().tema == Tema::Tahoe {
-            stroke_rect(inflate(r, -0.75), col(1.0, 1.0, 1.0, if e { 0.12 } else { 0.85 }), rad - 0.75, 1.0);
-        }
+        stroke_rect(inflate(r, -0.75), col(1.0, 1.0, 1.0, if e { 0.12 } else { 0.85 }), rad - 0.75, 1.0);
         semaforos(26.0, 0.0);
     } else {
-        // Sequoia: painel colado na esquerda, de cima a baixo (como na gravação de referência)
+        // Sequoia/Golden Gate: painel colado na esquerda, de cima a baixo (gravação de referência).
+        // Sequoia usa o vidro da Composição (desfoque + véu do size_estilo) — volta ao material de origem,
+        // com o furo transparente; inativo cai no preenchimento opaco de fundo_l (vidro_ativo=false).
         if vidro {
             furar(r, 0.0);
-            if sequoia_dwm() && e {
-                // véu do Sequoia (mesmo do Finder: preto a 22 % no escuro; no claro, transparente)
-                fill(r, col(0.0, 0.0, 0.0, 0.22), 0.0);
-            }
         } else {
             fill(r, fundo_l, 0.0);
         }
         fill(rf(r.right - 1.0, 0.0, r.right, r.bottom), col(0.0, 0.0, 0.0, if e { 0.5 } else { 0.1 }), 0.0);
-        semaforos(25.5, 0.0);
+        semaforos(if a().tema == Tema::Golden { 26.0 } else { 25.5 }, 0.0);
     }
     // botões no alto da lateral
     let tc = texto_c();
-    if liquid() {
-        // painel flutuante do Tahoe/Golden: botão da barra lateral + setinha de grupos no canto direito
-        // do painel (as bolinhas já ficam dentro do painel, à esquerda)
+    if a().tema == Tema::Tahoe {
+        // painel flutuante do Tahoe: botão da barra lateral + setinha de grupos no canto direito do painel
         let topo = rf(r.right - 66.0, 12.0, r.right - 8.0, 40.0);
         let bl = rf(topo.left, topo.top, topo.left + 34.0, topo.bottom);
         botao(bl, Acao::Lateral, "", "i16", fundo_l, true);
@@ -1490,8 +1494,8 @@ fn lateral(l: &Layout) {
         botao(bg, Acao::Grupos, "", "i12", fundo_l, true);
         chevron(bg, tc, 2, 0.9);
     } else {
-        // Sequoia (painel colado de altura inteira, gravação de referência): botão da barra lateral
-        // junto às bolinhas e botão quadrado "+" no canto direito do painel
+        // Sequoia/Golden Gate (painel colado de altura inteira): botão da barra lateral junto às
+        // bolinhas e botão quadrado "+" no canto direito do painel
         let bl = rf(80.0, 12.0, 110.0, 40.0);
         botao(bl, Acao::Lateral, "", "i16", fundo_l, true);
         icone_lateral(bl, tc);
@@ -5542,34 +5546,11 @@ static VIDRO_FALHOU: Global<bool> = Global::new(false);
 fn quer_vidro() -> bool {
     !app2d::modo_foto() && !*VIDRO_FALHOU.get()
 }
-/// Sequoia no Windows 11: o fundo da barra lateral é o acrílico do DWM (DWMSBT_TRANSIENTWINDOW), como no
-/// Finder/Ajustes; o DWM escurece no ativo e cai no fundo opaco quando inativo. Tahoe segue com o vidro da
-/// Composição (HostBackdropBrush + tint).
-pub fn sequoia_dwm() -> bool {
-    a().tema == Tema::Sequoia && comum::squircle::win11()
-}
-pub fn fundo_dwm(h: HWND, ligado: bool) {
-    let v: i32 = if ligado { 3 } else { 1 }; // DWMSBT_TRANSIENTWINDOW (acrílico) / DWMSBT_NONE
-    unsafe {
-        if ligado {
-            // fio de 1 px do DWM na cor da janela (mesmo par do Finder). Em Sequoia os cantos são os do próprio DWM
-            // (o D2D não recorta nem desenha a borda), então o fio acompanha a curva dele sem folga
-            let e = crate::escuro();
-            let (r, g, b): (u32, u32, u32) = if e { (88, 88, 92) } else { (196, 196, 200) };
-            let cor: u32 = r | (g << 8) | (b << 16); // COLORREF 0x00BBGGRR
-            let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(34), &cor as *const _ as *const _, 4);
-        }
-        let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(38), &v as *const _ as *const _, 4);
-        if ligado && GetForegroundWindow() == h {
-            // backdrop definido com a janela já ativa pode ficar preso no fallback inativo até o próximo
-            // WM_NCACTIVATE: avisa o DWM que a janela está ativa (mesma receita do TranslucentFlyouts)
-            let _ = DefWindowProcW(h, WM_NCACTIVATE, WPARAM(1), LPARAM(0));
-        }
-    }
-}
-/// o vidro de verdade na barra lateral: Tahoe e Sequoia (no Golden Gate ela é quase chapada)
+/// o vidro de verdade na barra lateral: Tahoe e Sequoia (no Golden Gate ela é quase chapada).
+/// Sequoia: translúcido só com a janela ativa (vidro da Composição, de volta ao material de origem);
+/// inativa, cai na cor opaca. Tahoe mantém o vidro sempre.
 pub fn vidro_ativo() -> bool {
-    GFX.get().is_some() && quer_vidro() && a().tema != Tema::Golden
+    GFX.get().is_some() && quer_vidro() && a().tema != Tema::Golden && (a().tema != Tema::Sequoia || a().ativo)
 }
 /// o tamanho da swap chain segue a janela (WM_SIZE)
 pub fn vidro_tamanho() {
@@ -5587,21 +5568,8 @@ pub fn vidro_tamanho() {
 pub fn vidro_tema() {
     let h = a().hwnd;
     if GFX.get().is_some() {
-        if sequoia_dwm() {
-            comum::tahoe::frame(h, false); // sem o vidro da Composição: o fundo é o acrílico do DWM
-            unsafe {
-                // o frame(false) acima zera o canto para DEFAULT e o Tahoe pode ter deixado o HostBackdropBrush ligado
-                let off: i32 = 0; // DWMWA_USE_HOSTBACKDROPBRUSH
-                let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(17), &off as *const _ as *const _, 4);
-                let canto: i32 = 2; // DWMWCP_ROUND
-                let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(33), &canto as *const _ as *const _, 4);
-            }
-            fundo_dwm(h, true);
-            comum::tahoe::set_panel(h, rf(0.0, 0.0, 0.0, 0.0), 0.0);
-            return;
-        }
         comum::tahoe::frame(h, true);
-        comum::tahoe::size(h, crate::escuro(), false);
+        comum::tahoe::size_estilo(h, crate::escuro(), false, a().tema == Tema::Sequoia);
         if !vidro_ativo() {
             comum::tahoe::set_panel(h, rf(0.0, 0.0, 0.0, 0.0), 0.0);
         }
@@ -5621,11 +5589,9 @@ pub fn pintar() {
     if quer_vidro() {
         let h = a().hwnd;
         if GFX.get().is_none() {
-            let sequoia = sequoia_dwm();
-            // A swap chain fica sempre por cima das janelas-filhas: o Tahoe precisa dela acima para o vidro da
-            // Composição (que fica por baixo) aparecer pelo furo; o Sequoia usa o acrílico do DWM e abre um furo
-            // transparente na área da página viva do WebView2 (ver corpo()). Assim a troca de tema em tempo real
-            // funciona sem recriar a swap chain.
+            // A swap chain fica sempre por cima das janelas-filhas: o vidro da Composição (Tahoe e, de
+            // volta à origem, também Sequoia) aparece pelo furo da barra lateral. Trocas de tema em tempo
+            // real funcionam sem recriar a swap chain.
             match comum::tahoe::Gfx::init(h) {
                 Some(g) => {
                     *GFX.get() = Some(g);
@@ -5634,12 +5600,8 @@ pub fn pintar() {
                     unsafe {
                         let _ = comum::windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea(h, &comum::windows::Win32::UI::Controls::MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 });
                     }
-                    if sequoia {
-                        fundo_dwm(h, true);
-                    } else {
-                        comum::tahoe::frame(h, true);
-                        comum::tahoe::size(h, crate::escuro(), false);
-                    }
+                    comum::tahoe::frame(h, true);
+                    comum::tahoe::size_estilo(h, crate::escuro(), false, a().tema == Tema::Sequoia);
                     vidro_tamanho();
                 }
                 None => *VIDRO_FALHOU.get() = true,
@@ -5677,7 +5639,7 @@ fn corpo() {
     // senão a curva de 10 pt do D2D briga com a curva do DWM e sobra folga/borda cortada no canto.
     // A janela de Ajustes passa pelo MESMO caminho da janela normal (máscara de canto, fio da borda, cores
     // de fundo/barra); antes ela retornava antes disso e o canto/borda/cores ficavam diferentes do normal.
-    let cantos = com_cantos() && !sequoia_dwm();
+    let cantos = com_cantos();
     let mascara = if cantos {
         let l0 = layout();
         clear(col(0.0, 0.0, 0.0, 0.0));
@@ -5698,13 +5660,14 @@ fn corpo() {
         // janela própria de Ajustes (Safari > Ajustes… / Cmd+,): faixa de título com as bolinhas e o nome,
         // e o painel de Ajustes (o mesmo desenho da página de Ajustes) no resto da janela
         let e = crate::escuro();
+        let ht = altura_titulo_ajustes();
         fill(rf(0.0, 0.0, l.w, l.h), aj_fundo(), 0.0);
-        let topo = rf(0.0, 0.0, l.w, TITULO_AJUSTES);
+        let topo = rf(0.0, 0.0, l.w, ht);
         fill(topo, aj_barra(), 0.0);
         // sem fio entre a barra de titulo e a barra de categorias (o titulo e as abas formam um bloco so)
-        text(&titulo_ajustes(a().painel), tf("tituloJanela"), rf(0.0, 0.0, l.w, TITULO_AJUSTES - 2.0), aj_texto_titulo());
-        semaforos_ajustes(if a().tema == Tema::Sequoia { 25.5 } else { 26.0 });
-        ajustes(rf(0.0, TITULO_AJUSTES, l.w, l.h));
+        text(&titulo_ajustes(a().painel), tf("tituloJanela"), rf(0.0, 0.0, l.w, ht - 2.0), aj_texto_titulo());
+        semaforos_ajustes(if a().tema == Tema::Sequoia { 25.5 } else { 16.0 });
+        ajustes(rf(0.0, ht, l.w, l.h));
         if mascara.is_some() {
             pop_geo_layer();
             borda_janela(&l);
