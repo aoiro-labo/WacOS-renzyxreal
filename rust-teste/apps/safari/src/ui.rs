@@ -27,9 +27,10 @@ use crate::{a, cmd, dados, tf, Acao, Secao, Tema, Vista};
 
 pub const BARRA: f32 = 52.0;
 /// altura da faixa de título da janela própria de Ajustes (bolinhas + nome)
-pub const TITULO_AJUSTES: f32 = 28.0;
-/// altura da barra de abas (icones + rotulos) da janela de Ajustes: 28 + 53 = 81 px como no Safari de 4K
-pub const BARRA_AJUSTES: f32 = 53.0;
+pub const TITULO_AJUSTES: f32 = 32.0;
+/// altura da barra de abas (icones + rotulos) da janela de Ajustes: 32 + 54 = 86 px (como na
+/// captura do Safari 26 do usuário: linha separadora a 86 px do topo, pílula selecionada com 52 px)
+pub const BARRA_AJUSTES: f32 = 54.0;
 const LATERAL_W: f32 = 250.0;
 
 pub struct Layout {
@@ -135,10 +136,11 @@ fn layout_base() -> Layout {
     let abertura = if a().ajustes.barra_lateral { p } else { 1.0 - p };
     let lat = abertura > 0.001 && a().vista == Vista::Pagina;
     let fora = (1.0 - abertura) * (LATERAL_W + 16.0);
+    // Safari 26 (Gravação de referência do usuário): o painel de grupos de abas (barra lateral) é
+    // colado na borda esquerda e ocupa a altura inteira da janela, atrás da barra de ferramentas,
+    // e desliza para dentro/fora empurrando o conteúdo da página (sem cartão flutuante com margem).
     let lateral = if !lat {
         rf(0.0, 0.0, 0.0, h)
-    } else if liquid() {
-        rf(8.0 - fora, 8.0, 8.0 + LATERAL_W - fora, h - 8.0)
     } else {
         rf(-fora, 0.0, LATERAL_W - fora, h)
     };
@@ -157,7 +159,7 @@ fn layout_base() -> Layout {
     let lh = if a().vista == Vista::Pagina && !a().privado && !a().abas.is_empty() && !a().cur().inicio && crate::extensoes::id_da_loja(&a().cur().url).is_some() { 44.0 } else { 0.0 };
     let loja = rf(x0, y, w, y + lh);
     y += lh;
-    let pagina = rf(if lat && liquid() { (lateral.right + 8.0 * abertura).max(0.0) } else { x0 }, y, w, h);
+    let pagina = rf(x0, y, w, h);
     Layout { w, h, lateral, barra, abas, favs, busca, loja, pagina }
 }
 
@@ -660,7 +662,9 @@ fn semaforos_ajustes(cy: f32) {
     let e = crate::escuro();
     let golden = a().tema == Tema::Golden;
     let ativo = a().ativo;
-    let (raio, passo, x1) = (6.0f32, 19.0f32, 14.0f32);
+    // 14 px de diâmetro e 23 px entre centros, como na captura do Safari 26 (e com o mesmo tamanho
+    // dos botões da janela normal do Safari; antes eram 12 px e 19 px, apertados demais)
+    let (raio, passo, x1) = (7.0f32, 23.0f32, 14.0f32);
     let cores = semaforo::pick([rgb(255, 95, 87, 1.0), rgb(254, 188, 46, 1.0), rgb(40, 200, 64, 1.0)], semaforo::Kind::Fill);
     for (i, c) in cores.into_iter().enumerate() {
         let x = x1 + i as f32 * passo;
@@ -1410,32 +1414,32 @@ fn lateral(l: &Layout) {
         return;
     }
     let e = crate::escuro();
-    let fundo_l = if liquid() {
+    let fundo_l = tinted(if liquid() {
         if e { rgb(44, 44, 46, 1.0) } else { rgb(246, 246, 247, 1.0) }
+    } else if e {
+        rgb(40, 40, 42, 1.0)
     } else {
-        tinted(if e { rgb(40, 40, 42, 1.0) } else { rgb(232, 232, 232, 1.0) })
-    };
+        rgb(232, 232, 232, 1.0)
+    });
     let vidro = vidro_ativo();
     if !vidro && GFX.get().is_some() {
         comum::tahoe::set_panel(a().hwnd, rf(0.0, 0.0, 0.0, 0.0), 0.0);
     }
     if vidro && !sequoia_dwm() {
-        // o painel de vidro de baixo (tahoe::frame) aparece pelo furo, no mesmo canto
-        let rad = if liquid() { 18.0 } else { 0.0 };
-        comum::tahoe::set_panel(a().hwnd, r, rad);
+        // o painel de vidro de baixo (tahoe::frame) aparece pelo furo; agora o painel é reto e ocupa
+        // a altura inteira (a mesma área do furo), sem canto arredondado de cartão flutuante
+        comum::tahoe::set_panel(a().hwnd, r, 0.0);
     }
     if liquid() {
-        let rad = if a().tema == Tema::Golden { 16.0 } else { 18.0 };
-        sombra(r, rad, 1.6);
+        // painel de vidro colado na esquerda, de cima a baixo, como o painel de grupos de abas do
+        // Safari 26 da gravação de referência
         if vidro {
-            furar(r, rad);
+            furar(r, 0.0);
         } else {
-            fill(r, fundo_l, rad);
+            fill(r, fundo_l, 0.0);
         }
-        stroke_rect(r, if e { col(1.0, 1.0, 1.0, 0.1) } else { col(0.0, 0.0, 0.0, 0.08) }, rad, 0.5);
-        if a().tema == Tema::Tahoe {
-            stroke_rect(inflate(r, -0.75), col(1.0, 1.0, 1.0, if e { 0.12 } else { 0.85 }), rad - 0.75, 1.0);
-        }
+        // fio divisor entre o painel e a página
+        fill(rf(r.right - 1.0, 0.0, r.right, r.bottom), col(0.0, 0.0, 0.0, if e { 0.5 } else { 0.1 }), 0.0);
         semaforos(25.75, 0.0);
     } else {
         if vidro {
@@ -1450,15 +1454,34 @@ fn lateral(l: &Layout) {
         fill(rf(r.right - 1.0, 0.0, r.right, r.bottom), col(0.0, 0.0, 0.0, if e { 0.5 } else { 0.1 }), 0.0);
         semaforos(26.0, 0.0);
     }
-    // botões no alto da lateral (barra lateral e grupos)
+    // botões no alto da lateral
     let tc = texto_c();
-    let topo = if liquid() { rf(r.right - 72.0, 12.0, r.right - 8.0, 40.0) } else { rf(r.right - 66.0, 12.0, r.right - 8.0, 40.0) };
-    let bl = rf(topo.left, topo.top, topo.left + 34.0, topo.bottom);
-    botao(bl, Acao::Lateral, "", "i16", fundo_l, true);
-    icone_lateral(bl, tc);
-    let bg = rf(bl.right, topo.top, topo.right, topo.bottom);
-    botao(bg, Acao::Grupos, "", "i12", fundo_l, true);
-    chevron(bg, tc, 2, 0.9);
+    if liquid() {
+        // painel aberto (Safari 26): o botão da barra lateral fica junto às bolinhas (mesma posição de
+        // quando está fechado) e o botão quadrado "+" (novo grupo de abas / menu de grupos) fica no
+        // canto direito do painel
+        let bl = rf(95.0, 8.0, 133.0, 44.0);
+        botao(bl, Acao::Lateral, "", "i16", fundo_l, true);
+        icone_lateral(bl, tc);
+        let bp = rf(r.right - 36.0, 12.0, r.right - 12.0, 36.0);
+        if bp.left > bl.right + 6.0 {
+            let hov = quente(&bp);
+            fill(bp, if e { col(1.0, 1.0, 1.0, if hov { 0.18 } else { 0.10 }) } else { col(0.0, 0.0, 0.0, if hov { 0.12 } else { 0.06 }) }, 5.0);
+            stroke_rect(rf(bp.left + 0.5, bp.top + 0.5, bp.right - 0.5, bp.bottom - 0.5), if e { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.12) }, 4.5, 0.7);
+            let c = centro(&bp);
+            linha(c.x - 4.5, c.y, c.x + 4.5, c.y, tc, 1.3);
+            linha(c.x, c.y - 4.5, c.x, c.y + 4.5, tc, 1.3);
+            hit(bp, Acao::Grupos);
+        }
+    } else {
+        let topo = rf(r.right - 66.0, 12.0, r.right - 8.0, 40.0);
+        let bl = rf(topo.left, topo.top, topo.left + 34.0, topo.bottom);
+        botao(bl, Acao::Lateral, "", "i16", fundo_l, true);
+        icone_lateral(bl, tc);
+        let bg = rf(bl.right, topo.top, topo.right, topo.bottom);
+        botao(bg, Acao::Grupos, "", "i12", fundo_l, true);
+        chevron(bg, tc, 2, 0.9);
+    }
     // seções
     let x0 = r.left + 10.0;
     let x1 = r.right - 10.0;
@@ -2640,7 +2663,7 @@ fn ajustes(p: RectF) {
     fill(rf(p.left, topo.bottom - 1.0, p.right, topo.bottom), col(0.0, 0.0, 0.0, if e { 0.55 } else { 0.1 }), 0.0);
     let destaque = aj_azul();
     for (k, (sym, gl, rot, idx)) in PAINEIS.iter().enumerate() {
-        let b = rf(x_ini + k as f32 * bw, topo.top, x_ini + (k as f32 + 1.0) * bw - 2.0, topo.bottom - 9.0);
+        let b = rf(x_ini + k as f32 * bw, topo.top, x_ini + (k as f32 + 1.0) * bw - 2.0, topo.bottom - 2.0);
         let sel = a().painel == *idx;
         if sel {
             // no Tahoe o item escolhido fica numa pílula de vidro branca (claro) ou clara translúcida (escuro)
@@ -2677,7 +2700,7 @@ fn ajustes(p: RectF) {
             glifo(gl, "i12", ic, c_ic);
         }
         let c_rot = if sel && !inativa { destaque } else { c_rot_base };
-        text(&t(rot), if sel { tf("ajRotulo") } else { tf("ajRotuloN") }, rf(b.left - 2.0, b.top + 26.0, b.right + 2.0, b.top + 45.0), c_rot);
+        text(&t(rot), if sel { tf("ajRotulo") } else { tf("ajRotuloN") }, rf(b.left - 2.0, b.top + 23.0, b.right + 2.0, b.top + 42.0), c_rot);
         hit(b, Acao::PainelAjustes(*idx));
     }
     let corpo = rf(p.left, topo.bottom, p.right, p.bottom);
@@ -3094,7 +3117,20 @@ fn ajustes(p: RectF) {
     let b = |x: bool| if x { "1".to_string() } else { "0".to_string() };
     match painel_draw {
         0 => {
-            let padrao_txt = if crate::padrao::eh_padrao() { t("Safari is your default web browser.") } else { t("Safari is not your default web browser.") };
+            // quando o Safari não é o navegador padrão, a mensagem + botão ficam no TOPO do painel
+            // (centralizados numa linha, como na captura do Safari 26), e não no fim do formulário
+            if !crate::padrao::eh_padrao() {
+                let msg = t("Safari is not your default web browser.");
+                let rot_b = t("Set Default…");
+                let bw = (text_w(tf("ajCorpoC"), &rot_b) + 22.0).max(60.0);
+                let tw = text_w(tf("ajCorpo"), &msg);
+                let total = tw + 10.0 + bw;
+                let x_ = ((corpo.left + corpo.right) / 2.0 - total / 2.0).max(corpo.left + 12.0);
+                let by = y + (29.0 - alt_ctl) / 2.0;
+                text(&msg, tf("ajCorpo"), rf(x_, by, x_ + tw + 4.0, by + alt_ctl), t_c);
+                botao(rf(x_ + tw + 10.0, by, x_ + tw + 10.0 + bw, by + alt_ctl), &rot_b, 10, true);
+                y += 29.0 + 22.0;
+            }
             let hist = match aj.remover_hist_dias { 1 => t("After one day"), 7 => t("After one week"), 14 => t("After two weeks"), 30 => t("After one month"), 365 => t("After one year"), _ => t("Manually") };
             let pasta = if aj.pasta_downloads.is_empty() { t("Downloads") } else { std::path::Path::new(&aj.pasta_downloads).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() };
             caixa(
@@ -3120,7 +3156,6 @@ fn ajustes(p: RectF) {
                 &[
                     ln_pasta(t("File download location"), pasta, 28, aj.pasta_downloads.is_empty()),
                     ln(t("Ask where to save each download"), b(aj.perguntar_download), 29),
-                    ln(padrao_txt, if crate::padrao::eh_padrao() { String::new() } else { format!("!{}", t("Set Default…")) }, 10),
                 ],
             );
         }
