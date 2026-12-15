@@ -1918,6 +1918,153 @@ fn icone_painel(sym: &str) -> (f32, f32) {
     }
 }
 
+// ------------------------------------------------------------------ transicao ao trocar de painel
+// Como no Safari do Ventura: o conteudo some, a altura da janela muda suavemente e o conteudo novo aparece.
+pub struct TransAjustes {
+    pub de: u8,
+    pub para: u8,
+    pub fase: u8, // 0 esconde o conteudo antigo, 1 muda a altura, 2 mostra o conteudo novo
+    pub t0: u32,
+    pub h_de: i32,
+    pub h_para: i32,
+}
+static TRANS: Global<Option<TransAjustes>> = Global::new(None);
+static PAINEL_DESENHO: Global<Option<u8>> = Global::new(None);
+const TRANS_FADE_OUT: u32 = 80;
+const TRANS_ALTURA: u32 = 190;
+const TRANS_FADE_IN: u32 = 130;
+
+fn agora_ms() -> u32 {
+    unsafe { comum::windows::Win32::System::SystemInformation::GetTickCount() }
+}
+fn altura_janela(h: HWND) -> i32 {
+    unsafe {
+        let mut r = RECT::default();
+        if GetWindowRect(h, &mut r).is_ok() { r.bottom - r.top } else { 0 }
+    }
+}
+pub fn transicao_ativa() -> bool {
+    TRANS.get().is_some()
+}
+/// true quando o conteudo novo ja esta desenhado (invisivel) e so falta medir a altura da janela
+pub fn transicao_precisa_alvo() -> bool {
+    matches!(TRANS.get().as_ref(), Some(t) if t.fase == 1 && t.h_para == 0)
+}
+/// troca o painel da janela de Ajustes com a transicao (some, muda a altura, aparece)
+pub fn trocar_painel_ajustes(novo: u8) {
+    let anterior = a().painel;
+    if !a().ajustes_janela || app2d::modo_foto() || a().hwnd.0.is_null() {
+        a().painel = novo;
+        return;
+    }
+    let agora = agora_ms();
+    if let Some(t) = TRANS.get().as_mut() {
+        if t.para == novo {
+            a().painel = novo;
+            return;
+        }
+        a().painel = novo;
+        let de = t.de;
+        if t.fase == 0 {
+            // ainda aparece o conteudo antigo: so troca o destino e recomeca o esconder
+            t.para = novo;
+            t.t0 = agora;
+        } else {
+            // ja esta escondido/mudando de altura: vai direto para a nova altura
+            *t = TransAjustes { de, para: novo, fase: 1, t0: agora, h_de: altura_janela(a().hwnd), h_para: 0 };
+            *PAINEL_DESENHO.get() = Some(novo);
+        }
+        *DICA_ESTADO.get() = None;
+        *DICA_CAND.get() = None;
+        crate::invalidar();
+        return;
+    }
+    if anterior == novo {
+        return;
+    }
+    a().painel = novo;
+    *TRANS.get() = Some(TransAjustes { de: anterior, para: novo, fase: 0, t0: agora, h_de: 0, h_para: 0 });
+    *PAINEL_DESENHO.get() = Some(anterior);
+    *DICA_ESTADO.get() = None;
+    *DICA_CAND.get() = None;
+    unsafe {
+        let _ = comum::windows::Win32::UI::WindowsAndMessaging::SetTimer(a().hwnd, 12, 16, None);
+    }
+    crate::invalidar();
+}
+/// o `ajustar_altura_ajustes` avisa a altura fisica desejada para o painel novo; a animacao comeca aqui
+pub fn transicao_definir_alvo(h_para: i32) {
+    if let Some(t) = TRANS.get().as_mut() {
+        if t.fase == 1 && t.h_para == 0 {
+            t.h_de = altura_janela(a().hwnd);
+            t.h_para = h_para.max(60);
+            t.t0 = agora_ms();
+        }
+    }
+}
+/// avanca a transicao (timer de 16 ms da janela). Devolve true enquanto continua.
+pub fn transicao_avancar(hwnd: HWND) -> bool {
+    let agora = agora_ms();
+    let Some(t) = TRANS.get().as_mut() else { return false };
+    let mut terminar = false;
+    match t.fase {
+        0 => {
+            let p = (agora.wrapping_sub(t.t0) as f32 / TRANS_FADE_OUT as f32).clamp(0.0, 1.0);
+            if p >= 1.0 {
+                t.fase = 1;
+                t.t0 = agora;
+                t.h_para = 0;
+                *PAINEL_DESENHO.get() = Some(t.para);
+            }
+        }
+        1 => {
+            if t.h_para != 0 {
+                let p = (agora.wrapping_sub(t.t0) as f32 / TRANS_ALTURA as f32).clamp(0.0, 1.0);
+                let q = p * p * (3.0 - 2.0 * p);
+                let h = (t.h_de as f32 + (t.h_para - t.h_de) as f32 * q).round() as i32;
+                unsafe {
+                    let mut r = RECT::default();
+                    if GetWindowRect(hwnd, &mut r).is_ok() {
+                        let w = r.right - r.left;
+                        let _ = SetWindowPos(hwnd, None, 0, 0, w, h.max(60), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    }
+                }
+                if p >= 1.0 {
+                    t.fase = 2;
+                    t.t0 = agora;
+                }
+            }
+        }
+        _ => {
+            let p = (agora.wrapping_sub(t.t0) as f32 / TRANS_FADE_IN as f32).clamp(0.0, 1.0);
+            if p >= 1.0 {
+                terminar = true;
+            }
+        }
+    }
+    if terminar {
+        *TRANS.get() = None;
+        *PAINEL_DESENHO.get() = None;
+        unsafe {
+            let _ = comum::windows::Win32::UI::WindowsAndMessaging::KillTimer(hwnd, 12);
+        }
+        crate::invalidar();
+        return false;
+    }
+    crate::invalidar();
+    true
+}
+/// opacidade (0..1) da camada da cor de fundo por cima do conteudo durante a transicao
+pub fn transicao_veu() -> Option<f32> {
+    let t = TRANS.get().as_ref()?;
+    let agora = agora_ms();
+    match t.fase {
+        0 => Some((agora.wrapping_sub(t.t0) as f32 / TRANS_FADE_OUT as f32).clamp(0.0, 1.0)),
+        1 => Some(1.0),
+        _ => Some(1.0 - (agora.wrapping_sub(t.t0) as f32 / TRANS_FADE_IN as f32).clamp(0.0, 1.0)),
+    }
+}
+
 fn ajustes(p: RectF) {
     let e = crate::escuro();
     let inativa = !a().ativo;
@@ -1989,7 +2136,8 @@ fn ajustes(p: RectF) {
     let ctl_r = ctl_l + col_dir;
     let mut y = corpo.top + 20.0 - a().rolagem;
     let y_ini = y;
-    let titulo_painel = titulo_ajustes(a().painel);
+    let painel_draw = (*PAINEL_DESENHO.get()).unwrap_or(a().painel);
+    let titulo_painel = titulo_ajustes(painel_draw);
     let t_c = aj_texto();
     let t_g = aj_cinza();
     let t_b = destaque;
@@ -2245,7 +2393,7 @@ fn ajustes(p: RectF) {
     };
     let aj = a().ajustes.clone();
     let b = |x: bool| if x { "1".to_string() } else { "0".to_string() };
-    match a().painel {
+    match painel_draw {
         0 => {
             let padrao_txt = if crate::padrao::eh_padrao() { t("Safari is your default web browser.") } else { t("Safari is not your default web browser.") };
             let hist = match aj.remover_hist_dias { 1 => t("After one day"), 7 => t("After one week"), 14 => t("After two weeks"), 30 => t("After one month"), 365 => t("After one year"), _ => t("Manually") };
@@ -2613,9 +2761,14 @@ fn ajustes(p: RectF) {
     text("?", tf("ajAjuda"), ajuda, if e { rgb(235, 235, 238, 1.0) } else { rgb(90, 90, 94, 1.0) });
     hit(ajuda, Acao::AjudaAjustes);
     dica(ajuda, &aj_txt("Help", "ヘルプ"));
+    // transicao de painel: veu da cor do fundo cobre o conteudo enquanto ele some/muda de altura/aparece
+    if let Some(veu) = transicao_veu() {
+        let f = aj_fundo();
+        fill(corpo, col(f.r, f.g, f.b, veu.clamp(0.0, 1.0)), 0.0);
+    }
     // A janela de Ajustes cresce/encolhe para caber no painel atual (como no Safari do Mac)
     crate::ajustar_altura_ajustes(20.0 + (y - y_ini) + 10.0);
-    if dica_fim() {
+    if !transicao_ativa() && dica_fim() {
         desenhar_dica();
     }
 }
@@ -2687,7 +2840,8 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
         }
         17 => crate::extensoes::carregar_de_pasta(),
         18 => {
-            a().painel = 4;
+            trocar_painel_ajustes(4);
+            a().rolagem = 0.0;
             a().chrome_perfis = crate::chrome::perfis();
         }
         19 => {

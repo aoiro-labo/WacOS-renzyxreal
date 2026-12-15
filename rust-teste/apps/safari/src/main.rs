@@ -276,7 +276,7 @@ pub fn ajustar_altura_ajustes(altura_conteudo: f32) {
         }
         let s_ = GetDpiForWindow(h).max(96) as f32 / 96.0;
         let largura = wr.right - wr.left;
-        let desejada = ((ui::TITULO_AJUSTES + 72.0 + altura_conteudo) * s_).round() as i32;
+        let desejada = ((ui::TITULO_AJUSTES + ui::BARRA_AJUSTES + altura_conteudo) * s_).round() as i32;
         let mut nova = desejada;
         let (mut x, mut y) = (wr.left, wr.top);
         let primeira = *AJ_ALTURA_INICIAL.get();
@@ -295,6 +295,14 @@ pub fn ajustar_altura_ajustes(altura_conteudo: f32) {
             }
         }
         nova = nova.max((190.0 * s_) as i32);
+        // durante a troca de painel quem muda a altura e a animacao (ui::transicao_avancar)
+        if ui::transicao_ativa() {
+            if ui::transicao_precisa_alvo() {
+                ui::transicao_definir_alvo(nova);
+                *AJ_ALTURA_INICIAL.get() = false;
+            }
+            return;
+        }
         if primeira || (nova - (wr.bottom - wr.top)).abs() >= 2 {
             let flags = if primeira { SWP_NOZORDER | SWP_NOACTIVATE } else { SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE };
             let _ = SetWindowPos(h, None, if primeira { x } else { 0 }, if primeira { y } else { 0 }, largura, nova, flags);
@@ -2286,7 +2294,8 @@ fn clique(x: f32, y: f32, direito: bool, duplo: bool) {
                 }
             }
             Acao::PainelAjustes(k) => {
-                a().painel = k;
+                // na janela própria de Ajustes a troca tem transição (esconde, muda a altura, mostra)
+                ui::trocar_painel_ajustes(k);
                 a().rolagem = 0.0;
                 if k == 4 || k == 6 {
                     a().chrome_perfis = chrome::perfis();
@@ -2527,6 +2536,10 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 if w_.0 == 11 {
                     // a dica (tooltip) dos Ajustes apareceu depois do tempo parado no controle
                     invalidar();
+                }
+                if w_.0 == 12 {
+                    // transicao de painel dos Ajustes: esconder -> altura suave -> mostrar
+                    ui::transicao_avancar(h);
                 }
                 if w_.0 == 10 {
                     // teste: --testar-temas passa por Golden Gate, Tahoe, Sequoia e volta ao Golden Gate (1 por segundo)
