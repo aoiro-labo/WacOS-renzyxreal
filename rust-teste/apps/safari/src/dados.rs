@@ -12,7 +12,7 @@ pub fn pasta() -> PathBuf {
 /// o perfil em uso: favoritos, histórico, Lista de Leitura, abas fixadas, sessão, privacidade e o vínculo com o
 /// Chrome são de cada perfil (o "Personal" fica na raiz, como antes; os outros em perfis\<nome>)
 static PERFIL: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
-const DO_PERFIL: &[&str] = &["ext_verificado.txt", "grupos.txt", "abas_sem_grupo.txt", "permissoes.txt", "zoom_sites.txt", "leitor_sites.txt", "favoritos.txt", "leitura.txt", "historico.txt", "fixadas.txt", "sessao.txt", "privacidade.txt", "chrome.txt", "extensoes.txt", "extensoes_pendentes.txt", "extensoes_ocultas.txt"];
+const DO_PERFIL: &[&str] = &["ext_verificado.txt", "grupos.txt", "abas_sem_grupo.txt", "permissoes.txt", "permissoes_padrao.txt", "bloqueadores_sites.txt", "autoplay_sites.txt", "zoom_sites.txt", "leitor_sites.txt", "favoritos.txt", "leitura.txt", "historico.txt", "fixadas.txt", "sessao.txt", "privacidade.txt", "chrome.txt", "extensoes.txt", "extensoes_pendentes.txt", "extensoes_ocultas.txt", "extensoes_estado.txt"];
 
 pub fn usar_perfil(p: &str) {
     *PERFIL.lock().unwrap() = p.to_string();
@@ -473,6 +473,8 @@ pub struct Ajustes {
     /// Senhas: alerta de vazamento; Websites/Extensoes: compartilhar entre dispositivos
     pub alerta_vazamento: bool,
     pub compartilhar_dispositivos: bool,
+    /// Websites > Auto-Play: comportamento padrao dos sites sem ajuste proprio (true = permitir)
+    pub autoplay_padrao: bool,
 }
 impl Default for Ajustes {
     fn default() -> Self {
@@ -534,6 +536,7 @@ impl Default for Ajustes {
             codificacao: "shift_jis".into(),
             alerta_vazamento: true,
             compartilhar_dispositivos: true,
+            autoplay_padrao: true,
         }
     }
 }
@@ -600,6 +603,7 @@ pub fn ajustes() -> Ajustes {
             "codificacao" => a.codificacao = v.trim().into(),
             "alerta_vazamento" => a.alerta_vazamento = b,
             "compartilhar_dispositivos" => a.compartilhar_dispositivos = b,
+            "autoplay_padrao" => a.autoplay_padrao = b,
             _ => {}
         }
     }
@@ -667,6 +671,7 @@ pub fn salvar_ajustes(a: &Ajustes) {
             format!("codificacao={}", a.codificacao),
             format!("alerta_vazamento={}", b(a.alerta_vazamento)),
             format!("compartilhar_dispositivos={}", b(a.compartilhar_dispositivos)),
+            format!("autoplay_padrao={}", b(a.autoplay_padrao)),
         ],
     );
 }
@@ -1130,6 +1135,145 @@ pub fn alternar_leitor_site(dom: &str) {
         v.push(dom.to_string());
     }
     gravar("leitor_sites.txt", &v);
+}
+/// Leitor automatico: liga/desliga um site (para o pop-up do painel Websites)
+pub fn guardar_leitor_site(dom: &str, on: bool) {
+    let mut v = leitor_sites();
+    let tem = v.iter().any(|x| x == dom);
+    if on && !tem {
+        v.push(dom.to_string());
+    }
+    if !on && tem {
+        v.retain(|x| x != dom);
+    }
+    gravar("leitor_sites.txt", &v);
+}
+
+// ---------------------------------------------------------------- permissoes por site e por tipo
+/// comportamento padrao de um tipo de permissao: "ask" (perguntar), "allow" ou "deny"
+pub fn permissao_padrao(tipo: &str) -> String {
+    ler("permissoes_padrao.txt")
+        .iter()
+        .find_map(|l| {
+            let (k, v) = l.split_once('\t')?;
+            (k == tipo).then(|| v.trim().to_string())
+        })
+        .unwrap_or_else(|| "ask".into())
+}
+pub fn guardar_permissao_padrao(tipo: &str, valor: &str) {
+    let mut v: Vec<(String, String)> = ler("permissoes_padrao.txt")
+        .iter()
+        .filter_map(|l| {
+            let (k, v) = l.split_once('\t')?;
+            Some((k.to_string(), v.trim().to_string()))
+        })
+        .collect();
+    v.retain(|(k, _)| k != tipo);
+    if valor != "ask" {
+        v.push((tipo.to_string(), valor.to_string()));
+    }
+    gravar("permissoes_padrao.txt", &v.iter().map(|(k, v)| format!("{k}\t{v}")).collect::<Vec<_>>());
+}
+pub fn remover_permissao_site(dom: &str, tipo: &str) {
+    let mut v = permissoes();
+    v.retain(|x| !(x.0 == dom && x.1 == tipo));
+    salvar_permissoes(&v);
+}
+pub fn remover_permissoes_site(dom: &str) {
+    let mut v = permissoes();
+    v.retain(|x| x.0 != dom);
+    salvar_permissoes(&v);
+}
+
+// ---------------------------------------------------------------- por site: bloqueador e autoplay
+fn ler_mapa_bool(n: &str) -> Vec<(String, bool)> {
+    ler(n)
+        .iter()
+        .filter_map(|l| {
+            let (d, v) = l.split_once('\t')?;
+            Some((d.to_string(), v.trim() == "1"))
+        })
+        .collect()
+}
+fn gravar_mapa_bool(n: &str, v: &[(String, bool)]) {
+    gravar(n, &v.iter().map(|(d, b)| format!("{d}\t{}", if *b { 1 } else { 0 })).collect::<Vec<_>>());
+}
+/// todos os ajustes proprios de bloqueador (dominio, ligado)
+pub fn bloqueadores_lista() -> Vec<(String, bool)> {
+    ler_mapa_bool("bloqueadores_sites.txt")
+}
+/// todos os ajustes proprios de autoplay (dominio, permitido)
+pub fn autoplay_lista() -> Vec<(String, bool)> {
+    ler_mapa_bool("autoplay_sites.txt")
+}
+/// ajuste proprio do site para o bloqueador de conteudo (None = usa o padrao)
+pub fn bloqueador_site(dom: &str) -> Option<bool> {
+    ler_mapa_bool("bloqueadores_sites.txt").into_iter().find(|(d, _)| d == dom).map(|(_, b)| b)
+}
+pub fn bloqueador_ativo(dom: &str, padrao: bool) -> bool {
+    bloqueador_site(dom).unwrap_or(padrao)
+}
+pub fn guardar_bloqueador_site(dom: &str, valor: Option<bool>, padrao: bool) {
+    let mut v = ler_mapa_bool("bloqueadores_sites.txt");
+    v.retain(|(d, _)| d != dom);
+    if let Some(b) = valor {
+        if b != padrao {
+            v.push((dom.to_string(), b));
+        }
+    }
+    gravar_mapa_bool("bloqueadores_sites.txt", &v);
+}
+/// ajuste proprio do site para autoplay (true = permitir; None = usa o padrao)
+pub fn autoplay_site(dom: &str) -> Option<bool> {
+    ler_mapa_bool("autoplay_sites.txt").into_iter().find(|(d, _)| d == dom).map(|(_, b)| b)
+}
+pub fn autoplay_permitido(dom: &str, padrao_permitir: bool) -> bool {
+    autoplay_site(dom).unwrap_or(padrao_permitir)
+}
+pub fn guardar_autoplay_site(dom: &str, valor: Option<bool>, padrao_permitir: bool) {
+    let mut v = ler_mapa_bool("autoplay_sites.txt");
+    v.retain(|(d, _)| d != dom);
+    if let Some(b) = valor {
+        if b != padrao_permitir {
+            v.push((dom.to_string(), b));
+        }
+    }
+    gravar_mapa_bool("autoplay_sites.txt", &v);
+}
+
+// ---------------------------------------------------------------- extensoes: estado real + fila de comandos
+/// fotografia das extensoes instaladas no perfil (para a janela de Ajustes, que nao tem motor WebView2)
+pub fn ler_ext_estado() -> Vec<String> {
+    ler("extensoes_estado.txt")
+}
+pub fn salvar_ext_estado(linhas: &[String]) {
+    gravar("extensoes_estado.txt", linhas);
+}
+/// enfileira um comando para a janela do navegador do perfil (arquivo global, um comando por linha)
+pub fn enfileirar_cmd_ext(perfil: &str, cmd: &str) {
+    let mut v = ler("extensoes_cmd.txt");
+    v.push(format!("{}\t{}", limpa_campo(perfil), cmd));
+    gravar("extensoes_cmd.txt", &v);
+}
+/// tira da fila os comandos deste perfil (os dos outros perfis ficam)
+pub fn pegar_cmds_ext(perfil: &str) -> Vec<String> {
+    let todas = ler("extensoes_cmd.txt");
+    let p = limpa_campo(perfil);
+    let mut meus = Vec::new();
+    let mut resto = Vec::new();
+    for l in todas {
+        if let Some((quem, cmd)) = l.split_once('\t') {
+            if quem == p {
+                meus.push(cmd.to_string());
+            } else {
+                resto.push(l);
+            }
+        }
+    }
+    if !meus.is_empty() {
+        gravar("extensoes_cmd.txt", &resto);
+    }
+    meus
 }
 
 // ---------------------------------------------------------------- Grupos de Abas

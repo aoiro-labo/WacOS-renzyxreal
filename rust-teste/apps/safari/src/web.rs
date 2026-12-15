@@ -134,6 +134,31 @@ fn ler_itens(c: &ICoreWebView2ContextMenuItemCollection, nivel: u32) -> Vec<Item
     v
 }
 
+/// Ajustes > Websites > Auto-Play: injetado quando o site esta como "bloquear" (ou o padrao e bloquear).
+/// Pausa o que ja esta tocando, impede play() sem gesto do usuario e segura midia que a pagina inserir depois.
+const AUTOPLAY_BLOQUEAR_JS: &str = r#"(function(){
+  try {
+    var pausar = function(m){ try { if (m && (m.autoplay || !m.paused)) { m.autoplay = false; m.pause(); } } catch (e) {} };
+    var pausarTudo = function(raiz){ if (!raiz || !raiz.querySelectorAll) return; if (raiz.tagName === 'VIDEO' || raiz.tagName === 'AUDIO') pausar(raiz); raiz.querySelectorAll('video,audio').forEach(pausar); };
+    pausarTudo(document);
+    if (!window.__wacosAutoplayBlock) {
+      window.__wacosAutoplayBlock = true;
+      var orig = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function(){
+        try {
+          var ativo = navigator.userActivation && navigator.userActivation.hasBeenActive;
+          if (!ativo) { try { this.pause(); } catch (e) {} return Promise.reject(new DOMException('Autoplay is blocked for this website', 'NotAllowedError')); }
+        } catch (e) {}
+        return orig.apply(this, arguments);
+      };
+      var obs = new MutationObserver(function(muts){
+        muts.forEach(function(mu){ (mu.addedNodes || []).forEach(function(n){ try { pausarTudo(n); } catch (e) {} }); });
+      });
+      if (document.documentElement) obs.observe(document.documentElement, { childList: true, subtree: true });
+    }
+  } catch (e) {}
+})();"#;
+
 const BORDA_JS: &str = r#"(() => {
   if (window.top !== window) return;
   const montar = () => {
@@ -351,6 +376,12 @@ fn configurar(id: u32, ctl: ICoreWebView2Controller) {
                 }
                 postar(Ev::Concluido(id, ok.as_bool()));
                 if let Some(w) = w {
+                    // Ajustes > Websites > Auto-Play: bloqueia a reproducao automatica nos sites sem permissao
+                    let u = texto_de(|p| w.Source(p));
+                    let dom = dados::dominio(&u);
+                    if !dom.is_empty() && !dados::autoplay_permitido(&dom, a().ajustes.autoplay_padrao) {
+                        script(&w, AUTOPLAY_BLOQUEAR_JS, |_| {});
+                    }
                     cor_da_pagina(id, &w);
                 }
                 Ok(())
@@ -415,6 +446,19 @@ fn configurar(id: u32, ctl: ICoreWebView2Controller) {
                 if let Some(sim) = dados::permissao(&dom, tipo) {
                     let _ = args.SetState(if sim { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY });
                     return Ok(());
+                }
+                // Ajustes > Websites > (camera, microfone, localizacao, notificacoes, downloads...):
+                // o comportamento padrao do tipo vale para os sites sem ajuste proprio
+                match dados::permissao_padrao(tipo).as_str() {
+                    "allow" => {
+                        let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+                        return Ok(());
+                    }
+                    "deny" => {
+                        let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY);
+                        return Ok(());
+                    }
+                    _ => {}
                 }
                 if let Ok(adiar) = args.GetDeferral() {
                     postar(Ev::Permissao(Box::new(PedidoPermissao { args: args.clone(), adiar, dominio: dom, tipo: tipo.to_string() })));
@@ -518,37 +562,40 @@ fn configurar(id: u32, ctl: ICoreWebView2Controller) {
                 &mut tk,
             );
         }
-        // rastreadores conhecidos: bloqueados e contados no Relatório de Privacidade
-        if a().ajustes.bloquear_rastreadores {
-            for r in dados::RASTREADORES {
-                let f = wz(&format!("*://*.{r}/*"));
-                let _ = wv.AddWebResourceRequestedFilter(pc(&f), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
-                let f = wz(&format!("*://{r}/*"));
-                let _ = wv.AddWebResourceRequestedFilter(pc(&f), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
-            }
-            let _ = wv.add_WebResourceRequested(
-                &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
-                    let Some(args) = args else { return Ok(()) };
-                    let Ok(req) = args.Request() else { return Ok(()) };
-                    let u = texto_de(|p| req.Uri(p));
-                    if let Some(r) = dados::rastreador_de(&u) {
-                        if let Some(env) = a().env.clone() {
-                            let frase = wz("Blocked");
-                            let cab = wz("");
-                            if let Ok(resp) = env.CreateWebResourceResponse(None, 403, pc(&frase), pc(&cab)) {
-                                let _ = args.SetResponse(&resp);
-                            }
-                        }
-                        let site = a().aba(id).map(|t| dados::dominio(&t.url)).unwrap_or_default();
-                        if !a().privado {
-                            dados::anotar_rastreador(r, &site);
+        // rastreadores conhecidos: bloqueados e contados no Relatório de Privacidade. O filtro fica sempre
+        // registrado para que Ajustes > Websites > Content Blockers possa ligar/desligar por site (o padrao
+        // continua sendo a opcao de Privacidade > "Prevent cross-site tracking")
+        for r in dados::RASTREADORES {
+            let f = wz(&format!("*://*.{r}/*"));
+            let _ = wv.AddWebResourceRequestedFilter(pc(&f), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+            let f = wz(&format!("*://{r}/*"));
+            let _ = wv.AddWebResourceRequestedFilter(pc(&f), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+        }
+        let _ = wv.add_WebResourceRequested(
+            &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let Ok(req) = args.Request() else { return Ok(()) };
+                let u = texto_de(|p| req.Uri(p));
+                if let Some(r) = dados::rastreador_de(&u) {
+                    let site = a().aba(id).map(|t| dados::dominio(&t.url)).unwrap_or_default();
+                    if !dados::bloqueador_ativo(&site, a().ajustes.bloquear_rastreadores) {
+                        return Ok(());
+                    }
+                    if let Some(env) = a().env.clone() {
+                        let frase = wz("Blocked");
+                        let cab = wz("");
+                        if let Ok(resp) = env.CreateWebResourceResponse(None, 403, pc(&frase), pc(&cab)) {
+                            let _ = args.SetResponse(&resp);
                         }
                     }
-                    Ok(())
-                })),
-                &mut tk,
-            );
-        }
+                    if !a().privado && !site.is_empty() {
+                        dados::anotar_rastreador(r, &site);
+                    }
+                }
+                Ok(())
+            })),
+            &mut tk,
+        );
         let _ = ctl.add_AcceleratorKeyPressed(
             &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
                 let Some(args) = args else { return Ok(()) };

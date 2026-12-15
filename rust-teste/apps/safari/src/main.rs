@@ -211,6 +211,8 @@ pub struct App {
     /// extensões do perfil (o motor diz quais; o resto vem do manifest)
     pub extensoes: Vec<extensoes::Ext>,
     pub ext_carregadas: bool,
+    /// a lista de extensoes do motor ja chegou (o snapshot em disco esta atualizado)
+    pub ext_listado: bool,
     /// ids da loja sendo baixados e o último erro
     pub instalando: Vec<String>,
     pub aviso_ext: String,
@@ -712,9 +714,12 @@ fn abrir_ajustes_janela(painel: Option<u8>) {
         }
         return;
     }
+    // a janela de Ajustes usa o mesmo perfil da janela que a abriu (extensoes, websites, privacidade e
+    // configuracoes do perfil sao por perfil)
+    let perfil = a().perfil.replace('"', "");
     let args = match painel {
-        Some(p) => format!("--janela-ajustes --painel {p}"),
-        None => "--janela-ajustes".to_string(),
+        Some(p) => format!("--janela-ajustes --painel {p} --perfil \"{perfil}\""),
+        None => format!("--janela-ajustes --perfil \"{perfil}\""),
     };
     abrir_janela(&args);
 }
@@ -1411,6 +1416,18 @@ pub fn trocar_grupo(k: usize) {
 static TEMA_VISTO: Global<(Tema, bool, bool, String)> = Global::new((Tema::Sequoia, false, false, String::new()));
 /// troca o visual na hora quando o WacOS muda de tema (os Ajustes nem sempre avisam as janelas)
 fn conferir_tema() {
+    if a().ajustes_janela {
+        // a janela de Ajustes acompanha o estado real das extensoes (snapshot gravado pela janela do navegador)
+        if a().painel == 4 || a().painel == 5 {
+            invalidar();
+        }
+    } else if a().ext_listado {
+        // comandos de extensao pedidos pela janela de Ajustes (outro processo): ligar/desligar, remover, opcoes...
+        let p = a().perfil.clone();
+        for c in dados::pegar_cmds_ext(&p) {
+            extensoes::executar_cmd_ext(&p, &c);
+        }
+    }
     // a cor de destaque (Ajustes > Aparência) também entra: mudar só o destaque repinta a janela na hora
     let agora = (tema_atual(), semaforo::grafite(), escuro(), comum::ajustes::setting("destaque", "multicor"));
     let antes = TEMA_VISTO.get().clone();
@@ -2804,7 +2821,7 @@ fn main() {
             pula = false;
             continue;
         }
-        if ["--foto", "--estilo", "--tema", "--vista", "--perfil", "--foto-espera", "--largura", "--altura", "--painel", "--instalar-ext", "--checar-chrome", "--importar-chrome", "--abrir-popup", "--rolar", "--mouse", "--inativo", "--novo-perfil"].contains(&x.as_str()) {
+        if ["--foto", "--estilo", "--tema", "--vista", "--perfil", "--foto-espera", "--largura", "--altura", "--painel", "--instalar-ext", "--checar-chrome", "--importar-chrome", "--abrir-popup", "--rolar", "--mouse", "--inativo", "--novo-perfil", "--site-cat", "--site-row", "--ext-sel"].contains(&x.as_str()) {
             pula = true;
             continue;
         }
@@ -2864,6 +2881,7 @@ fn main() {
         fechadas_titulos: Vec::new(),
         extensoes: Vec::new(),
         ext_carregadas: false,
+        ext_listado: false,
         instalando: Vec::new(),
         aviso_ext: String::new(),
         painel: 0,
@@ -3033,6 +3051,15 @@ fn main() {
         if v.len() == 2 {
             a().mouse = (v[0], v[1]);
         }
+    }
+    // testes de foto: categoria/linha do painel Websites e extensao selecionada
+    if let Some(v) = arg_valor("--site-cat") {
+        if let Ok(n) = v.parse::<usize>() {
+            ui::site_cat_forcar(n, arg_valor("--site-row").and_then(|s| s.parse().ok()));
+        }
+    }
+    if let Some(v) = arg_valor("--ext-sel").and_then(|s| s.parse().ok()) {
+        ui::ext_sel_forcar(v);
     }
     reconstruir_menu();
     if !a().ajustes_janela {

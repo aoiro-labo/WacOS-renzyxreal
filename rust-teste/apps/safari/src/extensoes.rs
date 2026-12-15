@@ -30,6 +30,8 @@ pub struct Ext {
     pub icone: Option<Vec<u8>>,
     pub popup: Option<String>,
     pub opcoes: Option<String>,
+    pub descricao: String,
+    pub autor: String,
 }
 
 pub fn pasta_ext(perfil: &str) -> PathBuf {
@@ -110,7 +112,13 @@ pub fn ler_manifest(pasta: &Path) -> Option<Ext> {
         .or_else(|| m.get("options_page"))
         .and_then(|x| x.as_str())
         .map(|x| x.trim_start_matches('/').to_string());
-    Some(Ext { nome, versao, pasta: pasta.to_string_lossy().into_owned(), icone, popup, opcoes, ..Default::default() })
+    let descricao = traduzir(pasta, &m, m.get("description").and_then(|x| x.as_str()).unwrap_or(""));
+    let autor = m
+        .get("author")
+        .and_then(|x| x.as_str().map(str::to_string).or_else(|| x.get("name").and_then(|y| y.as_str()).map(str::to_string)))
+        .or_else(|| m.pointer("/developer/name").and_then(|y| y.as_str()).map(str::to_string))
+        .unwrap_or_default();
+    Some(Ext { nome, versao, pasta: pasta.to_string_lossy().into_owned(), icone, popup, opcoes, descricao, autor, ..Default::default() })
 }
 
 // ---------------------------------------------------------------- motor
@@ -204,7 +212,9 @@ pub fn listar() {
             }
         }
         v.sort_by_key(|e| e.nome.to_lowercase());
+        salvar_snapshot_ext(&v);
         a().extensoes = v;
+        a().ext_listado = true;
         // teste: --abrir-popup <nome> abre o popup dessa extensão quando a lista chega
         if let Some(nome) = comum::arg_valor("--abrir-popup") {
             static FEITO: std::sync::Once = std::sync::Once::new();
@@ -616,6 +626,96 @@ pub fn instalar_pendentes() {
     }
     for p in pend {
         adicionar_pasta(&p);
+    }
+}
+
+// ---------------------------------------------------------------- estado no disco (para a janela de Ajustes)
+/// grava a fotografia das extensões do perfil (id, nome, versão, ativa, pasta) em extensoes_estado.txt;
+/// a janela de Ajustes é outro processo, sem motor WebView2, e lê daqui
+pub fn salvar_snapshot_ext(v: &[Ext]) {
+    let linhas: Vec<String> = v
+        .iter()
+        .map(|e| format!("{}\t{}\t{}\t{}\t{}", e.id, e.nome.replace(['\t', '\n', '\r'], " "), e.versao, if e.ativa { 1 } else { 0 }, e.pasta))
+        .collect();
+    dados::salvar_ext_estado(&linhas);
+}
+/// extensões do perfil atual para exibir nos Ajustes (fotografia; se nunca abriu janela, lê as pastas vinculadas)
+pub fn ler_snapshot_ext() -> Vec<Ext> {
+    let linhas = dados::ler_ext_estado();
+    let mut out = Vec::new();
+    for l in &linhas {
+        let p: Vec<&str> = l.split('\t').collect();
+        if p.len() < 5 {
+            continue;
+        }
+        let pasta = p[4].to_string();
+        let mut x = ler_manifest(Path::new(&pasta)).unwrap_or_default();
+        x.id = p[0].to_string();
+        x.nome = p[1].to_string();
+        x.versao = p[2].to_string();
+        x.ativa = p[3] == "1";
+        x.pasta = pasta;
+        out.push(x);
+    }
+    if linhas.is_empty() {
+        for (id, pasta) in dados::extensoes_pastas() {
+            if let Some(mut x) = ler_manifest(Path::new(&pasta)) {
+                x.id = id;
+                x.ativa = true;
+                out.push(x);
+            }
+        }
+        out.sort_by_key(|e| e.nome.to_lowercase());
+    }
+    out
+}
+/// liga/desliga na fotografia (resposta imediata nos Ajustes; o motor confirma depois)
+pub fn alternar_snapshot_ext(id: &str) -> bool {
+    let mut linhas = dados::ler_ext_estado();
+    let mut novo = false;
+    for l in linhas.iter_mut() {
+        let mut p: Vec<String> = l.split('\t').map(str::to_string).collect();
+        if p.len() >= 5 && p[0] == id {
+            novo = p[3] != "1";
+            p[3] = if novo { "1".into() } else { "0".into() };
+            *l = p.join("\t");
+        }
+    }
+    dados::salvar_ext_estado(&linhas);
+    novo
+}
+pub fn remover_do_snapshot_ext(id: &str) {
+    let linhas: Vec<String> = dados::ler_ext_estado().into_iter().filter(|l| l.split('\t').next() != Some(id)).collect();
+    dados::salvar_ext_estado(&linhas);
+}
+/// executa um comando vindo da janela de Ajustes (toggle/remove/opcoes/addfolder) na janela do navegador
+pub fn executar_cmd_ext(perfil: &str, cmd: &str) {
+    if perfil != a().perfil {
+        return;
+    }
+    let Some((acao, arg)) = cmd.split_once('\t') else { return };
+    match acao {
+        "toggle" => {
+            if let Some(i) = a().extensoes.iter().position(|e| e.id == arg) {
+                ativar(i);
+            }
+        }
+        "remove" => {
+            if let Some(i) = a().extensoes.iter().position(|e| e.id == arg) {
+                remover(i);
+            }
+        }
+        "opcoes" => {
+            if let Some(i) = a().extensoes.iter().position(|e| e.id == arg) {
+                abrir_opcoes(i);
+            }
+        }
+        "addfolder" => {
+            if Path::new(arg).join("manifest.json").is_file() {
+                adicionar_pasta(arg);
+            }
+        }
+        _ => {}
     }
 }
 

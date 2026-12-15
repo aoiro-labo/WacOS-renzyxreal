@@ -1352,7 +1352,7 @@ fn lateral(l: &Layout) {
         sel(pr);
     }
     glifo(if a().privado { "\u{ED1A}" } else { "\u{E77B}" }, "i14", rf(pr.left + 4.0, pr.top, pr.left + 26.0, pr.bottom), azul());
-    text(&if a().privado { t("Private") } else { a().perfil.clone() }, tf("corpoB"), rf(pr.left + 32.0, pr.top, pr.right - 24.0, pr.bottom), tc);
+    text(&if a().privado { t("Private") } else { perfil_exibir(&a().perfil) }, tf("corpoB"), rf(pr.left + 32.0, pr.top, pr.right - 24.0, pr.bottom), tc);
     chevron(rf(pr.right - 22.0, pr.top, pr.right - 4.0, pr.bottom), cinza_c(), 2, 0.7);
     hit(pr, Acao::Perfil);
     y += linha_h + 10.0;
@@ -1789,6 +1789,13 @@ fn aj_ja() -> bool {
 fn aj_txt(en: &str, jp: &str) -> String {
     if aj_ja() { jp.to_string() } else { en.to_string() }
 }
+/// nome do perfil para exibir na interface: o perfil padrao interno "Personal" aparece como "個人用" em japones
+fn perfil_exibir(nome: &str) -> String {
+    if nome == "Personal" { aj_txt("Personal", "個人用") } else { nome.to_string() }
+}
+fn perfil_exibir_lista(nome: &str) -> String {
+    if nome == "Personal" { aj_txt("Personal (Default)", "個人用（デフォルト）") } else { nome.to_string() }
+}
 /// Fonte do rótulo da coluna da esquerda: diminui um pouco quando a frase não cabe na coluna (sem reticências).
 fn aj_fonte_rotulo(rot: &str, col_esq: f32) -> &'static IDWriteTextFormat {
     let w = text_w(tf("ajCorpoR"), rot);
@@ -1918,6 +1925,190 @@ fn icone_painel(sym: &str) -> (f32, f32) {
     }
 }
 
+// ------------------------------------------------------------------ Websites: dados reais por categoria
+/// tipo de permissao do WebView2 ligado a cada categoria do painel Websites (5..=10)
+fn web_cat_tipo(cat: usize) -> &'static str {
+    match cat {
+        5 => "camera",
+        6 => "microphone",
+        7 => "screen",
+        8 => "location",
+        9 => "notifications",
+        10 => "downloads",
+        _ => "",
+    }
+}
+fn web_zoom_label(z: f64) -> String {
+    format!("{}%", (z * 100.0).round() as i32)
+}
+/// dominios com ajuste proprio na categoria (na ordem dos arquivos do perfil)
+fn web_sites_cat(cat: usize) -> Vec<String> {
+    match cat {
+        0 => {
+            let mut v: Vec<String> = Vec::new();
+            let mut add = |d: &str| {
+                if !d.is_empty() && !v.iter().any(|x| x == d) {
+                    v.push(d.to_string());
+                }
+            };
+            for d in dados::leitor_sites() {
+                add(&d);
+            }
+            for (d, _) in dados::zoom_sites() {
+                add(&d);
+            }
+            for (d, _, _) in dados::permissoes() {
+                add(&d);
+            }
+            for (d, _) in dados::bloqueadores_lista() {
+                add(&d);
+            }
+            for (d, _) in dados::autoplay_lista() {
+                add(&d);
+            }
+            v.sort_by_key(|x| x.to_lowercase());
+            v
+        }
+        1 => dados::leitor_sites(),
+        2 => dados::bloqueadores_lista().into_iter().map(|(d, _)| d).collect(),
+        3 => dados::autoplay_lista().into_iter().map(|(d, _)| d).collect(),
+        4 => dados::zoom_sites().into_iter().map(|(d, _)| d).collect(),
+        _ => {
+            let tp = web_cat_tipo(cat);
+            dados::permissoes().into_iter().filter(|(_, k, _)| k == tp).map(|(d, _, _)| d).collect()
+        }
+    }
+}
+fn web_perm_padrao_label(v: &str) -> String {
+    match v {
+        "allow" => aj_txt("Allow", "許可"),
+        "deny" => aj_txt("Deny", "拒否"),
+        _ => aj_txt("Ask", "尋ねる"),
+    }
+}
+/// texto do pop-up de um site na categoria (o valor efetivo, nao so o ajuste proprio)
+fn web_site_valor(cat: usize, dom: &str, aj: &dados::Ajustes) -> String {
+    match cat {
+        1 => aj_txt("On", "オン"),
+        2 => {
+            let on = dados::bloqueador_site(dom).unwrap_or(aj.bloquear_rastreadores);
+            if on { aj_txt("On", "オン") } else { aj_txt("Off", "オフ") }
+        }
+        3 => {
+            let on = dados::autoplay_site(dom).unwrap_or(aj.autoplay_padrao);
+            if on { aj_txt("Allow", "許可") } else { aj_txt("Block", "ブロック") }
+        }
+        4 => {
+            let z = dados::zoom_sites().into_iter().find(|(d, _)| d == dom).map(|(_, z)| z).unwrap_or(aj.zoom);
+            web_zoom_label(z)
+        }
+        5..=10 => {
+            let tp = web_cat_tipo(cat);
+            let sim = dados::permissao(dom, tp).unwrap_or(false);
+            if sim { aj_txt("Allow", "許可") } else { aj_txt("Deny", "拒否") }
+        }
+        _ => String::new(),
+    }
+}
+/// texto do pop-up "o que fazer nos outros sites" (o padrao efetivo)
+fn web_default_label(cat: usize, aj: &dados::Ajustes) -> String {
+    match cat {
+        1 => aj_txt("Off", "オフ"),
+        2 => if aj.bloquear_rastreadores { aj_txt("On", "オン") } else { aj_txt("Off", "オフ") },
+        3 => if aj.autoplay_padrao { aj_txt("Allow", "許可") } else { aj_txt("Block", "ブロック") },
+        4 => web_zoom_label(aj.zoom),
+        5..=10 => web_perm_padrao_label(&dados::permissao_padrao(web_cat_tipo(cat))),
+        _ => String::new(),
+    }
+}
+const ZOOM_NIVEIS: [f64; 9] = [0.5, 0.75, 0.85, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75];
+/// aplica o zoom a todas as abas abertas do dominio (ou a todas, se dom vazio)
+fn aplicar_zoom_dominio(dom: &str, z: f64) {
+    for tb in a().abas.iter_mut() {
+        if dom.is_empty() || dados::dominio(&tb.url) == dom {
+            tb.zoom = z;
+            if let Some(c) = &tb.ctl {
+                unsafe {
+                    let _ = c.SetZoomFactor(z);
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Extensoes: permissoes e estado
+/// titulo e descricao, em linguagem do Safari, de uma permissao do manifest de extensao do Chrome
+fn ext_perm_info(k: &str) -> (String, String) {
+    if k.contains("://") || k == "<all_urls>" || k.starts_with("*.") {
+        return (
+            aj_txt("Website content", "Webページのコンテンツ"),
+            aj_txt("This extension can read and change information on the websites you visit.", "この機能拡張は、アクセスしたWebページの情報の読み取りと変更を行えます。"),
+        );
+    }
+    match k {
+        "tabs" | "webNavigation" | "history" => (
+            aj_txt("Browsing history", "閲覧履歴"),
+            aj_txt("This extension can read and change your browsing history.", "この機能拡張は、閲覧履歴の読み取りと変更を行えます。"),
+        ),
+        "bookmarks" => (
+            aj_txt("Bookmarks", "ブックマーク"),
+            aj_txt("This extension can read and change your bookmarks.", "この機能拡張は、ブックマークの読み取りと変更を行えます。"),
+        ),
+        "cookies" => (
+            aj_txt("Cookies", "Cookie"),
+            aj_txt("This extension can read and change the cookies on websites you visit.", "この機能拡張は、アクセスしたWebサイトのCookieの読み取りと変更を行えます。"),
+        ),
+        "storage" | "unlimitedStorage" => (
+            aj_txt("Data storage", "データの保存"),
+            aj_txt("This extension can store data on this device.", "この機能拡張は、このデバイスにデータを保存できます。"),
+        ),
+        "downloads" => (
+            aj_txt("Downloads", "ダウンロード"),
+            aj_txt("This extension can manage your downloads.", "この機能拡張は、ダウンロードを管理できます。"),
+        ),
+        "notifications" => (
+            aj_txt("Notifications", "通知"),
+            aj_txt("This extension can show notifications.", "この機能拡張は、通知を表示できます。"),
+        ),
+        "clipboardRead" | "clipboardWrite" => (
+            aj_txt("Clipboard", "クリップボード"),
+            aj_txt("This extension can read and change the clipboard.", "この機能拡張は、クリップボードの読み取りと変更を行えます。"),
+        ),
+        "management" => (
+            aj_txt("Extension management", "機能拡張の管理"),
+            aj_txt("This extension can manage your extensions.", "この機能拡張は、他の機能拡張を管理できます。"),
+        ),
+        "activeTab" | "scripting" => (
+            aj_txt("Website content", "Webページのコンテンツ"),
+            aj_txt("This extension can read and change information on the websites you visit when you allow it.", "この機能拡張は、許可したときにアクセスしたWebページの情報の読み取りと変更を行えます。"),
+        ),
+        "webRequest" | "webRequestBlocking" | "declarativeNetRequest" => (
+            aj_txt("Network requests", "ネットワークリクエスト"),
+            aj_txt("This extension can observe and change network requests.", "この機能拡張は、ネットワークリクエストの監視と変更を行えます。"),
+        ),
+        "contextMenus" => (
+            aj_txt("Context menu", "コンテキストメニュー"),
+            aj_txt("This extension can add items to the context menu.", "この機能拡張は、コンテキストメニューに項目を追加できます。"),
+        ),
+        "alarms" => (
+            aj_txt("Background activity", "バックグラウンドでの動作"),
+            aj_txt("This extension can run tasks in the background.", "この機能拡張は、バックグラウンドでタスクを実行できます。"),
+        ),
+        _ => (k.to_string(), aj_txt("This extension requests access to this feature.", "この機能拡張は、この機能へのアクセスを要求しています。")),
+    }
+}
+/// permissoes do manifest agrupadas por titulo (sem repetir "Website content" para cada padrao de URL)
+fn ext_permissoes_agrupadas(pasta: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for k in crate::extensoes::permissoes(pasta) {
+        let (titulo, desc) = ext_perm_info(&k);
+        if !out.iter().any(|(t_, _)| *t_ == titulo) {
+            out.push((titulo, desc));
+        }
+    }
+    out
+}
+
 // ------------------------------------------------------------------ transicao ao trocar de painel
 // Como no Safari do Ventura: o conteudo some, a altura da janela muda suavemente e o conteudo novo aparece.
 pub struct TransAjustes {
@@ -1931,6 +2122,7 @@ pub struct TransAjustes {
 static TRANS: Global<Option<TransAjustes>> = Global::new(None);
 static PAINEL_DESENHO: Global<Option<u8>> = Global::new(None);
 static SEL_SITE_CAT: Global<usize> = Global::new(1);
+static SEL_SITE_ROW: Global<usize> = Global::new(0);
 static SEL_EXT: Global<usize> = Global::new(0);
 // Perfis (painel do Safari 26): perfil selecionado na lista, aba (geral/extensiones), estado da folha "criar perfil"
 static SEL_PERFIL: Global<usize> = Global::new(0);
@@ -1969,6 +2161,15 @@ fn perfil_cor_indice(cor: u32) -> usize {
     PERFIS_CORES.iter().position(|x| *x == cor).unwrap_or(0)
 }
 /// abre a folha de criar perfil (botao "+", "Perfil... -> New Profile..." do menu)
+/// teste de foto: escolhe a categoria e a linha do painel Websites sem clique
+pub fn site_cat_forcar(cat: usize, row: Option<usize>) {
+    *SEL_SITE_CAT.get() = cat.min(10);
+    *SEL_SITE_ROW.get() = row.unwrap_or(usize::MAX);
+}
+/// teste de foto: escolhe a extensao exibida no painel Extensoes
+pub fn ext_sel_forcar(i: usize) {
+    *SEL_EXT.get() = i;
+}
 pub fn abrir_sheet_perfil() {
     let nome = dados::nome_perfil_livre(&t("Profile"));
     *PROF_SHEET.get() = Some(SheetPerfil { nome, icone: 2, cor: 1, fav_modo: 0, fav_pasta: String::new(), erro: String::new() });
@@ -2187,6 +2388,9 @@ fn ajustes(p: RectF) {
     let t_c = aj_texto();
     let t_g = aj_cinza();
     let t_b = destaque;
+    // altura padrão de botão (como no WacOS Ajustes): 22 px no Sequoia, 24 px em cápsula no Tahoe/Golden
+    let alt_ctl: f32 = if vidro { 24.0 } else { 22.0 };
+    let pop_h: f32 = 22.0;
     let caixa_vazia = |cb: RectF| {
         // caixa vazia de 14 pt como nos controles do WacOS: translúcida no escuro, branca no claro, aro de 1 pt
         fill(cb, if e { col(1.0, 1.0, 1.0, 0.12) } else { rgb(255, 255, 255, 1.0) }, 3.5);
@@ -2252,6 +2456,53 @@ fn ajustes(p: RectF) {
         }
         text(rot, tf("ajCorpoCB"), b, rgb(255, 255, 255, 1.0));
         hit(b, Acao::Ajuste(id));
+    };
+    let popup_mini = |b: RectF, valor: &str, id: u16, habilitado: bool| {
+        let rad = if vidro { (b.bottom - b.top) / 2.0 } else { 5.5 };
+        if vidro {
+            fill(b, if e { col(1.0, 1.0, 1.0, if habilitado { 0.12 } else { 0.06 }) } else { col(0.0, 0.0, 0.0, if habilitado { 0.06 } else { 0.03 }) }, rad);
+            if habilitado && quente(&b) && !inativa {
+                fill(b, if e { col(1.0, 1.0, 1.0, 0.05) } else { col(0.0, 0.0, 0.0, 0.03) }, rad);
+            }
+            let c_t = if habilitado { t_c } else { col(t_g.r, t_g.g, t_g.b, 0.7) };
+            let cy_ = (b.top + b.bottom) / 2.0;
+            let mx = b.right - 14.0;
+            text(valor, aj_fonte_texto(valor, b.right - b.left - 34.0), rf(b.left + 9.0, b.top, b.right - 28.0, b.bottom), c_t);
+            comum::app2d::polyline(&[pt(mx - 3.6, cy_ - 1.8), pt(mx, cy_ - 4.2), pt(mx + 3.6, cy_ - 1.8)], c_t, 1.3, false);
+            comum::app2d::polyline(&[pt(mx - 3.6, cy_ + 1.8), pt(mx, cy_ + 4.2), pt(mx + 3.6, cy_ + 1.8)], c_t, 1.3, false);
+        } else {
+            if !habilitado {
+                fill(b, if e { col(1.0, 1.0, 1.0, 0.07) } else { col(0.0, 0.0, 0.0, 0.035) }, rad);
+                stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), if e { col(1.0, 1.0, 1.0, 0.08) } else { col(0.0, 0.0, 0.0, 0.06) }, rad - 0.5, 0.6);
+            } else {
+                if !e {
+                    fill(rf(b.left, b.top + 0.5, b.right, b.bottom + 0.8), col(0.0, 0.0, 0.0, 0.10), rad);
+                    fill(b, rgb(255, 255, 255, 1.0), rad);
+                    stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), col(0.0, 0.0, 0.0, 0.08), rad, 0.6);
+                } else {
+                    fill(b, col(1.0, 1.0, 1.0, 0.17), rad);
+                }
+                if quente(&b) && !inativa {
+                    fill(b, if e { col(1.0, 1.0, 1.0, 0.05) } else { col(0.0, 0.0, 0.0, 0.03) }, rad);
+                }
+            }
+            let q = (b.bottom - b.top) - 6.0;
+            let cy_ = (b.top + b.bottom) / 2.0;
+            let sq = rf(b.right - 3.0 - q, cy_ - q / 2.0, b.right - 3.0, cy_ + q / 2.0);
+            let c_t = if habilitado { t_c } else { col(t_g.r, t_g.g, t_g.b, 0.7) };
+            text(valor, aj_fonte_texto(valor, sq.left - b.left - 12.0), rf(b.left + 9.0, b.top, sq.left - 4.0, b.bottom), c_t);
+            if habilitado && !inativa {
+                fill(sq, t_b, 4.0);
+            }
+            let cseta = if habilitado && !inativa { rgb(255, 255, 255, 1.0) } else { c_t };
+            let mx = (sq.left + sq.right) / 2.0;
+            let (w_, gap, hh) = (q * 0.2, q * 0.1, q * 0.13);
+            comum::app2d::polyline(&[pt(mx - w_, cy_ - gap), pt(mx, cy_ - gap - hh), pt(mx + w_, cy_ - gap)], cseta, 1.3, false);
+            comum::app2d::polyline(&[pt(mx - w_, cy_ + gap), pt(mx, cy_ + gap + hh), pt(mx + w_, cy_ + gap)], cseta, 1.3, false);
+        }
+        if habilitado {
+            hit(b, Acao::Ajuste(id));
+        }
     };
     let caixa = |y: &mut f32, titulo: &str, linhas: &[Linha]| {
         // O título do próprio painel não se repete no conteúdo (como no Safari do Mac); os demais são cabeçalhos
@@ -2463,9 +2714,9 @@ fn ajustes(p: RectF) {
         text(rot, aj_fonte_texto(rot, lim - tx - 4.0), rf(tx, *y, lim, *y + 24.0), t_c);
         hit(rf(cb.left - 3.0, *y, lim, *y + 24.0), Acao::Ajuste(id));
         if let Some((brot, bid, bw)) = bdir {
-            botao(rf(ctl_r - bw, *y + 1.0, ctl_r, *y + 23.0), brot, bid, true);
+            botao(rf(ctl_r - bw, *y + (24.0 - alt_ctl) / 2.0, ctl_r, *y + (24.0 - alt_ctl) / 2.0 + alt_ctl), brot, bid, true);
         }
-        *y += 26.0;
+        *y += 24.0;
     };
     let check_rot = |y: &mut f32, rot_esq: &str, txt: &str, on: bool, id: u16| {
         // linha de caixa de seleção com o rótulo da coluna da esquerda alinhado à direita, como no Safari do Mac
@@ -2495,7 +2746,7 @@ fn ajustes(p: RectF) {
     };
     let nota = |y: &mut f32, s: &str| {
         let w_ = ctl_r - ctl_l;
-        let alt = 17.0 * ((text_w(tf("ajWrap"), s) / (w_ - 4.0)).ceil().max(1.0));
+        let alt = 15.0 * ((text_w(tf("ajWrap"), s) / (w_ - 4.0)).ceil().max(1.0));
         text(s, tf("ajWrap"), rf(ctl_l, *y - 12.0, ctl_r, *y - 12.0 + alt), t_g);
         *y += alt;
     };
@@ -2520,7 +2771,7 @@ fn ajustes(p: RectF) {
                 "",
                 &[
                     ln(t("Remove history items"), hist, 30),
-                    ln(t("Profile"), a().perfil.clone(), 11),
+                    ln(t("Profile"), perfil_exibir(&a().perfil), 11),
                 ],
             );
             caixa(
@@ -2719,8 +2970,9 @@ fn ajustes(p: RectF) {
             {
                 let rot = aj_txt("Manage Website Data…", "Webサイトデータを管理…");
                 let bw = (text_w(tf("ajCorpoC"), &rot) + 22.0).max(60.0);
-                botao(rf(ctl_l, y + 2.0, ctl_l + bw, y + 24.0), &rot, 1112, true);
-                y += 34.0;
+                let bt = y + (26.0 - alt_ctl) / 2.0;
+                botao(rf(ctl_l, bt, ctl_l + bw, bt + alt_ctl), &rot, 1112, true);
+                y += 32.0;
             }
             check_rot(&mut y, &aj_txt("Apple Pay and Apple Card", "Apple PayおよびApple Card"), &aj_txt("Allow websites to check for Apple Pay and Apple Card", "Apple PayおよびApple Cardの確認をWebサイトに許可"), aj.apple_pay, 1113);
             {
@@ -2732,9 +2984,11 @@ fn ajustes(p: RectF) {
             check_rot(&mut y, &aj_txt("Web advertising", "Web広告"), &aj_txt("Allow privacy-preserving measurement of ad effectiveness", "広告の有効性のプライバシー保護測定を許可"), aj.medicao_anuncios, 1114);
             {
                 let rot = aj_txt("About Safari & Privacy…", "Safariとプライバシーについて…");
-                let bw = text_w(tf("ajCorpoC"), &rot) + 22.0;
-                botao(rf(ctl_r - bw, y + 4.0, ctl_r, y + 26.0), &rot, 1115, true);
-                y += 34.0;
+                let bw = (text_w(tf("ajCorpoC"), &rot) + 22.0).max(60.0);
+                let rr = size().width - 56.0;
+                let bt = y + (30.0 - alt_ctl) / 2.0;
+                botao(rf(rr - bw, bt, rr, bt + alt_ctl), &rot, 1115, true);
+                y += 32.0;
             }
         }
         4 => {
@@ -2764,7 +3018,7 @@ fn ajustes(p: RectF) {
                 let xr = cx + largura / 2.0;
                 {
                     let par = |y: &mut f32, s: &str| {
-                        let alt = 17.0 * ((text_w(tf("ajWrap"), s) / (largura - 8.0)).ceil().max(1.0));
+                        let alt = 15.0 * ((text_w(tf("ajWrap"), s) / (largura - 8.0)).ceil().max(1.0));
                         text(s, tf("ajWrap"), rf(xl, *y, xr, *y + alt), t_c);
                         *y += alt + 9.0;
                     };
@@ -2773,30 +3027,35 @@ fn ajustes(p: RectF) {
                     par(&mut y, &aj_txt("Bookmarks and favorites are created automatically in the “Personal” profile. You can name the second profile, give it an icon and colour, and set a custom Favorites folder.", "ブックマークとお気に入りは、“個人用”プロファイルに自動的に作成されます。2番目のプロファイルには名前を付けるか、アイコンを付けたり色を付けたりすることができます。また、カスタムの“お気に入り”フォルダを設定することもできます。"));
                 }
                 {
-                    let lm = aj_txt("Learn more…", "さらに情報…");
+                    let lm = aj_txt("Learn more…", "詳しい情報…");
                     let bw = text_w(tf("ajCorpo"), &lm) + 4.0;
-                    text(&lm, tf("ajCorpo"), rf(xl, y - 6.0, xl + bw, y + 12.0), t_b);
+                    text(&lm, tf("ajCorpo"), rf(xl, y - 6.0, xl + bw, y + 10.0), t_b);
                     hit(rf(xl, y - 6.0, xl + bw, y + 12.0), Acao::Ajuste(1360));
-                    y += 12.0;
+                    y += 10.0;
                 }
                 {
                     let rot = aj_txt("Get Started with Profiles", "プロファイルを使い始める");
                     let bw = (text_w(tf("ajCorpoC"), &rot) + 36.0).max(132.0);
-                    botao_primario(rf(cx - bw / 2.0, y + 6.0, cx + bw / 2.0, y + 30.0), &rot, 1300);
-                    y += 38.0;
+                    let bt = y + 5.0;
+                    botao_primario(rf(cx - bw / 2.0, bt, cx + bw / 2.0, bt + alt_ctl), &rot, 1300);
+                    y = bt + alt_ctl + 16.0;
                 }
-                // WacOS: importar um perfil do Google Chrome (o Safari do Mac nao tem isso; fica discreto no rodape)
+                let mut fy = y;
                 if !a().chrome_perfis.is_empty() {
-                    let rot = aj_txt("Import from Google Chrome…", "Google Chromeから読み込む…");
-                    let bw = (text_w(tf("ajCorpoC"), &rot) + 22.0).min(corpo.right - corpo.left - 80.0).max(60.0);
-                    botao(rf(corpo.right - 56.0 - bw, y + 1.0, corpo.right - 56.0, y + 23.0), &rot, 1370, true);
-                    y += 26.0;
+                    let rot_imp = aj_txt("Import from Google Chrome…", "Google Chromeから読み込む…");
+                    let bwi = (text_w(tf("ajCorpoC"), &rot_imp) + 22.0).min(corpo.right - corpo.left - 80.0).max(60.0);
+                    let rr = size().width - 56.0;
+                    let bt = fy + (26.0 - alt_ctl) / 2.0;
+                    botao(rf(rr - bwi, bt, rr, bt + alt_ctl), &rot_imp, 1370, true);
+                    fy += 26.0;
                 }
                 if !a().aviso_import.is_empty() {
                     let s_ = a().aviso_import.clone();
-                    y += 14.0;
+                    y = fy + 16.0;
                     nota(&mut y, &s_);
+                    fy = y;
                 }
+                y = fy + 4.0;
             } else {
                 let top = y;
                 let larg = size().width - 48.0;
@@ -2832,7 +3091,7 @@ fn ajustes(p: RectF) {
                     if !desenha_sf(&meta.icone, ic_r, c_txt) {
                         text(&nome.chars().next().unwrap_or('?').to_string(), tf("ajCorpoCB"), ic_r, c_txt);
                     }
-                    let vis = if nome == "Personal" { aj_txt("Personal (Default)", "個人用（デフォルト）") } else { nome.clone() };
+                    let vis = perfil_exibir_lista(nome);
                     text(&vis, aj_fonte_texto(&vis, rr.right - rr.left - 32.0), rf(rr.left + 28.0, ry, rr.right - 4.0, ry + 25.0), c_txt);
                     hit(rr, Acao::Ajuste(1302 + i as u16));
                 }
@@ -2880,10 +3139,10 @@ fn ajustes(p: RectF) {
                     // Nome: campo de texto (o EDIT nativo do Windows fica por cima quando esta editando)
                     let rot_nome = aj_txt("Name", "名前");
                     text(&format!("{rot_nome}:"), aj_fonte_rotulo(&rot_nome, 200.0), rf(bd.left + 12.0, ry, rl, ry + 24.0), t_c);
-                    let f = rf(cl, ry + 1.0, cr, ry + 23.0);
+                    let f = rf(cl, ry + 1.0, cr, ry + 1.0 + pop_h);
                     fill(f, if e { col(1.0, 1.0, 1.0, 0.10) } else { rgb(255, 255, 255, 1.0) }, if vidro { 11.0 } else { 5.5 });
                     stroke_rect(rf(f.left + 0.5, f.top + 0.5, f.right - 0.5, f.bottom - 0.5), if nome_sel == "Personal" { if e { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.12) } } else { t_b }, if vidro { 10.5 } else { 5.0 }, 1.2);
-                    let vis_nome = if nome_sel == "Personal" { aj_txt("Personal", "個人用") } else { nome_sel.clone() };
+                    let vis_nome = perfil_exibir(nome_sel);
                     text(&vis_nome, aj_fonte_texto(&vis_nome, f.right - f.left - 18.0), rf(f.left + 9.0, f.top, f.right - 9.0, f.bottom), if nome_sel == "Personal" { t_g } else { t_c });
                     hit(f, Acao::Ajuste(1320));
                     ry += step;
@@ -2927,7 +3186,7 @@ fn ajustes(p: RectF) {
                     // Cor: amostra da cor do perfil
                     let rot_cor = aj_txt("Colour", "カラー");
                     text(&format!("{rot_cor}:"), aj_fonte_rotulo(&rot_cor, 200.0), rf(bd.left + 12.0, ry, rl, ry + 24.0), t_c);
-                    let sw = rf(cl, ry + 1.0, cl + 26.0, ry + 23.0);
+                    let sw = rf(cl, ry + 1.0, cl + 26.0, ry + 1.0 + pop_h);
                     let c_cor = col(((meta.cor >> 16) & 255) as f32 / 255.0, ((meta.cor >> 8) & 255) as f32 / 255.0, (meta.cor & 255) as f32 / 255.0, 1.0);
                     fill(sw, c_cor, 5.0);
                     stroke_rect(rf(sw.left + 0.5, sw.top + 0.5, sw.right - 0.5, sw.bottom - 0.5), col(0.0, 0.0, 0.0, 0.18), 4.5, 0.8);
@@ -2937,33 +3196,7 @@ fn ajustes(p: RectF) {
                     let popup_row = |ry: f32, rot: &str, valor: &str, id: u16| {
                         let rr = format!("{rot}:");
                         text(&rr, aj_fonte_rotulo(&rr, 200.0), rf(bd.left + 12.0, ry, rl, ry + 24.0), t_c);
-                        let b = rf(cl, ry, cr, ry + 22.0);
-                        let rad = if vidro { 11.0 } else { 5.5 };
-                        fill(b, if e { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.06) }, rad);
-                        if !vidro {
-                            if !e {
-                                fill(b, rgb(255, 255, 255, 1.0), rad);
-                                stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), col(0.0, 0.0, 0.0, 0.08), rad, 0.6);
-                            }
-                            let q = 16.0;
-                            let sq = rf(b.right - 3.0 - q, ry + 3.0, b.right - 3.0, ry + 19.0);
-                            if !inativa {
-                                fill(sq, t_b, 4.0);
-                            }
-                            let cseta = if inativa { t_c } else { rgb(255, 255, 255, 1.0) };
-                            let mx = (sq.left + sq.right) / 2.0;
-                            let cy_ = (sq.top + sq.bottom) / 2.0;
-                            comum::app2d::polyline(&[pt(mx - 3.2, cy_ - 1.8), pt(mx, cy_ - 4.4), pt(mx + 3.2, cy_ - 1.8)], cseta, 1.3, false);
-                            comum::app2d::polyline(&[pt(mx - 3.2, cy_ + 1.8), pt(mx, cy_ + 4.4), pt(mx + 3.2, cy_ + 1.8)], cseta, 1.3, false);
-                            text(valor, aj_fonte_texto(valor, sq.left - b.left - 14.0), rf(b.left + 9.0, b.top, sq.left - 5.0, b.bottom), t_c);
-                        } else {
-                            let cy_ = ry + 11.0;
-                            let mx = b.right - 14.0;
-                            text(valor, aj_fonte_texto(valor, b.right - b.left - 38.0), rf(b.left + 10.0, b.top, b.right - 30.0, b.bottom), t_c);
-                            comum::app2d::polyline(&[pt(mx - 4.0, cy_ - 1.8), pt(mx, cy_ - 1.8 - 2.6), pt(mx + 4.0, cy_ - 1.8)], t_c, 1.3, false);
-                            comum::app2d::polyline(&[pt(mx - 4.0, cy_ + 1.8), pt(mx, cy_ + 1.8 + 2.6), pt(mx + 4.0, cy_ + 1.8)], t_c, 1.3, false);
-                        }
-                        hit(b, Acao::Ajuste(id));
+                        popup_mini(rf(cl, ry, cr, ry + pop_h), valor, id, true);
                     };
                     let fav_nome = if !meta.favoritos.is_empty() { meta.favoritos.clone() } else { aj_txt("Favorites", "お気に入り") };
                     popup_row(ry, &aj_txt("Favorites", "お気に入り"), &fav_nome, 1329);
@@ -2980,51 +3213,50 @@ fn ajustes(p: RectF) {
                     };
                     popup_row(ry, &aj_txt("New tabs open with", "新規タブを開く場合"), &aba_rot, 1331);
                 } else {
-                    // Extensoes do perfil selecionado
+                    // Extensoes do perfil selecionado (le a fotografia real daquele perfil)
                     let mut ey = top + 30.0;
                     text(&aj_txt("Extensions for this profile", "このプロファイルの機能拡張"), tf("ajCorpoB"), rf(bd.left + 18.0, ey, bd.right - 18.0, ey + 20.0), t_c);
                     ey += 24.0;
-                    if *nome_sel == a().perfil && !a().privado {
-                        let exts = a().extensoes.clone();
-                        if exts.is_empty() {
-                            text(&aj_txt("No Extensions", "機能拡張なし"), tf("ajCorpo"), rf(bd.left + 18.0, ey, bd.right - 18.0, ey + 24.0), t_g);
-                            ey += 28.0;
-                        } else {
-                            for x in exts.iter().take(7) {
-                                let cb = rf(bd.left + 18.0, ey + 5.0, bd.left + 32.0, ey + 19.0);
-                                if x.ativa {
-                                    marca(cb);
-                                } else {
-                                    caixa_vazia(cb);
-                                }
-                                text(&x.nome, aj_fonte_texto(&x.nome, bd.right - bd.left - 64.0), rf(bd.left + 40.0, ey, bd.right - 18.0, ey + 24.0), t_c);
-                                ey += 26.0;
-                            }
-                        }
-                        text(&aj_txt("Manage extensions for this profile in its window.", "このプロファイルの機能拡張は、そのプロファイルのウインドウで管理できます。"), tf("ajWrap"), rf(bd.left + 18.0, ey + 6.0, bd.right - 18.0, ey + 46.0), t_g);
+                    let exts = dados::com_perfil(nome_sel, || crate::extensoes::ler_snapshot_ext());
+                    if exts.is_empty() {
+                        text(&aj_txt("No Extensions", "機能拡張なし"), tf("ajCorpo"), rf(bd.left + 18.0, ey, bd.right - 18.0, ey + 20.0), t_g);
+                        ey += 24.0;
                     } else {
-                        text(&aj_txt("Open a window with this profile to manage its extensions.", "このプロファイルのウインドウを開くと、その機能拡張を管理できます。"), tf("ajWrap"), rf(bd.left + 18.0, ey, bd.right - 18.0, ey + 44.0), t_g);
+                        for x in exts.iter().take(7) {
+                            let cb = rf(bd.left + 18.0, ey + 5.0, bd.left + 32.0, ey + 19.0);
+                            if x.ativa { marca(cb); } else { caixa_vazia(cb); }
+                            text(&x.nome, aj_fonte_texto(&x.nome, bd.right - bd.left - 64.0), rf(bd.left + 40.0, ey, bd.right - 18.0, ey + 24.0), t_c);
+                            ey += 24.0;
+                        }
                     }
+                    text(&aj_txt("Manage extensions for this profile in its window.", "このプロファイルの機能拡張は、そのプロファイルのウインドウで管理できます。"), tf("ajWrap"), rf(bd.left + 18.0, ey + 6.0, bd.right - 18.0, ey + 40.0), t_g);
                 }
                 let mut ry_b = top + h_b + 8.0;
-                // WacOS: importar um perfil do Google Chrome (fica no rodape, fora das caixas)
+                // WacOS: abrir uma janela com o perfil selecionado; e importar do Chrome (se houver perfis)
+                let rot_open = aj_txt("Open in New Window", "新規ウインドウで開く");
+                let bwo = (text_w(tf("ajCorpoC"), &rot_open) + 22.0).max(60.0);
+                let bt = ry_b + (26.0 - alt_ctl) / 2.0;
+                botao(rf(24.0, bt, 24.0 + bwo, bt + alt_ctl), &rot_open, 1372, true);
                 if !a().chrome_perfis.is_empty() {
-                    let rot = aj_txt("Import from Google Chrome…", "Google Chromeから読み込む…");
-                    let bw = (text_w(tf("ajCorpoC"), &rot) + 22.0).max(60.0);
-                    botao(rf(24.0 + larg - 32.0 - bw, ry_b + 1.0, 24.0 + larg - 32.0, ry_b + 23.0), &rot, 1370, true);
-                    ry_b += 28.0;
+                    let rot_imp = aj_txt("Import from Google Chrome…", "Google Chromeから読み込む…");
+                    let bwi = (text_w(tf("ajCorpoC"), &rot_imp) + 22.0).max(60.0);
+                    let rr = size().width - 56.0;
+                    botao(rf(rr - bwi, bt, rr, bt + alt_ctl), &rot_imp, 1370, true);
                 }
+                ry_b += 26.0;
                 if !a().aviso_import.is_empty() {
                     let s_ = a().aviso_import.clone();
-                    y = ry_b + 12.0;
+                    y = ry_b + 16.0;
                     nota(&mut y, &s_);
                     ry_b = y;
                 }
-                y = ry_b + 2.0;
+                y = ry_b + 6.0;
             }
         }
         5 => {
-            // Extensoes: duas caixas como no Safari do Ventura (lista a esquerda, detalhe a direita)
+            // Extensoes: duas caixas como no Safari 26 (lista a esquerda, detalhe a direita). A janela de
+            // Ajustes nao tem motor WebView2: le a fotografia real gravada pelo navegador (extensoes_estado.txt)
+            // e manda comandos (ligar/desligar, remover, opcoes) para a janela do perfil.
             let top = y;
             let larg = size().width - 48.0;
             let h_b = 376.0;
@@ -3032,77 +3264,152 @@ fn ajustes(p: RectF) {
             let bd = rf(be.right + 10.0, top, 24.0 + larg, top + h_b);
             caixa_fundo(be);
             caixa_fundo(bd);
-            let exts = a().extensoes.clone();
+            let exts = crate::extensoes::ler_snapshot_ext();
             if exts.is_empty() {
-                let msg = if a().privado { "プライベートブラウズでは機能拡張はオフです" } else if aj_ja() { "機能拡張なし" } else { "No Extensions" };
-                text(msg, tf("ajCorpoCB"), rf(bd.left + 12.0, bd.top, bd.right - 12.0, bd.bottom), t_c);
+                let msg = if a().privado { aj_txt("Extensions are off in Private Browsing", "プライベートブラウズでは機能拡張はオフです") } else { aj_txt("No Extensions", "機能拡張なし") };
+                text(&msg, tf("ajCorpoCB"), rf(bd.left + 12.0, bd.top, bd.right - 12.0, bd.bottom), t_c);
             } else {
                 let sel = (*SEL_EXT.get()).min(exts.len() - 1);
                 *SEL_EXT.get() = sel;
                 push_clip(rf(be.left + 2.0, be.top + 4.0, be.right - 2.0, be.bottom - 4.0));
-                for (i, x) in exts.iter().take(10).enumerate() {
+                for (i, x) in exts.iter().take(12).enumerate() {
                     let ry = be.top + 4.0 + i as f32 * 28.0;
                     let rr = rf(be.left + 3.0, ry, be.right - 4.0, ry + 26.0);
-                    if i == sel {
-                        fill(rr, t_b, 5.0);
+                    let escolhido = i == sel;
+                    let ativo_ = escolhido && !inativa;
+                    if escolhido {
+                        fill(rr, if inativa { if e { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.07) } } else { t_b }, 5.0);
                     } else if quente(&rr) && !inativa {
                         fill(rr, if e { col(1.0, 1.0, 1.0, 0.06) } else { col(0.0, 0.0, 0.0, 0.04) }, 5.0);
                     }
-                    let cb = rf(rr.left + 6.0, ry + 6.0, rr.left + 20.0, ry + 20.0);
+                    let c_txt = if ativo_ { rgb(255, 255, 255, 1.0) } else { t_c };
+                    // icone real da extensao (manifest); letra inicial se nao houver PNG
+                    let ir = rf(rr.left + 5.0, ry + 5.0, rr.left + 21.0, ry + 21.0);
+                    let mut pintou = false;
+                    if let Some(png) = &x.icone {
+                        if let Some(b) = bitmap((chave_dom(&x.id), 3), png) {
+                            desenha_bmp(&b, ir, 1.0);
+                            pintou = true;
+                        }
+                    }
+                    if !pintou {
+                        text(&x.nome.chars().next().unwrap_or('?').to_string(), tf("ajCorpoCB"), ir, c_txt);
+                    }
+                    // caixa de selecao: liga/desliga a extensao (o motor confirma pelo comando)
+                    let cb = rf(rr.left + 27.0, ry + 6.0, rr.left + 41.0, ry + 20.0);
                     if x.ativa {
-                        if i == sel { fill(cb, rgb(255, 255, 255, 1.0), 3.5); } else { marca(cb); }
-                    } else if i == sel {
-                        stroke_rect(inflate(cb, -0.5), rgb(255, 255, 255, 0.8), 3.0, 1.0);
+                        if ativo_ {
+                            fill(cb, rgb(255, 255, 255, 1.0), 3.5);
+                            comum::app2d::polyline(&[pt(cb.left + 3.36, ry + 13.28), pt(cb.left + 6.02, ry + 16.08), pt(cb.left + 10.78, ry + 9.64)], t_b, 1.9, false);
+                        } else {
+                            marca(cb);
+                        }
+                    } else if ativo_ {
+                        stroke_rect(inflate(cb, -0.5), rgb(255, 255, 255, 0.85), 3.0, 1.0);
                     } else {
                         caixa_vazia(cb);
                     }
-                    text(&x.nome, aj_fonte_texto(&x.nome, rr.right - rr.left - 30.0), rf(cb.right + 7.0, ry, rr.right - 4.0, ry + 26.0), if i == sel { rgb(255, 255, 255, 1.0) } else { t_c });
+                    let tx_nome = cb.right + 7.0;
+                    text(&x.nome, aj_fonte_texto(&x.nome, rr.right - tx_nome - 4.0), rf(tx_nome, ry, rr.right - 4.0, ry + 26.0), c_txt);
                     hit(rr, Acao::Ajuste(1180 + i as u16));
+                    hit(rf(cb.left - 3.0, ry, cb.right + 4.0, ry + 26.0), Acao::Ajuste(1460 + i as u16));
                 }
                 pop_clip();
                 let x = &exts[sel];
+                push_clip(rf(bd.left + 2.0, bd.top + 2.0, bd.right - 2.0, bd.bottom - 2.0));
                 let icx = rf(bd.left + 14.0, bd.top + 14.0, bd.left + 52.0, bd.top + 52.0);
-                fill(icx, if e { col(1.0, 1.0, 1.0, 0.08) } else { col(0.0, 0.0, 0.0, 0.06) }, 7.0);
-                text(&x.nome.chars().next().unwrap_or('?').to_string(), tf("ajCorpoCB"), icx, t_c);
-                text(&x.nome, tf("ajCorpoB"), rf(icx.right + 10.0, bd.top + 14.0, bd.right - 14.0, bd.top + 32.0), t_c);
-                if !x.versao.is_empty() {
-                    text(&format!("{} {}", t("Version"), x.versao), tf("ajPeqL"), rf(icx.right + 10.0, bd.top + 30.0, bd.right - 14.0, bd.top + 46.0), t_g);
-                }
-                let b1 = rf(icx.right + 10.0, bd.top + 52.0, icx.right + 94.0, bd.top + 74.0);
-                botao(b1, if x.ativa { aj_txt("Uninstall", "アンインストール") } else { t("Remove") }.as_str(), 140 + sel as u16, true);
-                let sep = bd.top + 86.0;
-                fill(rf(bd.left + 12.0, sep, bd.right - 12.0, sep + 1.0), if e { col(1.0, 1.0, 1.0, 0.08) } else { col(0.0, 0.0, 0.0, 0.08) }, 0.0);
-                text(&aj_txt("Permissions:", "アクセス権:"), tf("ajCorpoB"), rf(bd.left + 12.0, sep + 10.0, bd.right - 12.0, sep + 28.0), t_c);
-                let ps = crate::extensoes::permissoes(&x.pasta);
-                if ps.is_empty() {
-                    text(aj_txt("No special permissions", "特別なアクセス権はありません。").as_str(), tf("ajCorpo"), rf(bd.left + 12.0, sep + 34.0, bd.right - 12.0, sep + 52.0), t_g);
-                } else {
-                    let mut py = sep + 34.0;
-                    for p_ in ps.iter().take(3) {
-                        let linha_p = format!("• {p_}");
-                        text(&linha_p, tf("ajWrap"), rf(bd.left + 12.0, py, bd.right - 12.0, py + 32.0), t_c);
-                        py += 34.0;
+                let mut pintou_ic = false;
+                if let Some(png) = &x.icone {
+                    if let Some(b) = bitmap((chave_dom(&x.id), 3), png) {
+                        desenha_bmp(&b, rf(icx.left + 3.0, icx.top + 3.0, icx.right - 3.0, icx.bottom - 3.0), 1.0);
+                        pintou_ic = true;
                     }
                 }
-                let b2 = rf(bd.left + 12.0, bd.bottom - 38.0, bd.left + 96.0, bd.bottom - 14.0);
-                botao(b2, t("Details").as_str(), 600 + sel as u16, true);
-                if x.opcoes.is_some() {
-                    botao(rf(b2.right + 8.0, bd.bottom - 38.0, b2.right + 104.0, bd.bottom - 14.0), aj_txt("Options…", "オプション…").as_str(), 1190 + sel as u16, true);
+                if !pintou_ic {
+                    fill(icx, if e { col(1.0, 1.0, 1.0, 0.08) } else { col(0.0, 0.0, 0.0, 0.06) }, 7.0);
+                    text(&x.nome.chars().next().unwrap_or('?').to_string(), tf("ajCorpoCB"), icx, t_c);
                 }
+                let tx = icx.right + 10.0;
+                text(&x.nome, tf("ajCorpoB"), rf(tx, icx.top - 1.0, bd.right - 14.0, icx.top + 17.0), t_c);
+                let mut sub = String::new();
+                if !x.versao.is_empty() {
+                    sub.push_str(&format!("{} {}", t("Version"), x.versao));
+                }
+                if !x.autor.is_empty() {
+                    if !sub.is_empty() {
+                        sub.push(' ');
+                    }
+                    sub.push_str(&format!("({}: {})", aj_txt("Provided by", "提供元"), x.autor));
+                }
+                if !sub.is_empty() {
+                    text(&sub, aj_fonte_texto(&sub, bd.right - tx - 14.0), rf(tx, icx.top + 17.0, bd.right - 14.0, icx.top + 32.0), t_g);
+                }
+                let mut abaixo = icx.bottom;
+                if !x.descricao.is_empty() {
+                    let wdesc = bd.right - 14.0 - tx;
+                    let alt_d = 17.0 * ((text_w(tf("wrap"), &x.descricao) / (wdesc - 2.0)).ceil().max(1.0)).min(3.0);
+                    text(&x.descricao, tf("wrap"), rf(tx, icx.top + 34.0, bd.right - 14.0, icx.top + 34.0 + alt_d), t_c);
+                    abaixo = abaixo.max(icx.top + 34.0 + alt_d);
+                }
+                // botoes: Desinstalar (ou Remover) e, se houver, Opcoes...
+                let mut bx = bd.left + 14.0;
+                let by = abaixo + 8.0;
+                let rot_del = if x.ativa { aj_txt("Uninstall", "アンインストール") } else { aj_txt("Remove", "削除") };
+                let bw_del = (text_w(tf("ajCorpoC"), &rot_del) + 22.0).max(60.0);
+                botao(rf(bx, by, bx + bw_del, by + alt_ctl), &rot_del, 1410 + sel as u16, true);
+                bx += bw_del + 8.0;
+                if x.opcoes.is_some() {
+                    let rot_op = aj_txt("Options…", "オプション…");
+                    let bw_op = (text_w(tf("ajCorpoC"), &rot_op) + 22.0).max(60.0);
+                    botao(rf(bx, by, bx + bw_op, by + alt_ctl), &rot_op, 1440 + sel as u16, true);
+                }
+                // separador e permissoes reais do manifest
+                let sep = by + alt_ctl + 10.0;
+                fill(rf(bd.left + 12.0, sep, bd.right - 12.0, sep + 1.0), if e { col(1.0, 1.0, 1.0, 0.08) } else { col(0.0, 0.0, 0.0, 0.08) }, 0.0);
+                let mut py = sep + 10.0;
+                text(&aj_txt("Permissions:", "アクセス権:"), tf("ajCorpoB"), rf(bd.left + 14.0, py, bd.right - 14.0, py + 18.0), t_c);
+                py += 22.0;
+                let ps = ext_permissoes_agrupadas(&x.pasta);
+                if ps.is_empty() {
+                    text(&aj_txt("No special permissions", "特別なアクセス権はありません。"), tf("ajCorpo"), rf(bd.left + 14.0, py, bd.right - 14.0, py + 20.0), t_g);
+                } else {
+                    for (titulo, desc) in ps.iter().take(4) {
+                        if py + 34.0 > bd.bottom - 6.0 {
+                            break;
+                        }
+                        text(&format!("• {titulo}"), tf("ajCorpoB"), rf(bd.left + 14.0, py, bd.right - 14.0, py + 18.0), t_c);
+                        py += 18.0;
+                        let wd = bd.right - 14.0 - (bd.left + 24.0);
+                        let alt_d = 15.0 * ((text_w(tf("ajWrap"), desc) / (wd - 2.0)).ceil().max(1.0));
+                        let mostra_ate = (bd.bottom - 6.0).max(py);
+                        if py + 14.0 <= mostra_ate {
+                            text(desc, tf("ajWrap"), rf(bd.left + 24.0, py, bd.right - 14.0, (py + alt_d).min(mostra_ate)), t_g);
+                        }
+                        py += alt_d + 9.0;
+                    }
+                }
+                pop_clip();
             }
             y = top + h_b + 8.0;
-            let cb = rf(24.0, y + 4.0, 38.0, y + 18.0);
+            // rodape como no Safari 26 (referencia de posicionamento): caixa de selecao a esquerda e, a direita,
+            // o botao de acao encostado no "?" de ajuda (mesma linha, sem invadir o circulo de ajuda)
+            let cb = rf(24.0, y + 5.0, 38.0, y + 19.0);
             if aj.compartilhar_dispositivos { marca(cb); } else { caixa_vazia(cb); }
             let rot_sh = aj_txt("Share across devices", "デバイス間で共有");
-            text(&rot_sh, tf("ajCorpo"), rf(cb.right + 8.0, y, 320.0, y + 22.0), t_c);
-            hit(rf(cb.left - 3.0, y, 300.0, y + 22.0), Acao::Ajuste(1171));
-            let bot = "機能拡張を追加…";
-            let bw = text_w(tf("ajCorpoC"), bot) + 22.0;
-            botao(rf(24.0 + larg - bw, y + 1.0, 24.0 + larg, y + 23.0), bot, 1172, true);
+            text(&rot_sh, tf("ajCorpo"), rf(cb.right + 8.0, y, 320.0, y + 24.0), t_c);
+            hit(rf(cb.left - 3.0, y, 320.0, y + 24.0), Acao::Ajuste(1171));
+            let bot = aj_txt("Add Extension…", "機能拡張を追加…");
+            let bw = (text_w(tf("ajCorpoC"), &bot) + 22.0).max(60.0);
+            let rr = size().width - 56.0;
+            let bt = y + (26.0 - alt_ctl) / 2.0;
+            botao(rf(rr - bw, bt, rr, bt + alt_ctl), &bot, 1172, true);
             y += 28.0;
             if !a().aviso_ext.is_empty() {
                 let s_ = a().aviso_ext.clone();
+                y += 14.0;
                 nota(&mut y, &s_);
+            } else {
+                y += 6.0;
             }
         }
         6 => {
@@ -3160,7 +3467,7 @@ fn ajustes(p: RectF) {
             text(&ph, tf("ajCorpoC"), rf(bx_d.left + 16.0, bx_d.top, bx_d.right - 16.0, bx_d.bottom), t_g);
             y = top + 350.0 + 10.0;
             linha_check(&mut y, &aj_txt("Detect compromised passwords", "漏洩の危険があるパスワードを検出"), aj.alerta_vazamento, 1151, None);
-            y += 10.0;
+            y += 14.0;
             nota(&mut y, &aj_txt("On Mac, passwords are securely monitored and Safari can warn you when a password appears in known data leaks.", "Macでは、パスワードを安全に監視して、既知の漏洩データの中にそのパスワードが存在する場合に警告することができます。"));
             caixa(&mut y, "", &[
                 ln(aj_txt("Offer to save passwords", "パスワードの保存を提案"), b(aj.autofill_senhas), 32),
@@ -3175,18 +3482,22 @@ fn ajustes(p: RectF) {
             y += 4.0;
         }
         11 => {
-            // Websites: duas caixas como no Safari do Ventura (categorias a esquerda, sites da categoria a direita)
-            let cats: [(&str, &str, u32); 10] = [
-                ("≡", "一般", 0x8E8E93),
-                ("▤", "リーダー", 0x0A84FF),
-                ("✓", "コンテンツブロッカー", 0x34C759),
-                ("▶", "自動再生", 0xFF9F0A),
-                ("+", "ページの拡大/縮小", 0xFF9F0A),
-                ("●", "カメラ", 0x8E8E93),
-                ("●", "マイク", 0x8E8E93),
-                ("▢", "画面共有", 0x0A84FF),
-                ("➤", "位置情報", 0x0A84FF),
-                ("↓", "ダウンロード", 0x5E5CE6),
+            // Websites: duas caixas como no Safari do Ventura (categorias a esquerda, sites da categoria a
+            // direita). Tudo ligado aos dados reais do perfil: leitor, bloqueador de conteudo, autoplay, zoom
+            // e permissoes (cameras, microfone, tela, localizacao, notificacoes, downloads), com padrao por
+            // tipo e ajuste por site.
+            let cats: [(&str, &str, &str, u32); 11] = [
+                ("≡", "General", "一般", 0x8E8E93),
+                ("▤", "Reader", "リーダー", 0x0A84FF),
+                ("✓", "Content Blockers", "コンテンツブロッカー", 0x34C759),
+                ("▶", "Auto-Play", "自動再生", 0xFF9F0A),
+                ("+", "Page Zoom", "ページの拡大/縮小", 0xFF9F0A),
+                ("●", "Camera", "カメラ", 0x8E8E93),
+                ("●", "Microphone", "マイク", 0x8E8E93),
+                ("▢", "Screen Sharing", "画面共有", 0x0A84FF),
+                ("➤", "Location", "位置情報", 0x0A84FF),
+                ("●", "Notifications", "通知", 0xF74F9E),
+                ("↓", "Downloads", "ダウンロード", 0x5E5CE6),
             ];
             let sel = (*SEL_SITE_CAT.get()).min(cats.len() - 1);
             let top = y;
@@ -3197,103 +3508,110 @@ fn ajustes(p: RectF) {
             caixa_fundo(be);
             caixa_fundo(bd);
             push_clip(rf(be.left + 2.0, be.top + 6.0, be.right - 2.0, be.bottom - 6.0));
-            for (i, (glyph, nome, cor)) in cats.iter().enumerate() {
+            for (i, (glyph, en, jp, cor)) in cats.iter().enumerate() {
                 let ry = be.top + 6.0 + i as f32 * 30.0;
                 let rr = rf(be.left + 4.0, ry, be.right - 6.0, ry + 28.0);
-                if i == sel {
-                    fill(rr, t_b, 5.0);
+                let escolhido = i == sel;
+                let ativo_ = escolhido && !inativa;
+                if escolhido {
+                    fill(rr, if inativa { if e { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.07) } } else { t_b }, 5.0);
                 } else if quente(&rr) && !inativa {
                     fill(rr, if e { col(1.0, 1.0, 1.0, 0.06) } else { col(0.0, 0.0, 0.0, 0.04) }, 5.0);
                 }
                 let cg = if i == sel { rgb(255, 255, 255, 1.0) } else { col((cor >> 16 & 255) as f32 / 255.0, (cor >> 8 & 255) as f32 / 255.0, (cor & 255) as f32 / 255.0, 1.0) };
                 fill(rf(rr.left + 5.0, ry + 4.0, rr.left + 25.0, ry + 24.0), cg, 5.0);
                 text(glyph, tf("ajCorpoCB"), rf(rr.left + 5.0, ry + 4.0, rr.left + 25.0, ry + 24.0), rgb(255, 255, 255, 1.0));
-                text(nome, aj_fonte_texto(nome, rr.right - rr.left - 40.0), rf(rr.left + 32.0, ry, rr.right - 4.0, ry + 28.0), if i == sel { rgb(255, 255, 255, 1.0) } else { t_c });
+                let nome = aj_txt(en, jp);
+                let c_txt = if ativo_ { rgb(255, 255, 255, 1.0) } else { t_c };
+                text(&nome, aj_fonte_texto(&nome, rr.right - rr.left - 40.0), rf(rr.left + 32.0, ry, rr.right - 4.0, ry + 28.0), c_txt);
                 hit(rr, Acao::Ajuste(1160 + i as u16));
             }
             pop_clip();
             let desc_ = match sel {
-                0 => "このブラウザの一般的なWebサイト設定:",
-                1 => "以下のWebサイトで自動的にリーダーを使用:",
-                2 => "以下のWebサイトでコンテンツブロッカーを使用:",
-                3 => "以下のWebサイトで自動再生を使用:",
-                4 => "以下のWebサイトでページの拡大/縮小を使用:",
-                5 => "以下のWebサイトでカメラを使用:",
-                6 => "以下のWebサイトでマイクを使用:",
-                7 => "以下のWebサイトで画面共有を許可:",
-                8 => "以下のWebサイトで位置情報を使用:",
-                _ => "以下のWebサイトでダウンロードを許可:",
+                0 => aj_txt("Settings you have customized for individual websites:", "Webサイトごとに設定した項目の一覧:"),
+                1 => aj_txt("Use Reader automatically on the websites below:", "以下のWebサイトで自動的にリーダーを使用:"),
+                2 => aj_txt("Use content blockers on the websites below:", "以下のWebサイトでコンテンツブロッカーを使用:"),
+                3 => aj_txt("Allow Auto-Play on the websites below:", "以下のWebサイトで自動再生を使用:"),
+                4 => aj_txt("Use page zoom on the websites below:", "以下のWebサイトでページの拡大/縮小を使用:"),
+                5 => aj_txt("Allow the websites below to use the camera:", "以下のWebサイトでカメラを使用:"),
+                6 => aj_txt("Allow the websites below to use the microphone:", "以下のWebサイトでマイクを使用:"),
+                7 => aj_txt("Allow the websites below to share the screen:", "以下のWebサイトで画面共有を許可:"),
+                8 => aj_txt("Allow the websites below to use your location:", "以下のWebサイトで位置情報を使用:"),
+                9 => aj_txt("Allow the websites below to send notifications:", "以下のWebサイトで通知を許可:"),
+                _ => aj_txt("Allow the websites below to download files:", "以下のWebサイトでダウンロードを許可:"),
             };
-            text(desc_, tf("ajCorpo"), rf(bd.left + 12.0, bd.top + 8.0, bd.right - 12.0, bd.top + 28.0), t_c);
-            let lista = rf(bd.left + 12.0, bd.top + 34.0, bd.right - 12.0, bd.bottom - 46.0);
+            text(&desc_, aj_fonte_texto(&desc_, bd.right - bd.left - 24.0), rf(bd.left + 12.0, bd.top + 10.0, bd.right - 12.0, bd.top + 30.0), t_c);
+            let lista = rf(bd.left + 12.0, bd.top + 36.0, bd.right - 12.0, bd.bottom - 46.0);
             fill(lista, if e { col(0.0, 0.0, 0.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.02) }, 4.0);
             stroke_rect(inflate(lista, -0.5), if e { col(1.0, 1.0, 1.0, 0.07) } else { col(0.0, 0.0, 0.0, 0.10) }, 4.0, 1.0);
-            text("現在開いているWebサイト", tf("ajPeqL"), rf(lista.left + 10.0, lista.top + 6.0, lista.right - 10.0, lista.top + 22.0), t_g);
-            let perm_tipo = ["", "", "", "", "", "camera", "microphone", "screen", "location", "downloads"][sel.min(9)];
-            let mut linhas_site: Vec<(String, String, u16)> = Vec::new();
-            match sel {
-                1 => {
-                    for (i, d) in dados::leitor_sites().iter().take(8).enumerate() {
-                        linhas_site.push((d.clone(), if aj_ja() { "オン".into() } else { "On".into() }, 500 + i as u16));
-                    }
-                }
-                4 => {
-                    for (i, (d, z)) in dados::zoom_sites().iter().take(8).enumerate() {
-                        linhas_site.push((d.clone(), format!("{}%", (z * 100.0).round() as i32), 400 + i as u16));
-                    }
-                }
-                5..=9 => {
-                    for (i, (d, k, sim)) in dados::permissoes().iter().enumerate() {
-                        if k == perm_tipo {
-                            let valor = if *sim { "許可".to_string() } else { "拒否".to_string() };
-                            linhas_site.push((d.clone(), valor, 300 + i as u16));
-                        }
-                    }
-                }
-                _ => {}
+            text(&aj_txt("Configured Websites", "設定済みのWebサイト"), tf("ajPeqL"), rf(lista.left + 10.0, lista.top + 6.0, lista.right - 10.0, lista.top + 22.0), t_g);
+            let sites = web_sites_cat(sel);
+            let sel_idx = *SEL_SITE_ROW.get();
+            let tem_sel = sel_idx < sites.len();
+            if !tem_sel {
+                *SEL_SITE_ROW.get() = usize::MAX;
             }
-            if linhas_site.is_empty() {
+            if sites.is_empty() {
                 let vazio = match sel {
-                    0 => "Webサイトごとの設定はありません。",
-                    2 => "コンテンツブロッカーを設定したWebサイトはありません。",
-                    3 => "自動再生を設定したWebサイトはありません。",
-                    4 => "拡大率を変更したWebサイトはありません。",
-                    1 => "自動的にリーダーで開くWebサイトはありません。",
-                    _ => "設定済みのWebサイトはありません。",
+                    0 => aj_txt("No website has custom settings.", "Webサイトごとの設定はありません。"),
+                    1 => aj_txt("No websites open in Reader automatically.", "自動的にリーダーで開くWebサイトはありません。"),
+                    2 => aj_txt("No websites have a content blocker setting.", "コンテンツブロッカーを設定したWebサイトはありません。"),
+                    3 => aj_txt("No websites have an Auto-Play setting.", "自動再生を設定したWebサイトはありません。"),
+                    4 => aj_txt("No websites have a page zoom setting.", "拡大率を変更したWebサイトはありません。"),
+                    _ => aj_txt("No websites have been configured.", "設定済みのWebサイトはありません。"),
                 };
-                text(vazio, tf("ajCorpo"), rf(lista.left + 10.0, lista.top + 34.0, lista.right - 10.0, lista.top + 54.0), t_g);
+                text(&vazio, tf("ajCorpo"), rf(lista.left + 10.0, lista.top + 32.0, lista.right - 10.0, lista.top + 52.0), t_g);
             } else {
-                for (i, (site, valor, id)) in linhas_site.iter().enumerate() {
-                    if i >= 7 { break; }
-                    let ry = lista.top + 28.0 + i as f32 * 27.0;
-                    text(site, tf("ajCorpo"), rf(lista.left + 10.0, ry, lista.right - 78.0, ry + 24.0), t_c);
-                    botao(rf(lista.right - 76.0, ry + 2.0, lista.right - 8.0, ry + 22.0), valor, *id, true);
+                push_clip(rf(lista.left + 2.0, lista.top + 24.0, lista.right - 2.0, lista.bottom - 2.0));
+                for (i, site) in sites.iter().take(8).enumerate() {
+                    let ry = lista.top + 26.0 + i as f32 * 28.0;
+                    let rr = rf(lista.left + 4.0, ry, lista.right - 4.0, ry + 26.0);
+                    let escolhido = tem_sel && i == sel_idx;
+                    let ativo_ = escolhido && !inativa;
+                    if escolhido {
+                        fill(rr, if inativa { if e { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.07) } } else { t_b }, 4.5);
+                    } else if quente(&rr) && !inativa {
+                        fill(rr, if e { col(1.0, 1.0, 1.0, 0.06) } else { col(0.0, 0.0, 0.0, 0.04) }, 4.5);
+                    }
+                    let c_txt = if ativo_ { rgb(255, 255, 255, 1.0) } else { t_c };
+                    let lim_txt = if sel == 0 { rr.right - 6.0 } else { rr.right - 102.0 };
+                    text(site, aj_fonte_texto(site, lim_txt - (rr.left + 8.0) - 2.0), rf(rr.left + 8.0, ry, lim_txt, ry + 26.0), c_txt);
+                    hit(rf(rr.left, ry, if sel == 0 { rr.right } else { rr.right - 100.0 }, ry + 26.0), Acao::Ajuste(1620 + i as u16));
+                    if sel != 0 {
+                        let valor = web_site_valor(sel, site, &aj);
+                        popup_mini(rf(rr.right - 96.0, ry + 2.0, rr.right - 4.0, ry + 2.0 + pop_h), &valor, 1500 + i as u16, true);
+                    }
                 }
+                pop_clip();
+            }
+            // rodape da caixa da direita: botao Excluir (apaga o ajuste do site selecionado) e o padrao dos outros sites
+            let by_del = bd.bottom - 8.0 - alt_ctl;
+            let pode_del = tem_sel;
+            let rot_del = aj_txt("Remove", "削除");
+            let bw_del = (text_w(tf("ajCorpoC"), &rot_del) + 24.0).max(52.0);
+            if pode_del {
+                botao(rf(bd.left + 14.0, by_del, bd.left + 14.0 + bw_del, by_del + alt_ctl), &rot_del, 1380, true);
+            } else {
+                let rad_ = if vidro { alt_ctl / 2.0 } else { 5.5 };
+                fill(rf(bd.left + 14.0, by_del, bd.left + 14.0 + bw_del, by_del + alt_ctl), if e { col(1.0, 1.0, 1.0, 0.06) } else { col(0.0, 0.0, 0.0, 0.035) }, rad_);
+                text(&rot_del, tf("ajCorpoC"), rf(bd.left + 14.0, by_del, bd.left + 14.0 + bw_del, by_del + alt_ctl), col(t_g.r, t_g.g, t_g.b, 0.65));
             }
             if sel == 0 {
-                let cb = rf(bd.left + 14.0, bd.bottom - 31.0, bd.left + 28.0, bd.bottom - 17.0);
-                if aj.bloquear_popups { marca(cb); } else { caixa_vazia(cb); }
-                text("ポップアップウインドウをブロック", tf("ajCorpo"), rf(cb.right + 8.0, bd.bottom - 36.0, bd.right - 12.0, bd.bottom - 12.0), t_c);
-                hit(rf(cb.left - 3.0, bd.bottom - 38.0, bd.right - 12.0, bd.bottom - 10.0), Acao::Ajuste(38));
+                let rot_ = aj_txt("Change default settings for each category on the left.", "デフォルト設定は左の各カテゴリで変更できます。");
+                text(&rot_, tf("ajPeqR"), rf(bd.left + 80.0, by_del, bd.right - 14.0, by_del + alt_ctl), t_g);
             } else {
-                let bdel = rf(bd.left + 12.0, bd.bottom - 32.0, bd.left + 64.0, bd.bottom - 10.0);
-                caixa_fundo(bdel);
-                text("削除", tf("ajCorpoC"), bdel, t_g);
-                let bp = rf(bd.right - 92.0, bd.bottom - 33.0, bd.right - 12.0, bd.bottom - 11.0);
-                caixa_fundo(bp);
-                text(if sel == 1 { "オフ" } else { "オフ" }, tf("ajCorpo"), rf(bp.left + 8.0, bp.top, bp.right - 24.0, bp.bottom), t_c);
-                let cc = pt(bp.right - 14.0, (bp.top + bp.bottom) / 2.0);
-                comum::app2d::polyline(&[pt(cc.x - 3.4, cc.y - 1.7), pt(cc.x, cc.y - 4.1), pt(cc.x + 3.4, cc.y - 1.7)], t_c, 1.3, false);
-                comum::app2d::polyline(&[pt(cc.x - 3.4, cc.y + 1.7), pt(cc.x, cc.y + 4.1), pt(cc.x + 3.4, cc.y + 1.7)], t_c, 1.3, false);
-                text("これ以外のWebサイトでのデフォルト設定:", tf("ajCorpoR"), rf(bd.left + 78.0, bd.bottom - 32.0, bp.left - 8.0, bd.bottom - 10.0), t_c);
+                let bp = rf(bd.right - 14.0 - 104.0, by_del, bd.right - 14.0, by_del + pop_h);
+                let rot_ = aj_txt("Default setting for other websites:", "これ以外のWebサイトでのデフォルト設定:");
+                text(&rot_, tf("ajCorpoR"), rf(bd.left + 80.0, by_del + (alt_ctl - 18.0) / 2.0, bp.left - 8.0, by_del + (alt_ctl - 18.0) / 2.0 + 20.0), t_c);
+                popup_mini(bp, &web_default_label(sel, &aj), 1381, sel != 1);
             }
             y = top + h_b + 8.0;
-            let cb = rf(24.0, y + 4.0, 38.0, y + 18.0);
+            let cb = rf(24.0, y + 5.0, 38.0, y + 19.0);
             if aj.compartilhar_dispositivos { marca(cb); } else { caixa_vazia(cb); }
             let rot_sh = aj_txt("Share across devices", "デバイス間で共有");
-            text(&rot_sh, tf("ajCorpo"), rf(cb.right + 8.0, y, 320.0, y + 22.0), t_c);
-            hit(rf(cb.left - 3.0, y, 300.0, y + 22.0), Acao::Ajuste(1170));
-            y += 26.0;
+            text(&rot_sh, tf("ajCorpo"), rf(cb.right + 8.0, y, 320.0, y + 24.0), t_c);
+            hit(rf(cb.left - 3.0, y, 320.0, y + 24.0), Acao::Ajuste(1173));
+            y += 34.0;
         }
         _ => {
             let zoom = format!("{}%", (aj.zoom * 100.0).round() as i32);
@@ -3308,10 +3626,11 @@ fn ajustes(p: RectF) {
                 if aj.fonte_minima_ativa { marca(cb); } else { caixa_vazia(cb); }
                 let t1 = format!("{}:", aj_txt("Never use a font size smaller than", "これより小さいフォントサイズを使わない"));
                 let tx = cb.right + 8.0;
-                text(&t1, aj_fonte_texto(&t1, ctl_r - tx - 52.0), rf(tx, y, ctl_r - 48.0, y + 24.0), t_c);
-                hit(rf(cb.left - 3.0, y, ctl_r - 48.0, y + 24.0), Acao::Ajuste(1130));
-                botao(rf(ctl_r - 44.0, y + 1.0, ctl_r, y + 23.0), &aj.fonte_minima.to_string(), 1131, true);
-                y += 25.0;
+                let bt_p = rf(ctl_r - 44.0, y + (24.0 - alt_ctl) / 2.0, ctl_r, y + (24.0 - alt_ctl) / 2.0 + alt_ctl);
+                text(&t1, aj_fonte_texto(&t1, bt_p.left - tx - 8.0), rf(tx, y, bt_p.left - 6.0, y + 24.0), t_c);
+                hit(rf(cb.left - 3.0, y, bt_p.left - 4.0, y + 24.0), Acao::Ajuste(1130));
+                botao(bt_p, &aj.fonte_minima.to_string(), 1131, true);
+                y += 24.0;
                 linha_check(&mut y, &aj_txt("Press Tab to highlight each item on a web page", "Tabキーを押したときにWebページ上の各項目を強調表示"), aj.tab_realce, 1132, None);
                 text(&aj_txt("Option+Tab highlights only text fields and pop-up menus.", "Option+Tabキーで各項目を強調表示します。"), tf("ajPeqL"), rf(ctl_l, y - 3.0, ctl_r, y + 13.0), t_g);
                 y += 17.0;
@@ -3322,7 +3641,7 @@ fn ajustes(p: RectF) {
             }
             check_rot(&mut y, &aj_txt("Reading List", "リーディングリスト"), &aj_txt("Save articles for offline reading automatically", "記事をオフラインで読むために自動的に保存"), aj.leitura_offline, 31);
             y += 8.0;
-            let folha = if aj.folha_estilo.is_empty() { "未選択".to_string() } else { aj.folha_estilo.clone() };
+            let folha = if aj.folha_estilo.is_empty() { aj_txt("None", "未選択") } else { aj.folha_estilo.clone() };
             let cod = match aj.codificacao.as_str() {
                 "utf-8" => "Unicode (UTF-8)".to_string(),
                 "latin1" => "Western (Windows Latin 1)".to_string(),
@@ -3336,11 +3655,11 @@ fn ajustes(p: RectF) {
             {
                 let rot = aj_txt("Proxies", "プロキシ");
                 let rr = format!("{rot}:");
-                text(&rr, aj_fonte_rotulo(&rr, col_esq), rf(lab_l, y, lab_r, y + 24.0), t_c);
+                text(&rr, aj_fonte_rotulo(&rr, col_esq), rf(lab_l, y, lab_r, y + 26.0), t_c);
                 let br = aj_txt("Change Settings…", "設定を変更…");
                 let bw = (text_w(tf("ajCorpoC"), &br) + 22.0).max(60.0);
-                botao(rf(ctl_l, y + 2.0, ctl_l + bw, y + 24.0), &br, 1135, true);
-                y += 32.0;
+                botao(rf(ctl_l, y + (26.0 - alt_ctl) / 2.0, ctl_l + bw, y + (26.0 - alt_ctl) / 2.0 + alt_ctl), &br, 1135, true);
+                y += 30.0;
             }
             y += 2.0;
             linha_check(&mut y, &aj_txt("Show Develop menu in menu bar", "メニューバーに“開発”メニューを表示"), aj.menu_develop, 26, None);
@@ -3485,10 +3804,10 @@ fn ajustes(p: RectF) {
             let rot_cancel = aj_txt("Cancel", "キャンセル");
             let ok_w = (text_w(tf("ajCorpoC"), &rot_ok) + 30.0).max(96.0);
             let cancel_w = (text_w(tf("ajCorpoC"), &rot_cancel) + 26.0).max(76.0);
-            let by_ = sy_ + sh_ - 38.0;
+            let by_ = sy_ + sh_ - 12.0 - alt_ctl;
             let ok_r = sx_ + sw_ - 18.0;
-            let ok_b = rf(ok_r - ok_w, by_, ok_r, by_ + 24.0);
-            let cancel_b = rf(ok_b.left - 8.0 - cancel_w, by_, ok_b.left - 8.0, by_ + 24.0);
+            let ok_b = rf(ok_r - ok_w, by_, ok_r, by_ + alt_ctl);
+            let cancel_b = rf(ok_b.left - 8.0 - cancel_w, by_, ok_b.left - 8.0, by_ + alt_ctl);
             botao(cancel_b, &rot_cancel, 1356, true);
             botao_primario(ok_b, &rot_ok, 1357);
             if !sh.erro.is_empty() {
@@ -3582,20 +3901,36 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
         }
         1135 => { let _ = std::process::Command::new("explorer.exe").arg("ms-settings:network-proxy").spawn(); }
         1151 => aj.alerta_vazamento = !aj.alerta_vazamento,
-        1160..=1167 => *SEL_SITE_CAT.get() = (k - 1160) as usize,
-        1170 | 1171 => aj.compartilhar_dispositivos = !aj.compartilhar_dispositivos,
+        1160..=1170 => {
+            *SEL_SITE_CAT.get() = (k - 1160) as usize;
+            *SEL_SITE_ROW.get() = usize::MAX;
+        }
+        1171 | 1173 => aj.compartilhar_dispositivos = !aj.compartilhar_dispositivos,
         1172 => {
-            let itens = [Item::new("Chromeウェブストアから機能拡張を入手", 1), Item::new("フォルダから機能拡張を読み込む", 2), Item::new("Google Chromeから機能拡張を読み込む", 3)];
+            let itens = [
+                Item::new(aj_txt("Get Extensions from the Chrome Web Store", "Chromeウェブストアから機能拡張を入手"), 1),
+                Item::new(aj_txt("Load Extension from Folder…", "フォルダから機能拡張を読み込む…"), 2),
+                Item::new(aj_txt("Import Extensions from Google Chrome", "Google Chromeから機能拡張を読み込む"), 3),
+            ];
             let id = menu_em(r, &itens);
             match id {
                 1 => crate::abrir_janela("https://chromewebstore.google.com/category/extensions"),
-                2 => crate::extensoes::carregar_de_pasta(),
+                2 => {
+                    // a janela de Ajustes nao tem motor: escolhe a pasta e manda a janela do navegador instalar
+                    if let Some(p) = crate::extensoes::escolher_pasta_pub() {
+                        if std::path::Path::new(&p).join("manifest.json").is_file() {
+                            dados::enfileirar_cmd_ext(&a().perfil, &format!("addfolder\t{p}"));
+                            a().aviso_ext = aj_txt("The extension will be added in a browser window of this profile.", "機能拡張は、このプロファイルのブラウザウインドウで追加されます。");
+                        } else {
+                            let _ = message_box(&t("This folder doesn't have a manifest.json."), "Safari", MB_OK | MB_ICONWARNING);
+                        }
+                    }
+                }
                 3 => { trocar_painel_ajustes(4); a().rolagem = 0.0; a().chrome_perfis = crate::chrome::perfis(); }
                 _ => {}
             }
         }
-        1180..=1189 => *SEL_EXT.get() = (k - 1180) as usize,
-        1190..=1199 => { let i = (k - 1190) as usize; if a().extensoes.get(i).is_some() { crate::extensoes::abrir_opcoes(i); } }
+        1180..=1199 => *SEL_EXT.get() = (k - 1180) as usize,
         2 => aj.sempre_barra_abas = !aj.sempre_barra_abas,
         3 => aj.cor_na_barra = !aj.cor_na_barra,
         4 => aj.bloquear_rastreadores = !aj.bloquear_rastreadores,
@@ -3908,7 +4243,212 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
                 }
             }
         }
+        1372 => {
+            // abrir uma janela com o perfil selecionado no painel Perfis
+            let perfis = dados::perfis();
+            let i = (*SEL_PERFIL.get()).min(perfis.len().saturating_sub(1));
+            if let Some(nome) = perfis.get(i) {
+                abrir_perfil(nome);
+            }
+        }
         1390 => {}
+        // ---- Extensoes (a janela de Ajustes le a fotografia e manda comandos para a janela do perfil)
+        1410..=1421 => {
+            let i = (k - 1410) as usize;
+            let exts = crate::extensoes::ler_snapshot_ext();
+            if let Some(x) = exts.get(i) {
+                let q = format!("{} “{}”?", t("Remove the extension"), x.nome);
+                if message_box(&q, "Safari", MB_OKCANCEL | MB_ICONQUESTION) == IDOK {
+                    crate::extensoes::remover_do_snapshot_ext(&x.id);
+                    dados::enfileirar_cmd_ext(&a().perfil, &format!("remove\t{}", x.id));
+                }
+            }
+        }
+        1440..=1451 => {
+            let i = (k - 1440) as usize;
+            let exts = crate::extensoes::ler_snapshot_ext();
+            if let Some(x) = exts.get(i) {
+                dados::enfileirar_cmd_ext(&a().perfil, &format!("opcoes\t{}", x.id));
+            }
+        }
+        1460..=1471 => {
+            let i = (k - 1460) as usize;
+            let exts = crate::extensoes::ler_snapshot_ext();
+            if let Some(x) = exts.get(i) {
+                let id = x.id.clone();
+                crate::extensoes::alternar_snapshot_ext(&id);
+                dados::enfileirar_cmd_ext(&a().perfil, &format!("toggle\t{id}"));
+            }
+        }
+        // ---- Websites (tudo ligado aos dados reais do perfil)
+        1500..=1507 => {
+            let i = (k - 1500) as usize;
+            let cat = (*SEL_SITE_CAT.get()).min(10);
+            let sites = web_sites_cat(cat);
+            if let Some(dom) = sites.get(i).cloned() {
+                match cat {
+                    1 => {
+                        let on = dados::leitor_sites().contains(&dom);
+                        let itens = [Item::new(aj_txt("On", "オン"), 1).checked(on), Item::new(aj_txt("Off", "オフ"), 2).checked(!on)];
+                        let id = menu_em(r, &itens);
+                        if id > 0 {
+                            dados::guardar_leitor_site(&dom, id == 1);
+                        }
+                    }
+                    2 => {
+                        let pad = aj.bloquear_rastreadores;
+                        let on = dados::bloqueador_site(&dom).unwrap_or(pad);
+                        let itens = [Item::new(aj_txt("On", "オン"), 1).checked(on), Item::new(aj_txt("Off", "オフ"), 2).checked(!on)];
+                        let id = menu_em(r, &itens);
+                        if id > 0 {
+                            dados::guardar_bloqueador_site(&dom, Some(id == 1), pad);
+                        }
+                    }
+                    3 => {
+                        let pad = aj.autoplay_padrao;
+                        let on = dados::autoplay_site(&dom).unwrap_or(pad);
+                        let itens = [Item::new(aj_txt("Allow", "許可"), 1).checked(on), Item::new(aj_txt("Block", "ブロック"), 2).checked(!on)];
+                        let id = menu_em(r, &itens);
+                        if id > 0 {
+                            dados::guardar_autoplay_site(&dom, Some(id == 1), pad);
+                        }
+                    }
+                    4 => {
+                        let cur = dados::zoom_sites().into_iter().find(|(d, _)| *d == dom).map(|(_, z)| z).unwrap_or(aj.zoom);
+                        let itens: Vec<Item> = ZOOM_NIVEIS.iter().enumerate().map(|(j, z)| Item::new(web_zoom_label(*z), j as i32 + 1).checked((*z - cur).abs() < 0.005)).collect();
+                        let id = menu_em(r, &itens);
+                        if id > 0 {
+                            let z = ZOOM_NIVEIS[(id - 1) as usize];
+                            if (z - aj.zoom).abs() < 0.005 {
+                                dados::remover_zoom(&dom);
+                            } else {
+                                dados::guardar_zoom(&dom, z);
+                            }
+                            aplicar_zoom_dominio(&dom, z);
+                        }
+                    }
+                    5..=10 => {
+                        let tp = web_cat_tipo(cat);
+                        let cur = dados::permissao(&dom, tp);
+                        let itens = [
+                            Item::new(aj_txt("Allow", "許可"), 1).checked(cur == Some(true)),
+                            Item::new(aj_txt("Deny", "拒否"), 2).checked(cur == Some(false)),
+                            Item::new(aj_txt("Ask", "尋ねる"), 3).checked(cur.is_none()),
+                        ];
+                        let id = menu_em(r, &itens);
+                        match id {
+                            1 => dados::guardar_permissao(&dom, tp, true),
+                            2 => dados::guardar_permissao(&dom, tp, false),
+                            3 => dados::remover_permissao_site(&dom, tp),
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        1620..=1630 => {
+            *SEL_SITE_ROW.get() = (k - 1620) as usize;
+        }
+        1380 => {
+            // botao Excluir do painel Websites: apaga o ajuste do site selecionado na categoria
+            let cat = (*SEL_SITE_CAT.get()).min(10);
+            let sites = web_sites_cat(cat);
+            let idx = *SEL_SITE_ROW.get();
+            if let Some(dom) = sites.get(idx).cloned() {
+                match cat {
+                    0 => {
+                        dados::remover_zoom(&dom);
+                        dados::guardar_leitor_site(&dom, false);
+                        dados::remover_permissoes_site(&dom);
+                        let pad_b = aj.bloquear_rastreadores;
+                        dados::guardar_bloqueador_site(&dom, None, pad_b);
+                        let pad_a = aj.autoplay_padrao;
+                        dados::guardar_autoplay_site(&dom, None, pad_a);
+                        aplicar_zoom_dominio(&dom, aj.zoom);
+                    }
+                    1 => dados::guardar_leitor_site(&dom, false),
+                    2 => {
+                        let pad = aj.bloquear_rastreadores;
+                        dados::guardar_bloqueador_site(&dom, None, pad);
+                    }
+                    3 => {
+                        let pad = aj.autoplay_padrao;
+                        dados::guardar_autoplay_site(&dom, None, pad);
+                    }
+                    4 => {
+                        dados::remover_zoom(&dom);
+                        aplicar_zoom_dominio(&dom, aj.zoom);
+                    }
+                    5..=10 => {
+                        let tp = web_cat_tipo(cat);
+                        dados::remover_permissao_site(&dom, tp);
+                    }
+                    _ => {}
+                }
+                let n = web_sites_cat(cat).len();
+                *SEL_SITE_ROW.get() = if n == 0 { usize::MAX } else { idx.min(n - 1) };
+            }
+        }
+        1381 => {
+            // pop-up "Default setting for other websites" do painel Websites
+            let cat = (*SEL_SITE_CAT.get()).min(10);
+            match cat {
+                2 => {
+                    let cur = aj.bloquear_rastreadores;
+                    let itens = [Item::new(aj_txt("On", "オン"), 1).checked(cur), Item::new(aj_txt("Off", "オフ"), 2).checked(!cur)];
+                    let id = menu_em(r, &itens);
+                    if id > 0 {
+                        let novo = id == 1;
+                        aj.bloquear_rastreadores = novo;
+                        for (d, on) in dados::bloqueadores_lista() {
+                            dados::guardar_bloqueador_site(&d, Some(on), novo);
+                        }
+                    }
+                }
+                3 => {
+                    let cur = aj.autoplay_padrao;
+                    let itens = [Item::new(aj_txt("Allow", "許可"), 1).checked(cur), Item::new(aj_txt("Block", "ブロック"), 2).checked(!cur)];
+                    let id = menu_em(r, &itens);
+                    if id > 0 {
+                        let novo = id == 1;
+                        aj.autoplay_padrao = novo;
+                        for (d, on) in dados::autoplay_lista() {
+                            dados::guardar_autoplay_site(&d, Some(on), novo);
+                        }
+                    }
+                }
+                4 => {
+                    let cur = aj.zoom;
+                    let itens: Vec<Item> = ZOOM_NIVEIS.iter().enumerate().map(|(j, z)| Item::new(web_zoom_label(*z), j as i32 + 1).checked((*z - cur).abs() < 0.005)).collect();
+                    let id = menu_em(r, &itens);
+                    if id > 0 {
+                        let z = ZOOM_NIVEIS[(id - 1) as usize];
+                        aj.zoom = z;
+                        for (d, zs) in dados::zoom_sites() {
+                            if (zs - z).abs() < 0.005 {
+                                dados::remover_zoom(&d);
+                            }
+                        }
+                        aplicar_zoom_dominio("", z);
+                    }
+                }
+                5..=10 => {
+                    let tp = web_cat_tipo(cat);
+                    let cur = dados::permissao_padrao(tp);
+                    let itens = [
+                        Item::new(aj_txt("Ask", "尋ねる"), 1).checked(cur == "ask"),
+                        Item::new(aj_txt("Allow", "許可"), 2).checked(cur == "allow"),
+                        Item::new(aj_txt("Deny", "拒否"), 3).checked(cur == "deny"),
+                    ];
+                    let id = menu_em(r, &itens);
+                    if id > 0 {
+                        dados::guardar_permissao_padrao(tp, ["ask", "allow", "deny"][(id - 1) as usize]);
+                    }
+                }
+                _ => {}
+            }
+        }
         13 => {
             let s_ = aj.abrir_com == "sessao";
             let id = menu_em(r, &[Item::new(t("A new window"), 1).checked(!s_), Item::new(t("All windows from last session"), 2).checked(s_)]);
@@ -5683,7 +6223,7 @@ pub fn menu_grupos(r: RectF) {
     ];
     let perfis = dados::perfis();
     for (i, p) in perfis.iter().enumerate() {
-        itens.push(Item::new(p.clone(), 10 + i as i32).checked(*p == a().perfil && !a().privado));
+        itens.push(Item::new(perfil_exibir(p), 10 + i as i32).checked(*p == a().perfil && !a().privado));
     }
     // os Grupos de Abas guardados
     let grupos = dados::grupos();
@@ -5776,7 +6316,7 @@ fn abrir_perfil(p: &str) {
 fn importar_chrome(i: usize, r: RectF) {
     let Some(c) = a().chrome_perfis.get(i).cloned() else { return };
     let itens = [
-        Item::new(format!("{} “{}”", t("Import into This Profile"), a().perfil), 1),
+        Item::new(format!("{} “{}”", t("Import into This Profile"), perfil_exibir(&a().perfil)), 1),
         Item::new(format!("{} “{}”", t("Import as a New Profile"), c.nome), 2),
     ];
     let id = menu_em(r, &itens);
@@ -5827,7 +6367,7 @@ pub fn menu_extensao(i: usize, r: RectF) {
 
 pub fn menu_perfis(r: RectF) {
     let perfis = dados::perfis();
-    let mut itens: Vec<Item> = perfis.iter().enumerate().map(|(i, p)| Item::new(p.clone(), 10 + i as i32).checked(*p == a().perfil)).collect();
+    let mut itens: Vec<Item> = perfis.iter().enumerate().map(|(i, p)| Item::new(perfil_exibir(p), 10 + i as i32).checked(*p == a().perfil)).collect();
     itens.push(Item::sep());
     itens.push(Item::new(t("New Profile…"), 1));
     match menu_em(r, &itens) {
@@ -5843,7 +6383,7 @@ pub fn menu_perfis(r: RectF) {
                 }
             } else {
                 let exe = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-                shell_open(&exe, Some("--janela-ajustes --painel 4 --novo-perfil"));
+                shell_open(&exe, Some(&format!("--janela-ajustes --painel 4 --novo-perfil --perfil \"{}\"", a().perfil)));
             }
         }
         x if x >= 10 => {
