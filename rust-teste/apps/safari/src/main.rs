@@ -1415,17 +1415,45 @@ pub fn trocar_grupo(k: usize) {
 /// o último tema aplicado (visual, grafite, escuro)
 static TEMA_VISTO: Global<(Tema, bool, bool, String)> = Global::new((Tema::Sequoia, false, false, String::new()));
 /// troca o visual na hora quando o WacOS muda de tema (os Ajustes nem sempre avisam as janelas)
+/// publica os hosts abertos nesta janela para o painel Websites dos Ajustes ("Currently Open Websites")
+fn publicar_sites_abertos() {
+    let dir = dados::pasta().join("abertos");
+    let _ = std::fs::create_dir_all(&dir);
+    let arq = dir.join(format!("{}_{}.txt", dados::nome_seguro(&a().perfil), std::process::id()));
+    if a().privado {
+        let _ = std::fs::remove_file(&arq);
+        return;
+    }
+    let mut v: Vec<String> = Vec::new();
+    for tb in &a().abas {
+        if tb.inicio {
+            continue;
+        }
+        let d = dados::dominio(&tb.url);
+        if !d.is_empty() && !v.iter().any(|x| x == &d) {
+            v.push(d);
+        }
+    }
+    v.sort();
+    // primeira linha: carimbo de tempo (epoch) para a janela de Ajustes ignorar arquivos de janelas fechadas
+    let conteudo = format!("#{}\n{}", dados::agora(), v.join("\n"));
+    let _ = std::fs::write(&arq, conteudo);
+}
+
 fn conferir_tema() {
     if a().ajustes_janela {
-        // a janela de Ajustes acompanha o estado real das extensoes (snapshot gravado pela janela do navegador)
-        if a().painel == 4 || a().painel == 5 {
+        // a janela de Ajustes acompanha o estado real das extensoes e os sites abertos no navegador
+        if matches!(a().painel, 4 | 5 | 11) {
             invalidar();
         }
-    } else if a().ext_listado {
-        // comandos de extensao pedidos pela janela de Ajustes (outro processo): ligar/desligar, remover, opcoes...
-        let p = a().perfil.clone();
-        for c in dados::pegar_cmds_ext(&p) {
-            extensoes::executar_cmd_ext(&p, &c);
+    } else {
+        publicar_sites_abertos();
+        if a().ext_listado {
+            // comandos de extensao pedidos pela janela de Ajustes (outro processo): ligar/desligar, remover, opcoes...
+            let p = a().perfil.clone();
+            for c in dados::pegar_cmds_ext(&p) {
+                extensoes::executar_cmd_ext(&p, &c);
+            }
         }
     }
     // a cor de destaque (Ajustes > Aparência) também entra: mudar só o destaque repinta a janela na hora

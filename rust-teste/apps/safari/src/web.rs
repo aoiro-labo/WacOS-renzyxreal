@@ -159,6 +159,35 @@ const AUTOPLAY_BLOQUEAR_JS: &str = r#"(function(){
   } catch (e) {}
 })();"#;
 
+/// Ajustes > Websites > Auto-Play: "nao reproduzir midia com som". Midia silenciada (muted) pode
+/// tocar sozinha; midia com som fica esperando um gesto do usuario (e o que ja estava tocando e pausado).
+const AUTOPLAY_MUDO_JS: &str = r#"(function(){
+  try {
+    var temSom = function(m){ try { return !m.muted && m.volume > 0; } catch (e) { return true; } };
+    var pausar = function(m){ try { if (m && temSom(m) && (m.autoplay || !m.paused)) { m.autoplay = false; m.pause(); } } catch (e) {} };
+    var pausarTudo = function(raiz){ if (!raiz || !raiz.querySelectorAll) return; if (raiz.tagName === 'VIDEO' || raiz.tagName === 'AUDIO') pausar(raiz); raiz.querySelectorAll('video,audio').forEach(pausar); };
+    pausarTudo(document);
+    if (!window.__wacosAutoplayMute) {
+      window.__wacosAutoplayMute = true;
+      var orig = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function(){
+        try {
+          var ativo = navigator.userActivation && navigator.userActivation.hasBeenActive;
+          if (!ativo && temSom(this)) {
+            try { this.pause(); } catch (e) {}
+            return Promise.reject(new DOMException('Autoplay with sound is blocked for this website', 'NotAllowedError'));
+          }
+        } catch (e) {}
+        return orig.apply(this, arguments);
+      };
+      var obs = new MutationObserver(function(muts){
+        muts.forEach(function(mu){ (mu.addedNodes || []).forEach(function(n){ try { pausarTudo(n); } catch (e) {} }); });
+      });
+      if (document.documentElement) obs.observe(document.documentElement, { childList: true, subtree: true });
+    }
+  } catch (e) {}
+})();"#;
+
 const BORDA_JS: &str = r#"(() => {
   if (window.top !== window) return;
   const montar = () => {
@@ -332,6 +361,31 @@ fn configurar(id: u32, ctl: ICoreWebView2Controller) {
             &NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 if let Some(args) = args {
                     let u = texto_de(|p| args.Uri(p));
+                    // Websites > Open Links With Profile: um link clicado numa pagina deste site abre em uma
+                    // janela do perfil escolhido (so em navegacao iniciada por clique e nao redirecionada)
+                    if !a().privado && (u.starts_with("http://") || u.starts_with("https://")) {
+                        let mut clique = BOOL(0);
+                        let mut redir = BOOL(0);
+                        let _ = args.IsUserInitiated(&mut clique);
+                        let _ = args.IsRedirected(&mut redir);
+                        if clique.as_bool() && !redir.as_bool() {
+                            let origem = a().aba(id).map(|t| dados::dominio(&t.url)).unwrap_or_default();
+                            let destino = dados::dominio(&u);
+                            if !origem.is_empty() && destino != origem {
+                                if let Some(perfil) = dados::rota_site(&origem) {
+                                    if perfil != a().perfil {
+                                        if let Ok(exe) = std::env::current_exe() {
+                                            let mut cancela = BOOL(1);
+                                            let _ = args.Cancel(&mut cancela);
+                                            let exe = exe.to_string_lossy().into_owned();
+                                            shell_open(&exe, Some(&format!("--perfil \"{}\" \"{}\"", perfil.replace('"', ""), u.replace('"', "%22"))));
+                                            return Ok(());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     postar(Ev::Navegando(id, u));
                 }
                 Ok(())
@@ -379,8 +433,12 @@ fn configurar(id: u32, ctl: ICoreWebView2Controller) {
                     // Ajustes > Websites > Auto-Play: bloqueia a reproducao automatica nos sites sem permissao
                     let u = texto_de(|p| w.Source(p));
                     let dom = dados::dominio(&u);
-                    if !dom.is_empty() && !dados::autoplay_permitido(&dom, a().ajustes.autoplay_padrao) {
-                        script(&w, AUTOPLAY_BLOQUEAR_JS, |_| {});
+                    if !dom.is_empty() {
+                        match dados::autoplay_modo(&dom, &a().ajustes.autoplay_padrao).as_str() {
+                            "none" => script(&w, AUTOPLAY_BLOQUEAR_JS, |_| {}),
+                            "sound" => script(&w, AUTOPLAY_MUDO_JS, |_| {}),
+                            _ => {}
+                        }
                     }
                     cor_da_pagina(id, &w);
                 }
@@ -393,13 +451,34 @@ fn configurar(id: u32, ctl: ICoreWebView2Controller) {
                 if let Some(args) = args {
                     let u = texto_de(|p| args.Uri(p));
                     let _ = args.SetHandled(true);
-                    // Ajustes > Segurança > Bloquear janelas pop-up: só abre o que a pessoa pediu (clique)
+                    // Ajustes > Websites > Pop-up Windows: "notify" (bloquear e avisar), "deny" (nao abrir)
+                    // ou "allow"; o site de origem e a pagina atual da aba
                     let mut pediu = BOOL(1);
                     let _ = args.IsUserInitiated(&mut pediu);
-                    if a().ajustes.bloquear_popups && !pediu.as_bool() {
-                        postar(Ev::PopupBloqueado(u));
-                    } else {
-                        postar(Ev::NovaJanela(u));
+                    let origem = a().aba(id).map(|t| dados::dominio(&t.url)).unwrap_or_default();
+                    // Websites > Open Links With Profile: janelas abertas a partir deste site vao para o
+                    // perfil escolhido (outro processo do Safari, com --perfil)
+                    if !origem.is_empty() && !a().privado {
+                        if let Some(perfil) = dados::rota_site(&origem) {
+                            if perfil != a().perfil {
+                                if let Ok(exe) = std::env::current_exe() {
+                                    let exe = exe.to_string_lossy().into_owned();
+                                    shell_open(&exe, Some(&format!("--perfil \"{}\" \"{}\"", perfil.replace('"', ""), u.replace('"', "%22"))));
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    }
+                    match dados::popup_modo(&origem, &a().ajustes.bloquear_popups).as_str() {
+                        "allow" => postar(Ev::NovaJanela(u)),
+                        "deny" => {}
+                        _ => {
+                            if pediu.as_bool() {
+                                postar(Ev::NovaJanela(u));
+                            } else {
+                                postar(Ev::PopupBloqueado(u));
+                            }
+                        }
                     }
                 }
                 Ok(())
@@ -443,12 +522,27 @@ fn configurar(id: u32, ctl: ICoreWebView2Controller) {
                 let mut k = COREWEBVIEW2_PERMISSION_KIND::default();
                 let _ = args.PermissionKind(&mut k);
                 let tipo = tipo_permissao(k);
-                if let Some(sim) = dados::permissao(&dom, tipo) {
-                    let _ = args.SetState(if sim { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY });
-                    return Ok(());
+                // Ajustes > Websites: 1) regra explicita do site (permitir / negar / confirmar)
+                if let Some(estado) = dados::permissao_estado(&dom, tipo) {
+                    match estado.as_str() {
+                        "allow" => {
+                            let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
+                            return Ok(());
+                        }
+                        "deny" => {
+                            let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY);
+                            return Ok(());
+                        }
+                        // "ask": confirmar sempre, mesmo que o padrao do tipo seja permitir/negar
+                        _ => {
+                            if let Ok(adiar) = args.GetDeferral() {
+                                postar(Ev::Permissao(Box::new(PedidoPermissao { args: args.clone(), adiar, dominio: dom, tipo: tipo.to_string() })));
+                            }
+                            return Ok(());
+                        }
+                    }
                 }
-                // Ajustes > Websites > (camera, microfone, localizacao, notificacoes, downloads...):
-                // o comportamento padrao do tipo vale para os sites sem ajuste proprio
+                // 2) sem regra do site: vale o comportamento padrao do tipo
                 match dados::permissao_padrao(tipo).as_str() {
                     "allow" => {
                         let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW);
@@ -459,6 +553,11 @@ fn configurar(id: u32, ctl: ICoreWebView2Controller) {
                         return Ok(());
                     }
                     _ => {}
+                }
+                // Websites > Notifications: com a opcao de pedir permissao desligada, nem mostra o dialogo
+                if tipo == "notifications" && !a().ajustes.notificacoes_perguntar {
+                    let _ = args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY);
+                    return Ok(());
                 }
                 if let Ok(adiar) = args.GetDeferral() {
                     postar(Ev::Permissao(Box::new(PedidoPermissao { args: args.clone(), adiar, dominio: dom, tipo: tipo.to_string() })));
