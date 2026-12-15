@@ -3935,6 +3935,8 @@ fn ajustes(p: RectF) {
     if a().painel == 4 {
         if let Some(sh) = PROF_SHEET.get().clone() {
             let sz_ = size();
+            // a janela atras da folha escurece um pouco (como no Safari do Mac ao abrir "Criar Perfil")
+            fill(rf(0.0, 0.0, sz_.width, sz_.height), col(0.0, 0.0, 0.0, if e { 0.30 } else { 0.18 }), 0.0);
             // bloqueia cliques no conteudo atras da folha (o ultimo hit registrado ganha)
             hit(rf(0.0, topo.bottom, sz_.width, sz_.height), Acao::Ajuste(1390));
             let sw_ = 336.0;
