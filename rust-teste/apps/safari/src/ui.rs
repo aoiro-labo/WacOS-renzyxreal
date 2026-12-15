@@ -27,10 +27,9 @@ use crate::{a, cmd, dados, tf, Acao, Secao, Tema, Vista};
 
 pub const BARRA: f32 = 52.0;
 /// altura da faixa de título da janela própria de Ajustes (bolinhas + nome)
-pub const TITULO_AJUSTES: f32 = 32.0;
-/// altura da barra de abas (icones + rotulos) da janela de Ajustes: 32 + 54 = 86 px (como na
-/// captura do Safari 26 do usuário: linha separadora a 86 px do topo, pílula selecionada com 52 px)
-pub const BARRA_AJUSTES: f32 = 54.0;
+/// faixa de título com 38 px (como a janela modelo citada pelo usuário, Audacity) e barra de abas com 50 px
+pub const TITULO_AJUSTES: f32 = 38.0;
+pub const BARRA_AJUSTES: f32 = 50.0;
 const LATERAL_W: f32 = 250.0;
 
 pub struct Layout {
@@ -655,30 +654,45 @@ fn semaforos(cy: f32, x0: f32) {
     let (raio, passo, x1) = if liquid() { (7.0, 23.0, 25.75) } else { (6.0, 20.0, 20.0) };
     semaforos_dim(cy, x0, raio, passo, x1);
 }
-/// Na janela de Ajustes do Safari as bolinhas seguem o padrao dos apps do WacOS (Ajustes/Finder) e do mock
-/// do Sequoia: 14 pt de diametro e 23 pt entre centros. Como no Safari do Mac, a janela nao minimiza nem
-/// redimensiona: amarela e verde ficam apagadas; sem foco, as tres ficam cinzas.
+/// Luzes da janela de Ajustes: mesmo desenho/cores das luzes da janela normal (`semaforos_dim`), com
+/// 14 px de diâmetro, 23 px entre centros e centros em x = 20, 43, 66 (como na janela Audacity citada
+/// pelo usuário). Como a janela não minimiza nem redimensiona, com foco só a vermelha acende; ao passar
+/// o mouse as três acendem e mostram os símbolos, igual à janela normal. Sem foco, as três ficam cinzas.
 fn semaforos_ajustes(cy: f32) {
     let e = crate::escuro();
     let golden = a().tema == Tema::Golden;
     let ativo = a().ativo;
-    // 14 px de diâmetro e 23 px entre centros, como na captura do Safari 26 (e com o mesmo tamanho
-    // dos botões da janela normal do Safari; antes eram 12 px e 19 px, apertados demais)
-    let (raio, passo, x1) = (7.0f32, 23.0f32, 14.0f32);
+    let luzes = a().luzes;
+    let (raio, passo, x1) = (7.0f32, 23.0f32, 20.0f32);
     let cores = semaforo::pick([rgb(255, 95, 87, 1.0), rgb(254, 188, 46, 1.0), rgb(40, 200, 64, 1.0)], semaforo::Kind::Fill);
     for (i, c) in cores.into_iter().enumerate() {
         let x = x1 + i as f32 * passo;
         let p = pt(x, cy);
-        let aceso = ativo && i == 0;
+        let aceso = luzes || (ativo && i == 0);
         if aceso && golden {
             unsafe { semaforo::draw_mac27(rt(), i, p, raio, if e { 0.14 } else { 0.0 }) };
         } else {
-            let apagada = if e { mistura(aj_fundo(), rgb(255, 255, 255, 1.0), 0.23) } else { mistura(aj_fundo(), rgb(0, 0, 0, 1.0), 0.14) };
-            circle(p, raio, if aceso { c } else { apagada }, true, 0.0);
+            let face = if aceso { c } else if e { rgb(86, 86, 89, 1.0) } else { rgb(202, 202, 205, 1.0) };
+            circle(p, raio, face, true, 0.0);
             circle(p, raio - 0.3, col(0.0, 0.0, 0.0, 0.15), false, 0.6);
         }
         if i == 0 && ativo {
-            hit(rf(x - 10.0, cy - 10.0, x + 10.0, cy + 10.0), Acao::Fechar);
+            hit(rf(x - 11.0, cy - 11.0, x + 11.0, cy + 11.0), Acao::Fechar);
+        }
+        if luzes {
+            let k = col(0.1, 0.06, 0.04, 0.72);
+            match i {
+                0 => {
+                    linha(x - 2.6, cy - 2.6, x + 2.6, cy + 2.6, k, 1.15);
+                    linha(x - 2.6, cy + 2.6, x + 2.6, cy - 2.6, k, 1.15);
+                }
+                1 => linha(x - 3.2, cy, x + 3.2, cy, k, 1.15),
+                _ => {
+                    linha(x - 3.0, cy + 2.5, x + 2.5, cy - 3.0, k, 1.15);
+                    linha(x - 3.0, cy + 2.5, x - 3.0, cy, k, 1.15);
+                    linha(x + 2.5, cy - 3.0, x, cy - 3.0, k, 1.15);
+                }
+            }
         }
     }
 }
@@ -1908,11 +1922,12 @@ pub fn titulo_ajustes(painel: u8) -> String {
 /// Cores da janela de Ajustes: seguem o tema e a aparencia do WacOS (claro/escuro, Sequoia/Tahoe/Golden,
 /// tinta do papel de parede no Tahoe e cor de destaque de Ajustes > Aparencia).
 fn aj_fundo() -> Cor {
-    let base = fundo_pagina();
-    if a().tema == Tema::Tahoe { tinted(base) } else { base }
+    // mesma cor de fundo da janela normal (antes o Tahoe levava um toque de tinted(), diferente da página)
+    fundo_pagina()
 }
 fn aj_barra() -> Cor {
-    mistura(aj_fundo(), cor_barra_base(), 0.35)
+    // mesma cor da barra da janela normal do Safari (antes era uma mistura de 35%, mais clara/escura)
+    cor_barra()
 }
 fn aj_texto() -> Cor {
     texto_c()
@@ -5637,23 +5652,11 @@ pub fn pintar() {
 
 fn corpo() {
     a().hits.clear();
-    if a().ajustes_janela {
-        // janela própria de Ajustes (Safari > Ajustes… / Cmd+,): faixa de título com as bolinhas e o nome,
-        // e o painel de Ajustes (o mesmo desenho da página de Ajustes) no resto da janela
-        let l = layout();
-        let e = crate::escuro();
-        fill(rf(0.0, 0.0, l.w, l.h), aj_fundo(), 0.0);
-        let topo = rf(0.0, 0.0, l.w, TITULO_AJUSTES);
-        fill(topo, aj_barra(), 0.0);
-        // sem fio entre a barra de titulo e a barra de categorias (o titulo e as abas formam um bloco so)
-        text(&titulo_ajustes(a().painel), tf("tituloJanela"), rf(0.0, 0.0, l.w, TITULO_AJUSTES), aj_texto_titulo());
-        semaforos_ajustes(14.0);
-        ajustes(rf(0.0, TITULO_AJUSTES, l.w, l.h));
-        return;
-    }
     // os cantos: fora da curva fica transparente (na janela o recorte já corta; na foto vira o canto de verdade)
     // Em Sequoia (DWM acrílico) o recorte e o fio são os do próprio DWM: nada de máscara D2D nem borda própria,
-    // senão a curva de 10 pt do D2D briga com a curva do DWM e sobra folga/borda cortada no canto
+    // senão a curva de 10 pt do D2D briga com a curva do DWM e sobra folga/borda cortada no canto.
+    // A janela de Ajustes passa pelo MESMO caminho da janela normal (máscara de canto, fio da borda, cores
+    // de fundo/barra); antes ela retornava antes disso e o canto/borda/cores ficavam diferentes do normal.
     let cantos = com_cantos() && !sequoia_dwm();
     let mascara = if cantos {
         let l0 = layout();
@@ -5665,14 +5668,28 @@ fn corpo() {
     if let Some(g) = &mascara {
         push_geo_layer(g);
     }
-    if a().tema != Tema::Sequoia && !app2d::modo_foto() {
-        // o tema pode ter mudado nos Ajustes do WacOS
-    }
     let l = layout();
     if mascara.is_some() {
         fill(rf(0.0, 0.0, l.w, l.h), fundo_pagina(), 0.0);
     } else {
         clear(fundo_pagina());
+    }
+    if a().ajustes_janela {
+        // janela própria de Ajustes (Safari > Ajustes… / Cmd+,): faixa de título com as bolinhas e o nome,
+        // e o painel de Ajustes (o mesmo desenho da página de Ajustes) no resto da janela
+        let e = crate::escuro();
+        fill(rf(0.0, 0.0, l.w, l.h), aj_fundo(), 0.0);
+        let topo = rf(0.0, 0.0, l.w, TITULO_AJUSTES);
+        fill(topo, aj_barra(), 0.0);
+        // sem fio entre a barra de titulo e a barra de categorias (o titulo e as abas formam um bloco so)
+        text(&titulo_ajustes(a().painel), tf("tituloJanela"), rf(0.0, 0.0, l.w, TITULO_AJUSTES - 2.0), aj_texto_titulo());
+        semaforos_ajustes(16.5);
+        ajustes(rf(0.0, TITULO_AJUSTES, l.w, l.h));
+        if mascara.is_some() {
+            pop_geo_layer();
+            borda_janela(&l);
+        }
+        return;
     }
     // Swap chain por cima das janelas-filhas: com a página viva do WebView2 na frente (não é a Página Inicial, não
     // há sugestões/foto/erro), a área dela vira um furo transparente para o motor aparecer por baixo; o fundo
