@@ -353,6 +353,7 @@ fn carregar_dir_icones(pasta: &std::path::Path, prefixo: &str) {
         }
     }
 }
+// (o campo de endereço e o campo Homepage dos Ajustes usam o editor desenhado em Direct2D abaixo)
 pub fn carregar_icones() {
     let p = dados::pasta().join("icones");
     carregar_dir_icones(&p, "");
@@ -2788,7 +2789,10 @@ fn ajustes(p: RectF) {
                 let b = rf(ctl_l, topo_l, ctl_l + larg_ctl, topo_l + alt_pop);
                 if *id == 41 {
                     // campo do URL inicial: no Sequoia, campo de 5,5 com aro de foco; no Tahoe/Golden, campo
-                    // arredondado translúcido como no Safari 26 (aro na cor de destaque quando ativo)
+                    // arredondado translúcido como no Safari 26 (aro na cor de destaque quando ativo).
+                    // O retângulo fica guardado para o editor em Direct2D desenhar o texto/cursor por cima
+                    // (o EDIT nativo do Windows não aparece nesta janela sem superfície de redirecionamento).
+                    *HOME_CAMPO_RECT.get() = b;
                     if vidro {
                         let rad = if golden { 11.0 } else { 8.0 };
                         let (fillc, borda, bw_) = if e {
@@ -2798,7 +2802,6 @@ fn ajustes(p: RectF) {
                         };
                         fill(b, fillc, rad);
                         stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), borda, rad - 0.5, bw_);
-                        text(valor, tf("ajCorpo"), rf(b.left + 10.0, b.top, b.right - 10.0, b.bottom), t_c);
                     } else {
                         let (fillc, borda, bw_) = if e {
                             (col(1.0, 1.0, 1.0, 0.17), if inativa { col(1.0, 1.0, 1.0, 0.12) } else { t_b }, if inativa { 0.6 } else { 2.0 })
@@ -2807,10 +2810,16 @@ fn ajustes(p: RectF) {
                         };
                         fill(b, fillc, 5.5);
                         stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), borda, 5.0, bw_);
-                        text(valor, tf("ajCorpo"), rf(b.left + 9.0, b.top, b.right - 9.0, b.bottom), t_c);
                     }
-                    if !inativa {
-                        dica(b, &aj_txt("Homepage address", "ホームページのアドレス"));
+                    if let Some(c) = HOME_EDIT.get().as_mut() {
+                        let area = home_area();
+                        desenha_campo_edicao(c, area, tf("ajCorpo"), t_c, azul());
+                    } else {
+                        let tx = if vidro { b.left + 10.0 } else { b.left + 9.0 };
+                        text(valor, tf("ajCorpo"), rf(tx, b.top, b.right - 9.0, b.bottom), t_c);
+                        if !inativa {
+                            dica(b, &aj_txt("Homepage address", "ホームページのアドレス"));
+                        }
                     }
                     hit(b, Acao::Ajuste(*id));
                 } else if vidro {
@@ -4958,30 +4967,11 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
             }
         }
         41 => {
-            // "ホームページ" (General): campo de texto editavel direto, como no Safari do Mac. Clicar abre o
-            // EDIT do Windows por cima do campo com o endereco atual selecionado; Enter normaliza e grava
-            // (vazio = "未設定"), Esc/clicar fora cancela.
-            let atual = a().ajustes.homepage.clone();
-            let fundo = aj_fundo();
-            let c = if crate::escuro() { mistura(fundo, rgb(255, 255, 255, 1.0), 0.17) } else { mistura(fundo, rgb(255, 255, 255, 1.0), 0.85) };
-            definir_cor_campo(c);
-            field_open(rf(r.left + 7.0, r.top + 1.5, r.right - 7.0, r.bottom - 1.5), &atual, 13.0, false, |texto, tecla| {
-                if tecla == 0x0D {
-                    let s = texto.trim().to_string();
-                    let u = if s.is_empty() {
-                        String::new()
-                    } else if s.contains("://") || s.starts_with("about:") || s.starts_with("file:") {
-                        s
-                    } else if s.contains(' ') {
-                        dados::para_url(&s, &a().ajustes.motor)
-                    } else {
-                        format!("https://{s}")
-                    };
-                    a().ajustes.homepage = u;
-                    dados::salvar_ajustes(&a().ajustes);
-                }
-                crate::invalidar();
-            });
+            // "ホームページ" (General): campo editavel direto, como no Safari do Mac. O texto e o cursor
+            // sao desenhados pelo proprio app em Direct2D (HOME_EDIT), com o endereco atual selecionado;
+            // Enter normaliza e grava (vazio = "未設定"), Esc/clicar fora cancela.
+            let _ = r;
+            home_edit_abrir();
         }
         600..=699 => {
             if let Some(x) = a().extensoes.get((k - 600) as usize).cloned() {
@@ -5511,10 +5501,6 @@ fn corpo() {
 }
 
 /// WM_CTLCOLOREDIT: o campo de texto (endereço ou busca na página) com o fundo do campo desenhado
-/// cor de fundo do EDIT do Windows usado pelos campos editaveis (ex.: nome do perfil, homepage)
-pub fn definir_cor_campo(c: Cor) {
-    *COR_CAMPO.get() = c;
-}
 pub fn cor_campo(dc: HDC) -> LRESULT {
     let c = *COR_CAMPO.get();
     let priv_ = a().privado && a().busca.is_none();
@@ -5832,11 +5818,8 @@ pub fn campo_contem(x: f32, y: f32) -> bool {
     let r = *RET_CAMPO.get();
     x >= r.left && x < r.right && y >= r.top && y < r.bottom
 }
-/// o texto, a seleção (azul-clara, como no Mac) e o cursor
-fn desenhar_campo_aberto(cor_texto: Cor) {
-    let Some(c) = CAMPO.get().as_mut() else { return };
-    let r = area_texto();
-    let f = tf("campoL");
+/// o texto, a seleção (azul-clara, como no Mac) e o cursor de um campo em edição, dentro da área `r`
+fn desenha_campo_edicao(c: &mut Campo, r: RectF, f: &IDWriteTextFormat, cor_texto: Cor, cor_cursor: Cor) {
     let larg = |k: usize| -> f32 {
         if k == 0 {
             0.0
@@ -5872,9 +5855,221 @@ fn desenhar_campo_aberto(cor_texto: Cor) {
     let t = crate::tick().wrapping_sub(*PISCA.get());
     if i == j && (t / 530) % 2 == 0 {
         let x = r.left + xc - c.rol;
-        fill(rf(x, cy - 8.5, x + 1.5, cy + 8.5), azul(), 0.75);
+        fill(rf(x, cy - 8.5, x + 1.5, cy + 8.5), cor_cursor, 0.75);
     }
     pop_clip();
+}
+/// o texto, a seleção (azul-clara, como no Mac) e o cursor do campo de endereço
+fn desenhar_campo_aberto(cor_texto: Cor) {
+    let Some(c) = CAMPO.get().as_mut() else { return };
+    let r = area_texto();
+    desenha_campo_edicao(c, r, tf("campoL"), cor_texto, azul());
+}
+
+// ------------------------------------------------------------------ campo Homepage dos Ajustes (edição no próprio Direct2D)
+// O EDIT nativo do Windows (app2d::field_open) não fica visível na janela de Ajustes do Safari (a janela
+// desenha em Direct2D sem superfície de redirecionamento), então o campo Homepage tem o próprio editor:
+// o texto, a seleção e o cursor são desenhados junto com o resto da janela.
+static HOME_EDIT: Global<Option<Campo>> = Global::new(None);
+/// retângulo do campo Homepage na última pintura da janela de Ajustes
+static HOME_CAMPO_RECT: Global<RectF> = Global::new(rf(0.0, 0.0, 0.0, 0.0));
+fn home_area() -> RectF {
+    let r = *HOME_CAMPO_RECT.get();
+    rf(r.left + 10.0, r.top, r.right - 10.0, r.bottom)
+}
+pub fn home_edit_ativo() -> bool {
+    HOME_EDIT.get().is_some()
+}
+/// abre a edição do campo Homepage com o endereço atual inteiro selecionado
+pub fn home_edit_abrir() {
+    let atual = a().ajustes.homepage.clone();
+    let n = atual.chars().count();
+    *HOME_EDIT.get() = Some(Campo { txt: atual.chars().collect(), cur: n, anc: 0, rol: 0.0, arrastando: false });
+    unsafe {
+        let _ = comum::windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(a().hwnd);
+        comum::windows::Win32::UI::WindowsAndMessaging::SetTimer(a().hwnd, 9, 530, None);
+    }
+    *PISCA.get() = crate::tick();
+    crate::invalidar();
+}
+/// fecha a edição do campo Homepage: Enter normaliza e grava; Esc/clicar fora cancela
+pub fn home_edit_fechar(tecla: i32) {
+    let Some(c) = HOME_EDIT.get().take() else { return };
+    unsafe {
+        let _ = comum::windows::Win32::UI::WindowsAndMessaging::KillTimer(a().hwnd, 9);
+    }
+    if tecla == 0x0D {
+        let texto: String = c.txt.iter().collect();
+        let s = texto.trim().to_string();
+        let u = if s.is_empty() {
+            String::new()
+        } else if s.contains("://") || s.starts_with("about:") || s.starts_with("file:") {
+            s
+        } else if s.contains(' ') {
+            dados::para_url(&s, &a().ajustes.motor)
+        } else {
+            format!("https://{s}")
+        };
+        a().ajustes.homepage = u;
+        dados::salvar_ajustes(&a().ajustes);
+    }
+    crate::invalidar();
+}
+pub fn home_edit_contem(x: f32, y: f32) -> bool {
+    in_rect(&*HOME_CAMPO_RECT.get(), x, y)
+}
+/// WM_CHAR com o campo Homepage aberto
+pub fn home_edit_caracter(ch: u32) -> bool {
+    let Some(c) = HOME_EDIT.get().as_mut() else { return false };
+    let Some(ch) = char::from_u32(ch) else { return true };
+    if ch < ' ' || ch == '\u{7f}' {
+        return true;
+    }
+    apagar_sel(c);
+    c.txt.insert(c.cur, ch);
+    c.cur += 1;
+    c.anc = c.cur;
+    *PISCA.get() = crate::tick();
+    crate::invalidar();
+    true
+}
+/// WM_KEYDOWN com o campo Homepage aberto: true = tratada aqui
+pub fn home_edit_tecla(vk: u16) -> bool {
+    let ctrl = crate::ctrl_pressionado();
+    let shift = unsafe { (comum::windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x10) as u16 & 0x8000) != 0 };
+    match vk {
+        0x0D => {
+            home_edit_fechar(0x0D);
+            return true;
+        }
+        0x1B => {
+            home_edit_fechar(0x1B);
+            return true;
+        }
+        0x09 => {
+            home_edit_fechar(0);
+            return true;
+        }
+        _ => {}
+    }
+    let Some(c) = HOME_EDIT.get().as_mut() else { return false };
+    let n = c.txt.len();
+    let palavra_esq = |c: &Campo| {
+        let mut k = c.cur;
+        while k > 0 && !c.txt[k - 1].is_alphanumeric() {
+            k -= 1;
+        }
+        while k > 0 && c.txt[k - 1].is_alphanumeric() {
+            k -= 1;
+        }
+        k
+    };
+    let palavra_dir = |c: &Campo| {
+        let mut k = c.cur;
+        while k < c.txt.len() && !c.txt[k].is_alphanumeric() {
+            k += 1;
+        }
+        while k < c.txt.len() && c.txt[k].is_alphanumeric() {
+            k += 1;
+        }
+        k
+    };
+    match vk {
+        0x25 | 0x27 | 0x24 | 0x23 => {
+            let (i, j) = sel(c);
+            let novo = match vk {
+                0x25 if !shift && i != j => i,
+                0x27 if !shift && i != j => j,
+                0x25 if ctrl => palavra_esq(c),
+                0x27 if ctrl => palavra_dir(c),
+                0x25 => c.cur.saturating_sub(1),
+                0x27 => (c.cur + 1).min(n),
+                0x24 => 0,
+                _ => n,
+            };
+            c.cur = novo;
+            if !shift {
+                c.anc = novo;
+            }
+        }
+        0x08 => {
+            if !apagar_sel(c) && c.cur > 0 {
+                let ini = if ctrl { palavra_esq(c) } else { c.cur - 1 };
+                c.txt.drain(ini..c.cur);
+                c.cur = ini;
+                c.anc = ini;
+            }
+        }
+        0x2E => {
+            if !apagar_sel(c) && c.cur < n {
+                let fim = if ctrl { palavra_dir(c) } else { c.cur + 1 };
+                c.txt.drain(c.cur..fim);
+            }
+        }
+        _ if ctrl => match vk as u8 {
+            b'A' => {
+                c.anc = 0;
+                c.cur = n;
+            }
+            b'C' | b'X' => {
+                let (i, j) = sel(c);
+                if i != j {
+                    let s: String = c.txt[i..j].iter().collect();
+                    clipboard_set_text(a().hwnd, &s);
+                    if vk as u8 == b'X' {
+                        apagar_sel(c);
+                    }
+                }
+                return true;
+            }
+            b'V' => {
+                if let Some(s) = clipboard_get_text(a().hwnd) {
+                    apagar_sel(c);
+                    let s: Vec<char> = s.chars().filter(|ch| *ch != '\r' && *ch != '\n').collect();
+                    let k = s.len();
+                    for (q, ch) in s.into_iter().enumerate() {
+                        c.txt.insert(c.cur + q, ch);
+                    }
+                    c.cur += k;
+                    c.anc = c.cur;
+                }
+                return true;
+            }
+            _ => return false,
+        },
+        _ => return false,
+    }
+    *PISCA.get() = crate::tick();
+    crate::invalidar();
+    true
+}
+/// clique dentro do campo Homepage em edição: põe o cursor (duplo seleciona tudo)
+pub fn home_edit_clique(x: f32, shift: bool, duplo: bool) {
+    let area = home_area();
+    let f = tf("ajCorpo");
+    let Some(c) = HOME_EDIT.get().as_mut() else { return };
+    let mut k = c.txt.len();
+    if duplo {
+        c.anc = 0;
+        c.cur = c.txt.len();
+    } else {
+        let mut ant = 0.0f32;
+        k = c.txt.len();
+        for i in 1..=c.txt.len() {
+            let w = text_w(f, &c.txt[..i].iter().collect::<String>()) - c.rol;
+            if x < area.left + (ant + w) / 2.0 {
+                k = i - 1;
+                break;
+            }
+            ant = w;
+        }
+        c.cur = k;
+        if !shift {
+            c.anc = k;
+        }
+    }
+    *PISCA.get() = crate::tick();
+    crate::invalidar();
 }
 
 /// uma linha da lista de sugestões: 0 principal resultado, 1 buscar no motor, 2 favorito/histórico

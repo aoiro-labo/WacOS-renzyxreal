@@ -2720,6 +2720,16 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_LBUTTONDOWN | WM_RBUTTONUP | WM_LBUTTONDBLCLK => {
                 let s0 = sc();
                 let (cx, cy) = (get_x_lparam(l) as f32 / s0, get_y_lparam(l) as f32 / s0);
+                // campo Homepage dos Ajustes em edição: clique dentro mexe no cursor; fora fecha (cancela)
+                if ui::home_edit_ativo() {
+                    if ui::home_edit_contem(cx, cy) {
+                        if m != WM_RBUTTONUP {
+                            ui::home_edit_clique(cx, (w_.0 & 4) != 0, m == WM_LBUTTONDBLCLK);
+                        }
+                        return LRESULT(0);
+                    }
+                    ui::home_edit_fechar(0);
+                }
                 // clique dentro do campo aberto: só mexe no cursor
                 if ui::campo_ativo() && m != WM_RBUTTONUP && ui::campo_contem(cx, cy) {
                     ui::clique_campo(cx, (w_.0 & 4) != 0, m == WM_LBUTTONDBLCLK);
@@ -2777,15 +2787,26 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 return LRESULT(0);
             }
+            WM_CHAR if ui::home_edit_ativo() => {
+                ui::home_edit_caracter(w_.0 as u32);
+                return LRESULT(0);
+            }
             WM_CHAR if ui::campo_ativo() => {
                 ui::caracter(w_.0 as u32);
                 return LRESULT(0);
+            }
+            WM_KILLFOCUS if ui::home_edit_ativo() => {
+                // outro app pegou o foco: cancela a edição do campo Homepage
+                ui::home_edit_fechar(0);
             }
             WM_KILLFOCUS if ui::campo_ativo() => {
                 // a página (ou outro app) pegou o foco: fecha o campo, como o Safari
                 ui::fechar_campo(0);
             }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
+                if ui::home_edit_ativo() && ui::home_edit_tecla(w_.0 as u16) {
+                    return LRESULT(0);
+                }
                 if ui::campo_ativo() && ui::tecla_campo(w_.0 as u16) {
                     return LRESULT(0);
                 }
