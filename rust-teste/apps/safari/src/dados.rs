@@ -450,6 +450,29 @@ pub struct Ajustes {
     pub cmd_click_nova_aba: bool,
     pub selecionar_nova_aba: bool,
     pub cmd_numero_abas: bool,
+    /// Busca: sugestoes do motor/Safari, busca rapida, top hits e favoritos no campo
+    pub sug_motor: bool,
+    pub sug_safari: bool,
+    pub busca_rapida: bool,
+    pub top_hits: bool,
+    pub campo_favoritos: bool,
+    /// Privacidade: IP oculto, cookies, Apple Pay e medicao de anuncios
+    pub ip_oculto: bool,
+    pub bloquear_cookies: bool,
+    pub apple_pay: bool,
+    pub medicao_anuncios: bool,
+    /// AutoFill: contatos e cartoes
+    pub autofill_contatos: bool,
+    pub autofill_cartoes: bool,
+    /// Avancado: fonte minima, Tab, folha de estilo e codificacao
+    pub fonte_minima_ativa: bool,
+    pub fonte_minima: i32,
+    pub tab_realce: bool,
+    pub folha_estilo: String,
+    pub codificacao: String,
+    /// Senhas: alerta de vazamento; Websites/Extensoes: compartilhar entre dispositivos
+    pub alerta_vazamento: bool,
+    pub compartilhar_dispositivos: bool,
 }
 impl Default for Ajustes {
     fn default() -> Self {
@@ -493,6 +516,24 @@ impl Default for Ajustes {
             cmd_click_nova_aba: true,
             selecionar_nova_aba: false,
             cmd_numero_abas: true,
+            sug_motor: true,
+            sug_safari: true,
+            busca_rapida: true,
+            top_hits: true,
+            campo_favoritos: true,
+            ip_oculto: true,
+            bloquear_cookies: false,
+            apple_pay: true,
+            medicao_anuncios: true,
+            autofill_contatos: true,
+            autofill_cartoes: true,
+            fonte_minima_ativa: false,
+            fonte_minima: 9,
+            tab_realce: false,
+            folha_estilo: String::new(),
+            codificacao: "shift_jis".into(),
+            alerta_vazamento: true,
+            compartilhar_dispositivos: true,
         }
     }
 }
@@ -541,6 +582,24 @@ pub fn ajustes() -> Ajustes {
             "cmd_click_nova_aba" => a.cmd_click_nova_aba = b,
             "selecionar_nova_aba" => a.selecionar_nova_aba = b,
             "cmd_numero_abas" => a.cmd_numero_abas = b,
+            "sug_motor" => a.sug_motor = b,
+            "sug_safari" => a.sug_safari = b,
+            "busca_rapida" => a.busca_rapida = b,
+            "top_hits" => a.top_hits = b,
+            "campo_favoritos" => a.campo_favoritos = b,
+            "ip_oculto" => a.ip_oculto = b,
+            "bloquear_cookies" => a.bloquear_cookies = b,
+            "apple_pay" => a.apple_pay = b,
+            "medicao_anuncios" => a.medicao_anuncios = b,
+            "autofill_contatos" => a.autofill_contatos = b,
+            "autofill_cartoes" => a.autofill_cartoes = b,
+            "fonte_minima_ativa" => a.fonte_minima_ativa = b,
+            "fonte_minima" => a.fonte_minima = v.trim().parse().unwrap_or(9),
+            "tab_realce" => a.tab_realce = b,
+            "folha_estilo" => a.folha_estilo = v.trim().into(),
+            "codificacao" => a.codificacao = v.trim().into(),
+            "alerta_vazamento" => a.alerta_vazamento = b,
+            "compartilhar_dispositivos" => a.compartilhar_dispositivos = b,
             _ => {}
         }
     }
@@ -590,6 +649,24 @@ pub fn salvar_ajustes(a: &Ajustes) {
             format!("cmd_click_nova_aba={}", b(a.cmd_click_nova_aba)),
             format!("selecionar_nova_aba={}", b(a.selecionar_nova_aba)),
             format!("cmd_numero_abas={}", b(a.cmd_numero_abas)),
+            format!("sug_motor={}", b(a.sug_motor)),
+            format!("sug_safari={}", b(a.sug_safari)),
+            format!("busca_rapida={}", b(a.busca_rapida)),
+            format!("top_hits={}", b(a.top_hits)),
+            format!("campo_favoritos={}", b(a.campo_favoritos)),
+            format!("ip_oculto={}", b(a.ip_oculto)),
+            format!("bloquear_cookies={}", b(a.bloquear_cookies)),
+            format!("apple_pay={}", b(a.apple_pay)),
+            format!("medicao_anuncios={}", b(a.medicao_anuncios)),
+            format!("autofill_contatos={}", b(a.autofill_contatos)),
+            format!("autofill_cartoes={}", b(a.autofill_cartoes)),
+            format!("fonte_minima_ativa={}", b(a.fonte_minima_ativa)),
+            format!("fonte_minima={}", a.fonte_minima),
+            format!("tab_realce={}", b(a.tab_realce)),
+            format!("folha_estilo={}", a.folha_estilo),
+            format!("codificacao={}", a.codificacao),
+            format!("alerta_vazamento={}", b(a.alerta_vazamento)),
+            format!("compartilhar_dispositivos={}", b(a.compartilhar_dispositivos)),
         ],
     );
 }
@@ -684,6 +761,147 @@ pub fn perfis() -> Vec<String> {
 }
 pub fn salvar_perfis(v: &[String]) {
     gravar("perfis.txt", v);
+}
+/// dados visuais e de inicio de cada perfil (como no Safari 26: simbolo, cor, pasta de favoritos e o que abre
+/// em janelas/abas novas). Ficam em perfis_meta.txt, uma linha por perfil, separados por tab.
+#[derive(Clone)]
+pub struct PerfilMeta {
+    pub icone: String,
+    pub cor: u32,
+    pub favoritos: String,
+    pub janela: String,
+    pub aba: String,
+}
+impl Default for PerfilMeta {
+    fn default() -> Self {
+        PerfilMeta { icone: "person.fill".into(), cor: 0xA8D5A2, favoritos: String::new(), janela: String::new(), aba: String::new() }
+    }
+}
+fn limpa_campo(s: &str) -> String {
+    s.chars().map(|c| if c == '\t' || c == '\n' || c == '\r' { ' ' } else { c }).collect::<String>().trim().to_string()
+}
+fn ler_perfis_meta() -> Vec<(String, PerfilMeta)> {
+    ler("perfis_meta.txt")
+        .iter()
+        .filter_map(|l| {
+            let mut p = l.split('\t');
+            let nome = p.next()?.trim().to_string();
+            if nome.is_empty() {
+                return None;
+            }
+            let icone = p.next().unwrap_or("").trim().to_string();
+            let cor = u32::from_str_radix(p.next().unwrap_or("").trim(), 16).unwrap_or(0xA8D5A2);
+            let favoritos = p.next().unwrap_or("").trim().to_string();
+            let janela = p.next().unwrap_or("").trim().to_string();
+            let aba = p.next().unwrap_or("").trim().to_string();
+            let def = PerfilMeta::default();
+            Some((nome, PerfilMeta { icone: if icone.is_empty() { def.icone } else { icone }, cor, favoritos, janela, aba }))
+        })
+        .collect()
+}
+pub fn perfil_meta(nome: &str) -> PerfilMeta {
+    ler_perfis_meta().into_iter().find(|(n, _)| n == nome).map(|(_, m)| m).unwrap_or_default()
+}
+pub fn salvar_perfil_meta(nome: &str, m: &PerfilMeta) {
+    let mut v = ler_perfis_meta();
+    let m2 = PerfilMeta { icone: limpa_campo(&m.icone), cor: m.cor, favoritos: limpa_campo(&m.favoritos), janela: limpa_campo(&m.janela), aba: limpa_campo(&m.aba) };
+    if let Some(x) = v.iter_mut().find(|(n, _)| n == nome) {
+        x.1 = m2;
+    } else {
+        v.push((nome.to_string(), m2));
+    }
+    let linhas: Vec<String> = v.iter().map(|(n, m)| format!("{}\t{}\t{:06X}\t{}\t{}\t{}", limpa_campo(n), m.icone, m.cor, m.favoritos, m.janela, m.aba)).collect();
+    gravar("perfis_meta.txt", &linhas);
+}
+pub fn remover_perfil_meta(nome: &str) {
+    let mut v = ler_perfis_meta();
+    v.retain(|(n, _)| n != nome);
+    let linhas: Vec<String> = v.iter().map(|(n, m)| format!("{}\t{}\t{:06X}\t{}\t{}\t{}", limpa_campo(n), m.icone, m.cor, m.favoritos, m.janela, m.aba)).collect();
+    gravar("perfis_meta.txt", &linhas);
+}
+/// nome valido para um perfil: nao vazio, sem caracteres que nao entram em nome de pasta
+pub fn nome_perfil_valido(nome: &str) -> bool {
+    let n = nome.trim();
+    !n.is_empty() && n.chars().count() <= 40 && !n.chars().any(|c| matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\t' | '\n' | '\r'))
+}
+/// nome livre parecido com `base` ("Perfil 2", "Perfil 3"...)
+pub fn nome_perfil_livre(base: &str) -> String {
+    let v = perfis();
+    let b = if base.trim().is_empty() { "Perfil" } else { base.trim() };
+    let mut k = v.len() + 1;
+    loop {
+        let n = format!("{b} {k}");
+        if !v.iter().any(|x| x == &n) {
+            return n;
+        }
+        k += 1;
+    }
+}
+/// cria um perfil com o nome pedido (ou o mais parecido livre) e devolve o nome usado
+pub fn criar_perfil(nome: &str) -> String {
+    let mut v = perfis();
+    let base = limpa_campo(nome);
+    let mut n = if base.is_empty() { nome_perfil_livre("Perfil") } else { base };
+    if v.iter().any(|x| x == &n) || n == "Personal" {
+        n = nome_perfil_livre(&n);
+    }
+    v.push(n.clone());
+    salvar_perfis(&v);
+    n
+}
+/// renomeia um perfil (lista, pasta de dados e meta). "Personal" e nomes repetidos nao mudam.
+pub fn renomear_perfil(antigo: &str, novo: &str) -> bool {
+    let novo = limpa_campo(novo);
+    if antigo == "Personal" || antigo == novo || !nome_perfil_valido(&novo) || novo == "Personal" {
+        return false;
+    }
+    let mut v = perfis();
+    if v.iter().any(|x| x == &novo) {
+        return false;
+    }
+    let Some(i) = v.iter().position(|x| x == antigo) else { return false };
+    let (sa, sn) = (nome_seguro(antigo), nome_seguro(&novo));
+    if sa != sn {
+        let dir = pasta().join("perfis");
+        let (da, dn) = (dir.join(&sa), dir.join(&sn));
+        if da.exists() {
+            if dn.exists() {
+                return false;
+            }
+            let _ = std::fs::create_dir_all(&dir);
+            if std::fs::rename(&da, &dn).is_err() {
+                return false;
+            }
+        }
+    }
+    v[i] = novo.clone();
+    salvar_perfis(&v);
+    let mut metas = ler_perfis_meta();
+    if let Some(x) = metas.iter_mut().find(|(n, _)| n == antigo) {
+        x.0 = novo.clone();
+        let linhas: Vec<String> = metas.iter().map(|(n, m)| format!("{}\t{}\t{:06X}\t{}\t{}\t{}", limpa_campo(n), m.icone, m.cor, m.favoritos, m.janela, m.aba)).collect();
+        gravar("perfis_meta.txt", &linhas);
+    }
+    true
+}
+/// apaga um perfil (menos o "Personal" e o que esta em uso nesta janela)
+pub fn remover_perfil(nome: &str) -> bool {
+    if nome == "Personal" || nome == perfil_atual() {
+        return false;
+    }
+    let mut v = perfis();
+    let antes = v.len();
+    v.retain(|x| x != nome);
+    if v.len() == antes {
+        return false;
+    }
+    salvar_perfis(&v);
+    remover_perfil_meta(nome);
+    let d = pasta().join("perfis").join(nome_seguro(nome));
+    if d.exists() {
+        let _ = std::fs::remove_dir_all(&d);
+    }
+    true
 }
 
 // ---------------------------------------------------------------- relatório de privacidade

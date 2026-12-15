@@ -34,6 +34,8 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 pub const WM_WEB: u32 = WM_APP + 40;
 pub const WM_CMD: u32 = WM_APP + 41;
 const WM_FIELDLOST: u32 = WM_APP + 77;
+/// outro processo pede aos Ajustes para abrir um painel (w_.0) e, se l.0 == 1, a folha de criar perfil
+pub const WM_PEDIR_PERFIL: u32 = WM_APP + 88;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tema {
@@ -2471,6 +2473,18 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     }
                 }
             }
+            WM_PEDIR_PERFIL => {
+                if a().ajustes_janela {
+                    let painel = w_.0 as u8;
+                    if a().painel != painel {
+                        ui::trocar_painel_ajustes(painel);
+                    }
+                    if l.0 == 1 {
+                        ui::abrir_sheet_perfil();
+                    }
+                }
+                return LRESULT(0);
+            }
             WM_CTLCOLOREDIT => return ui::cor_campo(HDC(w_.0 as *mut _)),
             WM_FIELDLOST => {
                 let fh = app2d::s().field.h;
@@ -2790,7 +2804,7 @@ fn main() {
             pula = false;
             continue;
         }
-        if ["--foto", "--estilo", "--tema", "--vista", "--perfil", "--foto-espera", "--largura", "--altura", "--painel", "--instalar-ext", "--checar-chrome", "--importar-chrome", "--abrir-popup", "--rolar", "--mouse", "--inativo"].contains(&x.as_str()) {
+        if ["--foto", "--estilo", "--tema", "--vista", "--perfil", "--foto-espera", "--largura", "--altura", "--painel", "--instalar-ext", "--checar-chrome", "--importar-chrome", "--abrir-popup", "--rolar", "--mouse", "--inativo", "--novo-perfil"].contains(&x.as_str()) {
             pula = true;
             continue;
         }
@@ -2860,6 +2874,16 @@ fn main() {
         grupo: String::new(),
         rolagem_abas: 0.0,
     });
+    // Perfis (Safari 26): o que abre em janelas e abas novas pode ser proprio de cada perfil
+    if !app2d::modo_foto() && !a().privado {
+        let pm = dados::perfil_meta(&a().perfil);
+        if pm.janela == "sessao" || pm.janela == "inicio" {
+            a().ajustes.abrir_com = if pm.janela == "sessao" { "sessao".into() } else { "nova".into() };
+        }
+        if matches!(pm.aba.as_str(), "inicio" | "vazia" | "home") {
+            a().ajustes.abrir_aba = pm.aba.clone();
+        }
+    }
     ui::fontes();
     ui::carregar_icones();
     ui::vidro_dos_menus();
@@ -2871,6 +2895,9 @@ fn main() {
             let p = wz("WacOSSafariAjustes");
             let _ = SetPropW(h, pc(&p), HANDLE(1 as *mut _));
         }
+    }
+    if a().ajustes_janela && tem_arg("--novo-perfil") {
+        ui::abrir_sheet_perfil();
     }
     aplicar_cantos();
     let url = urls.first().cloned();
