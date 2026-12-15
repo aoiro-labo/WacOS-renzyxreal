@@ -2373,6 +2373,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 return LRESULT(0);
             }
+            WM_SYSCOMMAND if a().ajustes_janela && matches!(w_.0 as u32 & 0xFFF0, SC_MINIMIZE | SC_MAXIMIZE) => return LRESULT(0),
             WM_NCACTIVATE => {
                 a().ativo = w_.0 != 0;
                 invalidar();
