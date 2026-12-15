@@ -1996,18 +1996,18 @@ fn ajustes(p: RectF) {
     let t_g = aj_cinza();
     let t_b = destaque;
     let caixa_vazia = |cb: RectF| {
-        // caixa vazia como nos controles do WacOS: translúcida no escuro, branca no claro, aro de 1 pt
-        fill(cb, if e { col(1.0, 1.0, 1.0, 0.12) } else { rgb(255, 255, 255, 1.0) }, 4.5);
+        // caixa vazia de 14 pt como nos controles do WacOS: translúcida no escuro, branca no claro, aro de 1 pt
+        fill(cb, if e { col(1.0, 1.0, 1.0, 0.12) } else { rgb(255, 255, 255, 1.0) }, 3.5);
         let aro = if e { col(1.0, 1.0, 1.0, 0.18) } else { col(0.0, 0.0, 0.0, 0.28) };
-        stroke_rect(inflate(cb, -0.5), aro, 4.0, 1.0);
+        stroke_rect(inflate(cb, -0.5), aro, 3.0, 1.0);
     };
     let marca = |cb: RectF| {
-        // caixa de seleção dos controles do WacOS (janelas/src/controles.rs): 14 pt na origem, ampliada
-        // para os 18 pt do Safari. Sem foco o destaque sai: a caixa fica igual à desmarcada, mas o visto fica.
+        // caixa de seleção de 14 pt dos controles do WacOS (janelas/src/controles.rs). Sem foco o destaque
+        // sai: a caixa fica igual à desmarcada, mas o visto fica.
         if inativa {
             caixa_vazia(cb);
         } else {
-            fill(cb, t_b, 4.5);
+            fill(cb, t_b, 3.5);
         }
         let k_ = (cb.right - cb.left) / 14.0;
         let cy_ = (cb.top + cb.bottom) / 2.0;
@@ -2077,7 +2077,7 @@ fn ajustes(p: RectF) {
                 // caixa de seleção com o rótulo à direita (como em "Abrir arquivos seguros" no Safari)
                 let (valor, id) = &l.ctls[0];
                 let on = valor == "1";
-                let cb = rf(ctl_l, topo_l + 3.0, ctl_l + 18.0, topo_l + 21.0);
+                let cb = rf(ctl_l, topo_l + 6.0, ctl_l + 14.0, topo_l + 20.0);
                 if on {
                     marca(cb);
                 } else {
@@ -2209,14 +2209,14 @@ fn ajustes(p: RectF) {
                 for (valor, id) in &l.ctls {
                     if valor == "0" || valor == "1" {
                         let on = valor == "1";
-                        let cb = rf(cx, topo_l + 5.0, cx + 18.0, topo_l + 23.0);
+                        let cb = rf(cx, topo_l + 6.5, cx + 14.0, topo_l + 20.5);
                         if on {
                             marca(cb);
                         } else {
                             caixa_vazia(cb);
                         }
-                        hit(cb, Acao::Ajuste(*id));
-                        cx += 26.0;
+                        hit(rf(cb.left - 2.0, topo_l, cb.right + 8.0, topo_l + 27.0), Acao::Ajuste(*id));
+                        cx += 22.0;
                     } else {
                         let rot = valor.trim_start_matches('!');
                         let tw = (text_w(tf("ajCorpo"), rot) + 26.0).max(60.0);
@@ -2399,7 +2399,7 @@ fn ajustes(p: RectF) {
                 (aj_txt("Use ⌘‐1 to ⌘‐9 to switch tabs", "⌘＋1から⌘＋9でタブを切り替える"), b(aj.cmd_numero_abas), 905),
             ];
             for (rot_n, valor, id) in &navs {
-                let cb = rf(ctl_l, y + 3.0, ctl_l + 18.0, y + 21.0);
+                let cb = rf(ctl_l, y + 7.5, ctl_l + 14.0, y + 21.5);
                 if *valor == "1" {
                     marca(cb);
                 } else {
