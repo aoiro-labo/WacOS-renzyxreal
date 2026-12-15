@@ -580,8 +580,59 @@ fn icone_lupa(r: RectF, c: Cor) {
     circle(pt(p.x - 1.5, p.y - 1.5), 5.0, c, false, 1.4);
     linha(p.x + 2.2, p.y + 2.2, p.x + 6.0, p.y + 6.0, c, 1.5);
 }
-/// ícone da pasta azul do macOS (o mesmo que aparece no pop-up do local de downloads dos Ajustes):
-/// aba clara no alto à esquerda, corpo azul com brilho em cima e sombra na base
+/// desenha um símbolo SF do pacote do WacOS (icones\simbolos\<nome>.svg) em r; false se o SVG não existir
+fn simbolo_wacos(nome: &str, r: RectF, c: Cor) -> bool {
+    unsafe { match rt().CreateSolidColorBrush(&c, None) { Ok(br) => comum::simbolo::draw(rt(), nome, r, &br), Err(_) => false } }
+}
+/// globo do pacote do WacOS (globe.svg): fallback dos sites sem favicon, como no Safari
+fn globe_wacos(r: RectF, c: Cor) -> bool {
+    simbolo_wacos("globe", r, c)
+}
+/// caminho do PNG de ícone do pacote do WacOS para o tema atual (icones\<tema>\<nome>.png).
+/// Mesma ordem do pack_icon do shell: extra -> tema -> tahoe (temas de vidro) -> sequoia.
+fn caminho_icone_wacos(nome: &str) -> Option<std::path::PathBuf> {
+    let root = comum::install_dir().join("icones");
+    let file = format!("{nome}.png");
+    let ex = |p: std::path::PathBuf| p.exists().then_some(p);
+    if let Some(p) = ex(root.join("extra").join(&file)) {
+        return Some(p);
+    }
+    if a().tema == Tema::Golden {
+        if let Some(p) = ex(root.join("goldengate").join(&file)) {
+            return Some(p);
+        }
+    }
+    if a().tema != Tema::Sequoia {
+        if let Some(p) = ex(root.join("tahoe").join(&file)) {
+            return Some(p);
+        }
+    }
+    ex(root.join("sequoia").join(&file))
+}
+/// bitmap de um ícone do pacote do WacOS (pasta, etc.), guardado no cache de ícones em memória
+fn icone_wacos_bmp(nome: &str) -> Option<ID2D1Bitmap> {
+    let caminho = caminho_icone_wacos(nome)?;
+    let chave_txt = format!("wacos:{}", caminho.to_string_lossy());
+    let png = match a().icones_dom.get(&chave_txt).cloned() {
+        Some(p) => p,
+        None => {
+            let b = std::fs::read(&caminho).ok()?;
+            a().icones_dom.insert(chave_txt.clone(), b.clone());
+            b
+        }
+    };
+    bitmap((chave_dom(&chave_txt), 5), &png)
+}
+/// desenha o ícone do pacote do WacOS (ex.: "folder default", "folder downloads") em r
+fn desenha_icone_wacos(nome: &str, r: RectF, alpha: f32) -> bool {
+    if let Some(b) = icone_wacos_bmp(nome) {
+        desenha_bmp(&b, r, alpha);
+        true
+    } else {
+        false
+    }
+}
+/// ícone de pasta de reserva (vetor) usado só se o PNG do pacote do WacOS não estiver instalado
 fn icone_pasta(r: RectF, alpha: f32) {
     if alpha <= 0.0 {
         return;
@@ -793,7 +844,12 @@ fn barra(l: &Layout) {
         dir_ini = if tem_dl {
             let d = rf(c3.left - 44.0, 8.0, c3.left - 8.0, 44.0);
             capsula(d, fundo);
-            botao(d, Acao::Downloads, "\u{E896}", "i14", fundo, true);
+            botao(d, Acao::Downloads, "", "i14", fundo, true);
+            // botão de downloads com o símbolo do pacote do WacOS (arrow.down.circle.fill.svg)
+            let c = centro(&d);
+            if !simbolo_wacos("arrow.down.circle.fill", rf(c.x - 8.0, c.y - 8.0, c.x + 8.0, c.y + 8.0), tc) {
+                glifo("\u{E896}", "i14", d, tc);
+            }
             progresso_dl(d, tc);
             d.left
         } else {
@@ -816,7 +872,11 @@ fn barra(l: &Layout) {
         icone_abas(bt, tc);
         dir_ini = if tem_dl {
             let d = rf(bs.left - 36.0, 12.0, bs.left - 6.0, 40.0);
-            botao(d, Acao::Downloads, "\u{E896}", "i14", fundo, true);
+            botao(d, Acao::Downloads, "", "i14", fundo, true);
+            let c = centro(&d);
+            if !simbolo_wacos("arrow.down.circle.fill", rf(c.x - 8.0, c.y - 8.0, c.x + 8.0, c.y + 8.0), tc) {
+                glifo("\u{E896}", "i14", d, tc);
+            }
             progresso_dl(d, tc);
             d.left
         } else {
@@ -1025,7 +1085,7 @@ fn abas_compactas(esq: f32, dir: f32, fundo: Cor) {
             let ic = rf(r.left + 8.0, r.top + (r.bottom - r.top) / 2.0 - 8.0, r.left + 24.0, r.top + (r.bottom - r.top) / 2.0 + 8.0);
             if let Some(b) = icone_do_site(&url, Some(id)) {
                 desenha_bmp(&b, ic, 1.0);
-            } else {
+            } else if !globe_wacos(ic, tinta2(fundo)) {
                 glifo("\u{E774}", "i12", ic, tinta2(fundo));
             }
             if w_ > 60.0 && !a().abas[i].fixada {
@@ -1199,7 +1259,7 @@ fn conteudo_aba(i: usize, ab: RectF, fundo: Cor, ativa: bool) {
     if ab.right - ab.left > 70.0 {
         if let Some(b) = icone_do_site(&url, Some(id)) {
             desenha_bmp(&b, ic, 1.0);
-        } else if !a().abas[i].inicio {
+        } else if !a().abas[i].inicio && !globe_wacos(ic, tinta2(fundo)) {
             glifo("\u{E774}", "i12", ic, tinta2(fundo));
         }
     }
@@ -1248,13 +1308,15 @@ fn barra_favoritos(l: &Layout) {
         }
         let ic = rf(b.left + 7.0, r.top + 6.0, b.left + 23.0, r.top + 22.0);
         if pasta {
-            glifo("\u{E8B7}", "i14", ic, azul());
+            if !desenha_icone_wacos("folder default", ic, 1.0) {
+                glifo("\u{E8B7}", "i14", ic, azul());
+            }
             text(&titulo, tf("aba"), rf(ic.right + 5.0, b.top, b.right - 16.0, b.bottom), tinta(fundo));
             chevron(rf(b.right - 15.0, b.top, b.right - 3.0, b.bottom), tinta2(fundo), 2, 0.6);
         } else {
             if let Some(bmp) = icone_do_site(&url, None) {
                 desenha_bmp(&bmp, ic, 1.0);
-            } else {
+            } else if !globe_wacos(ic, tinta2(fundo)) {
                 glifo("\u{E774}", "i12", ic, tinta2(fundo));
             }
             text(&titulo, tf("aba"), rf(ic.right + 5.0, b.top, b.right - 5.0, b.bottom), tinta(fundo));
@@ -1470,12 +1532,14 @@ fn lateral(l: &Layout) {
                 }
             }
             if matches!(ac, Acao::Pasta(_)) {
-                glifo("\u{E8B7}", "i14", ic, azul());
+                if !desenha_icone_wacos("folder default", ic, 1.0) {
+                    glifo("\u{E8B7}", "i14", ic, azul());
+                }
             } else if matches!(ac, Acao::Grupo(_)) {
                 glifo("\u{F168}", "i12", ic, cinza_c());
             } else if let Some(b) = icone_do_site(&url, id) {
                 desenha_bmp(&b, ic, 1.0);
-            } else {
+            } else if !globe_wacos(ic, cinza_c()) {
                 glifo("\u{E774}", "i12", ic, cinza_c());
             }
             text(&titulo, tf("lat"), rf(ir.left + 46.0, ir.top, ir.right - 6.0, ir.bottom), tc);
@@ -1778,14 +1842,16 @@ struct Linha {
     #[allow(dead_code)]
     icone: Option<(u32, Vec<u8>)>,
     ctls: Vec<(String, u16)>,
-    /// pop-up de pasta: desenha o ícone da pasta azul antes do nome (ex.: local de downloads)
+    /// pop-up de pasta: desenha o ícone da pasta do pacote do WacOS antes do nome (ex.: local de downloads)
     pasta: bool,
+    /// a pasta é a "Downloads" do usuário (usa folder downloads.png; senão folder default.png)
+    pasta_dl: bool,
 }
 fn ln(rot: String, valor: String, id: u16) -> Linha {
-    Linha { rot, sub: String::new(), icone: None, ctls: if valor.is_empty() { Vec::new() } else { vec![(valor, id)] }, pasta: false }
+    Linha { rot, sub: String::new(), icone: None, ctls: if valor.is_empty() { Vec::new() } else { vec![(valor, id)] }, pasta: false, pasta_dl: false }
 }
-fn ln_pasta(rot: String, valor: String, id: u16) -> Linha {
-    Linha { pasta: true, ..ln(rot, valor, id) }
+fn ln_pasta(rot: String, valor: String, id: u16, downloads: bool) -> Linha {
+    Linha { pasta: true, pasta_dl: downloads, ..ln(rot, valor, id) }
 }
 
 /// (SF Symbols sem preenchimento, como na barra de ícones dos Ajustes do Safari do Mac)
@@ -2832,7 +2898,11 @@ fn ajustes(p: RectF) {
                     }
                     let cy_ = (b.top + b.bottom) / 2.0;
                     let (tx, lim) = if l.pasta {
-                        icone_pasta(rf(b.left + 9.0, cy_ - 6.0, b.left + 23.0, cy_ + 6.5), 1.0);
+                        let ic = rf(b.left + 8.0, cy_ - 8.0, b.left + 24.0, cy_ + 8.0);
+                        let nome_ic = if l.pasta_dl { "folder downloads" } else { "folder default" };
+                        if !desenha_icone_wacos(nome_ic, ic, 1.0) {
+                            icone_pasta(rf(b.left + 9.0, cy_ - 6.0, b.left + 23.0, cy_ + 6.5), 1.0);
+                        }
                         (b.left + 29.0, b.right - 30.0)
                     } else {
                         (b.left + 10.0, b.right - 30.0)
@@ -2866,7 +2936,11 @@ fn ajustes(p: RectF) {
                     let cy_ = (b.top + b.bottom) / 2.0;
                     let sq = rf(b.right - 3.0 - q, cy_ - q / 2.0, b.right - 3.0, cy_ + q / 2.0);
                     let (tx, lim) = if l.pasta {
-                        icone_pasta(rf(b.left + 8.0, cy_ - 6.0, b.left + 22.0, cy_ + 6.5), 1.0);
+                        let ic = rf(b.left + 7.0, cy_ - 8.0, b.left + 23.0, cy_ + 8.0);
+                        let nome_ic = if l.pasta_dl { "folder downloads" } else { "folder default" };
+                        if !desenha_icone_wacos(nome_ic, ic, 1.0) {
+                            icone_pasta(rf(b.left + 8.0, cy_ - 6.0, b.left + 22.0, cy_ + 6.5), 1.0);
+                        }
                         (b.left + 28.0, sq.left - 4.0)
                     } else {
                         (b.left + 9.0, sq.left - 6.0)
@@ -3012,7 +3086,7 @@ fn ajustes(p: RectF) {
                 &mut y,
                 "",
                 &[
-                    ln_pasta(t("File download location"), pasta, 28),
+                    ln_pasta(t("File download location"), pasta, 28, aj.pasta_downloads.is_empty()),
                     ln(t("Ask where to save each download"), b(aj.perguntar_download), 29),
                     ln(padrao_txt, if crate::padrao::eh_padrao() { String::new() } else { format!("!{}", t("Set Default…")) }, 10),
                 ],
@@ -3664,7 +3738,7 @@ fn ajustes(p: RectF) {
                 &mut y,
                 &t("Sync with Google Chrome"),
                 &[
-                    Linha { rot: t("Chrome profile"), sub: quando, icone: None, ctls: vec![(if ligado { vin.nome.clone() } else { t("None") }, 19)], pasta: false },
+                    Linha { rot: t("Chrome profile"), sub: quando, icone: None, ctls: vec![(if ligado { vin.nome.clone() } else { t("None") }, 19)], pasta: false, pasta_dl: false },
                     ln(t("Bookmarks"), b(vin.favoritos), 20),
                     ln(t("History"), b(vin.historico), 21),
                     ln(t("Extensions"), b(vin.extensoes), 22),
@@ -3863,7 +3937,10 @@ fn ajustes(p: RectF) {
                     if let Some(b) = icone_do_site(site, None) {
                         desenha_bmp(&b, ic, 1.0);
                     } else {
-                        glifo("\u{E774}", "i14", ic, if ativo_ { rgb(255, 255, 255, 0.92) } else { t_g });
+                        let cg = if ativo_ { rgb(255, 255, 255, 0.92) } else { t_g };
+                        if !globe_wacos(ic, cg) {
+                            glifo("\u{E774}", "i14", ic, cg);
+                        }
                     }
                     let tx_site = rr.left + 38.0;
                     text(site, aj_fonte_texto(site, lim_txt - tx_site - 2.0), rf(tx_site, ry, lim_txt, ry + 27.0), c_txt);
@@ -4123,8 +4200,11 @@ fn ajustes(p: RectF) {
                 let hab = on1 && !inativa;
                 fill(bp, if e { col(1.0, 1.0, 1.0, if hab { 0.12 } else { 0.06 }) } else { col(0.0, 0.0, 0.0, if hab { 0.06 } else { 0.035 }) }, 5.5);
                 let rot_p = if sh.fav_modo == 1 && !sh.fav_pasta.is_empty() { sh.fav_pasta.clone() } else { aj_txt("Favorites", "お気に入り") };
-                // pop-up de pasta com o ícone da pasta azul (como nos pop-ups de pasta do Safari)
-                icone_pasta(rf(bp.left + 8.0, (bp.top + bp.bottom) / 2.0 - 6.0, bp.left + 22.0, (bp.top + bp.bottom) / 2.0 + 6.5), if hab { 1.0 } else { 0.45 });
+                // pop-up de pasta com o ícone de pasta do pacote do WacOS (folder default.png do tema)
+                let bp_cy = (bp.top + bp.bottom) / 2.0;
+                if !desenha_icone_wacos("folder default", rf(bp.left + 7.0, bp_cy - 8.0, bp.left + 23.0, bp_cy + 8.0), if hab { 1.0 } else { 0.45 }) {
+                    icone_pasta(rf(bp.left + 8.0, bp_cy - 6.0, bp.left + 22.0, bp_cy + 6.5), if hab { 1.0 } else { 0.45 });
+                }
                 text(&rot_p, aj_fonte_texto(&rot_p, bp.right - bp.left - 56.0), rf(bp.left + 28.0, bp.top, bp.right - 28.0, bp.bottom), if hab { t_c } else { col(t_c.r, t_c.g, t_c.b, 0.45) });
                 let cc_p = if hab { t_c } else { col(t_c.r, t_c.g, t_c.b, 0.45) };
                 let cy_p = (bp.top + bp.bottom) / 2.0;
@@ -5133,7 +5213,7 @@ fn historico(p: RectF) {
             let ic = rf(r.left + 54.0, r.top + 6.0, r.left + 70.0, r.top + 22.0);
             if let Some(b) = icone_do_site(&l.url, None) {
                 desenha_bmp(&b, ic, 1.0);
-            } else {
+            } else if !globe_wacos(ic, cinza_c()) {
                 glifo("\u{E774}", "i12", ic, cinza_c());
             }
             text(&if l.titulo.is_empty() { l.url.clone() } else { l.titulo.clone() }, tf("corpo"), rf(r.left + 78.0, r.top, r.right - 200.0, r.bottom), texto_c());
@@ -6203,7 +6283,7 @@ fn lista_sugestoes() {
         } else {
             if let Some(b) = icone_do_site(&sg.url, None) {
                 desenha_bmp(&b, ic, 1.0);
-            } else {
+            } else if !globe_wacos(ic, t2) {
                 glifo("\u{E774}", "i12", ic, t2);
             }
             let tw = text_w(tf("corpo"), &sg.titulo).min((r.right - r.left) * 0.6);
@@ -6717,7 +6797,13 @@ fn editar_favoritos(p: RectF) {
     }
     for (nome, k) in grupos {
         let cab = rf(x0, y, x0 + w_, y + 30.0);
-        glifo(if k.is_some() { "\u{E8B7}" } else { "\u{E734}" }, "i14", rf(cab.left, cab.top, cab.left + 22.0, cab.bottom), azul());
+        if k.is_some() {
+            if !desenha_icone_wacos("folder default", rf(cab.left + 1.0, cab.top + 6.0, cab.left + 19.0, cab.top + 24.0), 1.0) {
+                glifo("\u{E8B7}", "i14", rf(cab.left, cab.top, cab.left + 22.0, cab.bottom), azul());
+            }
+        } else {
+            glifo("\u{E734}", "i14", rf(cab.left, cab.top, cab.left + 22.0, cab.bottom), azul());
+        }
         text(&nome, tf("corpoB"), rf(cab.left + 28.0, cab.top, cab.right - 160.0, cab.bottom), texto_c());
         if let Some(k) = k {
             let ren = rf(cab.right - 150.0, cab.top + 4.0, cab.right - 72.0, cab.bottom - 4.0);
@@ -6748,7 +6834,11 @@ fn editar_favoritos(p: RectF) {
             let ic = rf(lr.left + 12.0, lr.top + 10.0, lr.left + 28.0, lr.top + 26.0);
             match icone_do_site(&f.url, None) {
                 Some(b) => desenha_bmp(&b, ic, 1.0),
-                None => glifo("\u{E774}", "i12", ic, cinza_c()),
+                None => {
+                    if !globe_wacos(ic, cinza_c()) {
+                        glifo("\u{E774}", "i12", ic, cinza_c());
+                    }
+                }
             }
             let corpo_r = rf(ic.right + 10.0, lr.top, lr.right - 250.0, lr.bottom);
             text(&f.titulo, tf("corpo"), rf(corpo_r.left, lr.top, corpo_r.left + (corpo_r.right - corpo_r.left) * 0.5, lr.bottom), texto_c());
