@@ -2152,7 +2152,7 @@ fn criar_janela() -> Option<HWND> {
         let (ww, hh) = if app2d::modo_foto() {
             (arg_valor("--largura").and_then(|v| v.parse::<f32>().ok()).unwrap_or(1108.0), arg_valor("--altura").and_then(|v| v.parse::<f32>().ok()).unwrap_or(690.0))
         } else if a().ajustes_janela {
-            (1128.0f32.min((wk.right - wk.left) as f32 / k - 60.0), 600.0f32.min((wk.bottom - wk.top) as f32 / k - 40.0))
+            (774.0f32.min((wk.right - wk.left) as f32 / k - 60.0), 600.0f32.min((wk.bottom - wk.top) as f32 / k - 40.0))
         } else {
             (1180.0f32.min((wk.right - wk.left) as f32 / k - 60.0), 800.0f32.min((wk.bottom - wk.top) as f32 / k - 40.0))
         };
