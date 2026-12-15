@@ -27,7 +27,7 @@ use crate::{a, cmd, dados, tf, Acao, Secao, Tema, Vista};
 
 pub const BARRA: f32 = 52.0;
 /// altura da faixa de título da janela própria de Ajustes (bolinhas + nome)
-pub const TITULO_AJUSTES: f32 = 38.0;
+pub const TITULO_AJUSTES: f32 = 34.0;
 const LATERAL_W: f32 = 250.0;
 
 pub struct Layout {
@@ -264,9 +264,11 @@ pub fn fontes() {
     let f = |s: f32, w_: DWRITE_FONT_WEIGHT, al: DWRITE_TEXT_ALIGNMENT, fam: Option<&str>| fmt_full(s, w_, al, false, fam);
     let wrap = fmt_full(13.0, DWRITE_FONT_WEIGHT_NORMAL, L, true, None);
     let wrapc = fmt_full(12.0, DWRITE_FONT_WEIGHT_NORMAL, C, true, None);
+    let aj_wrap = fmt_full(12.0, DWRITE_FONT_WEIGHT_NORMAL, L, true, None);
     unsafe {
         let _ = wrap.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
         let _ = wrapc.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        let _ = aj_wrap.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
     }
     let n = DWRITE_FONT_WEIGHT_NORMAL;
     let m = DWRITE_FONT_WEIGHT_MEDIUM;
@@ -279,7 +281,7 @@ pub fn fontes() {
         ("aba", f(12.0, n, C, None)),
         ("abaL", f(12.0, n, L, None)),
         ("abaB", f(12.0, m, C, None)),
-        ("tituloJanela", f(13.0, sb, C, None)),
+        ("tituloJanela", f(16.0, sb, C, None)),
         ("secao", f(20.0, b, L, disp.as_deref())),
         ("rotulo", f(12.0, n, C, None)),
         ("mono", f(30.0, m, C, disp.as_deref())),
@@ -290,6 +292,17 @@ pub fn fontes() {
         ("peq", f(11.0, n, L, None)),
         ("peqC", f(11.0, n, C, None)),
         ("peqR", f(11.0, n, T, None)),
+        ("ajCorpo", f(15.0, n, L, None)),
+        ("ajCorpoB", f(14.0, sb, L, None)),
+        ("ajCorpoC", f(15.0, n, C, None)),
+        ("ajCorpoR", f(15.0, n, T, None)),
+        ("ajCorpoMR", f(14.0, n, T, None)),
+        ("ajCorpoNR", f(13.0, n, T, None)),
+        ("ajPeqL", f(12.0, n, L, None)),
+        ("ajPeqR", f(12.0, n, T, None)),
+        ("ajWrap", aj_wrap),
+        ("ajRotulo", f(12.5, sb, C, None)),
+        ("ajRotuloN", f(12.5, n, C, None)),
         ("rotuloAjuste", f(11.0, sb, C, None)),
         ("lat", f(13.0, n, L, None)),
         ("latB", f(11.0, sb, L, None)),
@@ -1698,30 +1711,78 @@ pub fn titulo_ajustes(painel: u8) -> String {
     t(nome)
 }
 
+fn aj_quente() -> bool {
+    a().tema == Tema::Sequoia && crate::escuro()
+}
+fn aj_fundo() -> Cor {
+    if aj_quente() { rgb(46, 36, 34, 1.0) } else { fundo_pagina() }
+}
+fn aj_barra() -> Cor {
+    if aj_quente() { rgb(55, 48, 47, 1.0) } else { mistura(fundo_pagina(), cor_barra_base(), 0.35) }
+}
+fn aj_texto() -> Cor {
+    if aj_quente() { rgb(235, 232, 232, 1.0) } else { texto_c() }
+}
+fn aj_cinza() -> Cor {
+    if aj_quente() { rgb(176, 168, 166, 1.0) } else { cinza_c() }
+}
+fn aj_azul() -> Cor {
+    if aj_quente() { rgb(70, 125, 252, 1.0) } else { azul() }
+}
+/// Caixa de desenho de cada símbolo SF na barra de ícones, medida na captura do Safari (janela de 1040):
+/// símbolos largos (AutoFill, Extensões, Sincronizar, Avançado) são mais largos que 28 px, a chave é mais alta
+/// e o cadeado é menor; o centro de todos fica na mesma linha.
+fn icone_painel(sym: &str) -> (f32, f32) {
+    match sym {
+        "square.on.square" => (27.0, 27.0),
+        "rectangle.and.pencil.and.ellipsis" => (35.0, 28.0),
+        "key" => (31.0, 31.0),
+        "magnifyingglass" => (27.0, 27.0),
+        "lock" => (25.0, 25.0),
+        "hand.raised" => (27.0, 27.0),
+        "puzzlepiece.extension" => (31.0, 28.0),
+        "arrow.trianglehead.2.clockwise.rotate.90" => (32.0, 28.0),
+        "gearshape.2" => (35.0, 28.0),
+        _ => (28.0, 28.0),
+    }
+}
+
 fn ajustes(p: RectF) {
     let e = crate::escuro();
-    fill(p, fundo_pagina(), 0.0);
-    // as abas no alto (como a barra de ícones da janela de Ajustes do Safari)
+    let seq = aj_quente();
+    fill(p, aj_fundo(), 0.0);
+    // as abas no alto (barra de ícones da janela de Ajustes do Safari)
     let n = PAINEIS.len() as f32;
     let bw = ((p.right - p.left - 24.0) / n).clamp(52.0, 78.0);
     let x_ini = (p.left + p.right) / 2.0 - n * bw / 2.0;
-    let topo = rf(p.left, p.top, p.right, p.top + 74.0);
-    fill(topo, mistura(fundo_pagina(), cor_barra(), 0.35), 0.0);
-    fill(rf(p.left, topo.bottom - 0.5, p.right, topo.bottom), col(0.0, 0.0, 0.0, if e { 0.5 } else { 0.1 }), 0.0);
-    let azul_ = azul();
+    let topo = rf(p.left, p.top, p.right, p.top + 72.0);
+    fill(topo, aj_barra(), 0.0);
+    fill(rf(p.left, topo.bottom - 1.0, p.right, topo.bottom), col(0.0, 0.0, 0.0, if e { 0.55 } else { 0.1 }), 0.0);
+    let azul_ = aj_azul();
     for (k, (sym, gl, rot, idx)) in PAINEIS.iter().enumerate() {
         let b = rf(x_ini + k as f32 * bw, topo.top + 6.0, x_ini + (k as f32 + 1.0) * bw - 4.0, topo.bottom - 6.0);
         let sel = a().painel == *idx;
         if sel {
-            fill(b, if e { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.07) }, 9.0);
+            fill(b, if seq { rgb(70, 63, 62, 1.0) } else if e { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.07) }, 9.0);
         } else if quente(&b) {
             fill(b, if e { col(1.0, 1.0, 1.0, 0.055) } else { col(0.0, 0.0, 0.0, 0.03) }, 9.0);
         }
-        // ícones SF Symbols (como na barra de ícones dos Ajustes do Safari): o selecionado no azul de destaque,
-        // os demais no cinza claro; glifo de reserva se o SVG faltar
-        let c_ic = if sel { azul_ } else if e { rgb(205, 205, 210, 1.0) } else { rgb(90, 90, 95, 1.0) };
+        // ícones SF Symbols (barra de ícones dos Ajustes do Safari): selecionado no azul de destaque, os demais
+        // no cinza claro; glifo de reserva se o SVG faltar
+        let c_ic = if sel {
+            azul_
+        } else if seq {
+            rgb(208, 203, 201, 1.0)
+        } else if e {
+            rgb(205, 205, 210, 1.0)
+        } else {
+            rgb(90, 90, 95, 1.0)
+        };
         let cx = (b.left + b.right) / 2.0;
-        let ic = rf(cx - 12.0, b.top + 4.0, cx + 12.0, b.top + 28.0);
+        // tamanho óptico medido na captura do Safari (conteúdo do símbolo ≈ 28 px nesta janela de 1040)
+        let (iw, ih) = icone_painel(sym);
+        let iy = b.top + 18.0 - ih / 2.0;
+        let ic = rf(cx - iw / 2.0, iy, cx + iw / 2.0, iy + ih);
         let desenhou = unsafe {
             match rt().CreateSolidColorBrush(&c_ic, None) {
                 Ok(br) => comum::simbolo::draw(rt(), sym, ic, &br),
@@ -1731,8 +1792,16 @@ fn ajustes(p: RectF) {
         if !desenhou {
             glifo(gl, "i16", ic, c_ic);
         }
-        let c_rot = if sel { azul_ } else if e { rgb(200, 200, 205, 1.0) } else { rgb(60, 60, 65, 1.0) };
-        text(&t(rot), if sel { tf("rotuloAjuste") } else { tf("peqC") }, rf(b.left, b.top + 30.0, b.right, b.bottom), c_rot);
+        let c_rot = if sel {
+            azul_
+        } else if seq {
+            rgb(205, 200, 198, 1.0)
+        } else if e {
+            rgb(200, 200, 205, 1.0)
+        } else {
+            rgb(60, 60, 65, 1.0)
+        };
+        text(&t(rot), if sel { tf("ajRotulo") } else { tf("ajRotuloN") }, rf(b.left - 4.0, b.top + 32.0, b.right + 4.0, b.bottom - 1.0), c_rot);
         hit(b, Acao::PainelAjustes(*idx));
     }
     let corpo = rf(p.left, topo.bottom, p.right, p.bottom);
@@ -1740,76 +1809,106 @@ fn ajustes(p: RectF) {
     // Formulário em duas colunas como nos Ajustes do Safari do Mac: rótulos à direita na coluna da esquerda,
     // controles (pop-ups largos, botões, caixas de seleção) na coluna da direita.
     let disp = corpo.right - corpo.left;
-    let col_esq = 300.0f32.min((disp - 430.0).max(160.0));
-    let col_dir = (disp - 96.0 - col_esq - 18.0).clamp(260.0, 560.0);
-    let total = col_esq + 18.0 + col_dir;
+    let col_esq = 280.0f32.min((disp - 430.0).max(160.0));
+    let col_dir = (disp - 96.0 - col_esq - 12.0).clamp(260.0, 480.0);
+    let total = col_esq + 12.0 + col_dir;
     let x_ini = (corpo.left + corpo.right) / 2.0 - total / 2.0;
     let lab_l = x_ini;
     let lab_r = x_ini + col_esq;
-    let ctl_l = lab_r + 18.0;
+    let ctl_l = lab_r + 12.0;
     let ctl_r = ctl_l + col_dir;
-    let mut y = corpo.top + 22.0 - a().rolagem;
+    let mut y = corpo.top + 26.0 - a().rolagem;
     let y_ini = y;
     let titulo_painel = titulo_ajustes(a().painel);
+    let t_c = aj_texto();
+    let t_g = aj_cinza();
+    let t_b = aj_azul();
     let caixa = |y: &mut f32, titulo: &str, linhas: &[Linha]| {
         // O título do próprio painel não se repete no conteúdo (como no Safari do Mac); os demais são cabeçalhos
         // de seção alinhados com a coluna dos controles.
         if !titulo.is_empty() && titulo != titulo_painel {
             *y += 4.0;
-            text(titulo, tf("corpoB"), rf(ctl_l, *y, ctl_r, *y + 18.0), texto_c());
-            *y += 22.0;
+            text(titulo, tf("ajCorpoB"), rf(ctl_l, *y, ctl_r, *y + 18.0), t_c);
+            *y += 24.0;
         } else if !titulo.is_empty() {
             *y += 2.0;
         }
         let botao = |b: RectF, rot: &str, id: u16, cheio: bool| {
-            fill(b, if e { rgb(70, 68, 67, 1.0) } else { rgb(255, 255, 255, 1.0) }, 6.0);
-            stroke_rect(b, col(0.0, 0.0, 0.0, if e { 0.25 } else { 0.12 }), 6.0, 0.5);
+            if seq {
+                // botão do Safari no escuro (medido na captura): corpo cinza-quente, fio claro em cima e escuro embaixo
+                fill(b, rgb(98, 91, 89, 1.0), 6.0);
+                fill(rf(b.left + 5.0, b.top + 0.5, b.right - 5.0, b.top + 1.5), rgb(130, 124, 122, 1.0), 0.0);
+                fill(rf(b.left + 5.0, b.bottom - 1.5, b.right - 5.0, b.bottom - 0.5), rgb(78, 71, 70, 1.0), 0.0);
+            } else if e {
+                fill(b, rgb(70, 68, 67, 1.0), 6.0);
+                stroke_rect(b, col(0.0, 0.0, 0.0, 0.25), 6.0, 0.5);
+            } else {
+                fill(rf(b.left, b.top + 0.6, b.right, b.bottom + 0.8), col(0.0, 0.0, 0.0, 0.12), 6.0);
+                fill(b, rgb(255, 255, 255, 1.0), 6.0);
+                stroke_rect(b, col(0.0, 0.0, 0.0, 0.12), 6.0, 0.5);
+            }
             if quente(&b) {
-                fill(b, col(1.0, 1.0, 1.0, if e { 0.06 } else { 0.0 }), 6.0);
+                fill(b, col(1.0, 1.0, 1.0, if e { 0.05 } else { 0.0 }), 6.0);
             }
             if cheio {
-                text(rot, tf("corpoC"), b, texto_c());
+                text(rot, tf("ajCorpoC"), b, t_c);
             } else {
-                text(rot, tf("corpo"), rf(b.left + 10.0, b.top, b.right - 34.0, b.bottom), texto_c());
+                text(rot, tf("ajCorpo"), rf(b.left + 10.0, b.top, b.right - 36.0, b.bottom), t_c);
             }
             hit(b, Acao::Ajuste(id));
+        };
+        let marca = |cb: RectF| {
+            // caixa de seleção no estilo do Finder do WacOS (azul, canto 4,5, visto branco em polilinha)
+            if seq {
+                fill(cb, rgb(60, 118, 248, 1.0), 4.5);
+            } else if e {
+                fill(cb, azul(), 4.5);
+            } else {
+                fill(cb, rgb(0, 99, 225, 1.0), 4.5);
+            }
+            let (s_, l_, k_) = (cb.left, cb.top, (cb.right - cb.left) / 18.0);
+            linha(s_ + 4.2 * k_, l_ + 9.3 * k_, s_ + 7.4 * k_, l_ + 12.6 * k_, rgb(255, 255, 255, 1.0), 2.0 * k_);
+            linha(s_ + 7.4 * k_, l_ + 12.6 * k_, s_ + 13.8 * k_, l_ + 5.6 * k_, rgb(255, 255, 255, 1.0), 2.0 * k_);
+        };
+        let vazia = |cb: RectF| {
+            if seq {
+                fill(cb, rgb(86, 79, 77, 1.0), 4.5);
+                stroke_rect(cb, col(1.0, 1.0, 1.0, 0.18), 4.5, 0.8);
+            } else {
+                fill(cb, if e { rgb(99, 99, 102, 1.0) } else { rgb(255, 255, 255, 1.0) }, 4.5);
+                stroke_rect(cb, if e { col(1.0, 1.0, 1.0, 0.25) } else { col(0.0, 0.0, 0.0, 0.2) }, 4.5, 1.0);
+            }
         };
         for l in linhas {
             let so_bool = l.ctls.len() == 1 && (l.ctls[0].0 == "0" || l.ctls[0].0 == "1");
             let so_popup = l.ctls.len() == 1 && !so_bool && !l.ctls[0].0.starts_with('!');
             let vazio = l.ctls.is_empty();
             let h = if so_bool {
-                if l.sub.is_empty() { 30.0 } else { 48.0 }
+                if l.sub.is_empty() { 34.0 } else { 54.0 }
             } else if vazio && l.sub.is_empty() {
                 24.0
             } else if l.sub.is_empty() {
-                34.0
+                38.0
             } else {
-                44.0
+                46.0
             };
             let topo_l = *y;
             if so_bool {
-                // caixa de seleção do macOS com o rótulo à direita (como em "Abrir arquivos seguros" no Safari)
+                // caixa de seleção com o rótulo à direita (como em "Abrir arquivos seguros" no Safari)
                 let (valor, id) = &l.ctls[0];
                 let on = valor == "1";
                 let cb = rf(ctl_l, topo_l + 3.0, ctl_l + 18.0, topo_l + 21.0);
                 if on {
-                    fill(cb, azul(), 4.5);
-                    unsafe {
-                        if let Ok(br) = rt().CreateSolidColorBrush(&rgb(255, 255, 255, 1.0), None) {
-                            let _ = comum::simbolo::draw(rt(), "checkmark", rf(cb.left + 3.0, cb.top + 3.0, cb.right - 3.0, cb.bottom - 3.0), &br);
-                        }
-                    }
+                    marca(cb);
                 } else {
-                    fill(cb, if e { rgb(99, 99, 102, 1.0) } else { rgb(255, 255, 255, 1.0) }, 4.5);
-                    stroke_rect(cb, if e { col(1.0, 1.0, 1.0, 0.25) } else { col(0.0, 0.0, 0.0, 0.2) }, 4.5, 1.0);
+                    vazia(cb);
                 }
-                let tx = cb.right + 9.0;
-                text(&l.rot, tf("corpo"), rf(tx, topo_l, ctl_r, topo_l + 24.0), texto_c());
+                let tx = cb.right + 10.0;
+                text(&l.rot, tf("ajCorpo"), rf(tx, topo_l, ctl_r, topo_l + 26.0), t_c);
                 if !l.sub.is_empty() {
                     let sw = (ctl_r - tx).max(40.0);
-                    let alt = 16.0 * ((text_w(tf("wrap"), &l.sub) / sw).ceil().max(1.0));
-                    text(&l.sub, tf("wrap"), rf(tx, topo_l + 22.0, ctl_r, topo_l + 22.0 + alt), cinza_c());
+                    let alt = 17.0 * ((text_w(tf("ajWrap"), &l.sub) / sw).ceil().max(1.0));
+                    text(&l.sub, tf("ajWrap"), rf(tx, topo_l + 24.0, ctl_r, topo_l + 24.0 + alt), t_g);
                 }
                 hit(rf(cb.left - 3.0, topo_l, ctl_r, topo_l + h), Acao::Ajuste(*id));
             } else if so_popup {
@@ -1817,23 +1916,29 @@ fn ajustes(p: RectF) {
                 // rótulo alinhado à direita na coluna da esquerda, com dois-pontos como no Safari do Mac
                 let rot = if l.rot.ends_with(':') || l.rot.ends_with('：') || l.rot.ends_with('…') || l.rot.ends_with("...") { l.rot.clone() } else { format!("{}:", l.rot) };
                 if l.sub.is_empty() {
-                    text(&rot, tf("corpoR"), rf(lab_l, topo_l, lab_r, topo_l + 26.0), texto_c());
+                    text(&rot, tf("ajCorpoR"), rf(lab_l, topo_l, lab_r, topo_l + 27.0), t_c);
                 } else {
-                    text(&rot, tf("corpoR"), rf(lab_l, topo_l + 1.0, lab_r, topo_l + 22.0), texto_c());
-                    text(&l.sub, tf("peqR"), rf(lab_l, topo_l + 21.0, lab_r, topo_l + 38.0), cinza_c());
+                    text(&rot, tf("ajCorpoR"), rf(lab_l, topo_l + 1.0, lab_r, topo_l + 23.0), t_c);
+                    text(&l.sub, tf("ajPeqR"), rf(lab_l, topo_l + 22.0, lab_r, topo_l + 40.0), t_g);
                 }
                 let b = rf(ctl_l, topo_l, ctl_r, topo_l + 27.0);
                 if *id == 41 {
-                    // campo do URL inicial: borda azul de foco, como no Safari do Mac
-                    fill(b, if e { rgb(47, 47, 50, 1.0) } else { rgb(255, 255, 255, 1.0) }, 5.0);
-                    stroke_rect(b, col(0.25, 0.5, 0.95, 1.0), 5.0, 2.0);
-                    text(valor, tf("corpo"), rf(b.left + 9.0, b.top, b.right - 9.0, b.bottom), texto_c());
+                    // campo do URL inicial: fundo escuro e borda azul de foco, como no Safari do Mac
+                    fill(b, if seq { rgb(40, 32, 30, 1.0) } else if e { rgb(47, 47, 50, 1.0) } else { rgb(255, 255, 255, 1.0) }, 5.0);
+                    stroke_rect(b, t_b, 5.0, 2.0);
+                    text(valor, tf("ajCorpo"), rf(b.left + 9.0, b.top, b.right - 9.0, b.bottom), t_c);
                     hit(b, Acao::Ajuste(*id));
                 } else {
                     botao(b, valor, *id, false);
                     // cap azul com o duplo chevron (pop-up do Safari no escuro)
                     let cap = rf(b.right - 25.0, b.top + 2.0, b.right - 2.0, b.bottom - 2.0);
-                    fill(cap, azul(), 5.0);
+                    if seq {
+                        fill(rf(cap.left, cap.top, cap.right, cap.top + 10.0), rgb(72, 110, 226, 1.0), 5.0);
+                        fill(rf(cap.left, cap.bottom - 10.0, cap.right, cap.bottom), rgb(52, 88, 204, 1.0), 5.0);
+                        fill(rf(cap.left, cap.top + 4.0, cap.right, cap.bottom - 4.0), rgb(58, 96, 214, 1.0), 0.0);
+                    } else {
+                        fill(cap, azul(), 5.0);
+                    }
                     let cc = centro(&cap);
                     let bc = rgb(255, 255, 255, 1.0);
                     linha(cc.x - 3.2, cc.y - 1.4, cc.x, cc.y - 4.0, bc, 1.5);
@@ -1844,41 +1949,46 @@ fn ajustes(p: RectF) {
             } else if vazio {
                 if l.sub.is_empty() {
                     // linha só de aviso / lista vazia, na coluna dos controles
-                    text(&l.rot, tf("corpo"), rf(ctl_l, topo_l, ctl_r, topo_l + 24.0), cinza_c());
+                    text(&l.rot, tf("ajCorpo"), rf(ctl_l, topo_l, ctl_r, topo_l + 24.0), t_g);
                 } else {
-                    text(&l.rot, tf("corpoR"), rf(lab_l, topo_l, lab_r, topo_l + 24.0), texto_c());
-                    text(&l.sub, tf("peqR"), rf(lab_l, topo_l + 21.0, lab_r, topo_l + 40.0), cinza_c());
+                    text(&l.rot, tf("ajCorpoR"), rf(lab_l, topo_l, lab_r, topo_l + 24.0), t_c);
+                    text(&l.sub, tf("ajPeqR"), rf(lab_l, topo_l + 21.0, lab_r, topo_l + 40.0), t_g);
                 }
             } else {
                 // botões de ação (e linhas com vários controles, ex.: extensões): rótulo na coluna da esquerda,
-                // controles lado a lado começando na coluna da direita
-                if l.sub.is_empty() {
-                    text(&l.rot, tf("corpoR"), rf(lab_l, topo_l, lab_r, topo_l + 26.0), texto_c());
+                // controles lado a lado começando na coluna da direita; frases longas (ex.: "Safari não é o
+                // navegador padrão") usam o corpo menor para caber sem reticências
+                let w_rot = text_w(tf("ajCorpoR"), &l.rot);
+                let fonte_rot = if w_rot <= col_esq - 4.0 {
+                    tf("ajCorpoR")
+                } else if w_rot * 14.0 / 15.0 <= col_esq - 4.0 {
+                    tf("ajCorpoMR")
+                } else if w_rot * 13.0 / 15.0 <= col_esq - 4.0 {
+                    tf("ajCorpoNR")
                 } else {
-                    text(&l.rot, tf("corpoR"), rf(lab_l, topo_l + 1.0, lab_r, topo_l + 22.0), texto_c());
-                    text(&l.sub, tf("peqR"), rf(lab_l, topo_l + 21.0, lab_r, topo_l + 38.0), cinza_c());
+                    tf("ajPeqR")
+                };
+                if l.sub.is_empty() {
+                    text(&l.rot, fonte_rot, rf(lab_l, topo_l, lab_r, topo_l + 27.0), t_c);
+                } else {
+                    text(&l.rot, fonte_rot, rf(lab_l, topo_l + 1.0, lab_r, topo_l + 23.0), t_c);
+                    text(&l.sub, tf("ajPeqR"), rf(lab_l, topo_l + 22.0, lab_r, topo_l + 40.0), t_g);
                 }
                 let mut cx = ctl_l;
                 for (valor, id) in &l.ctls {
                     if valor == "0" || valor == "1" {
                         let on = valor == "1";
-                        let cb = rf(cx, topo_l + 4.0, cx + 18.0, topo_l + 22.0);
+                        let cb = rf(cx, topo_l + 5.0, cx + 18.0, topo_l + 23.0);
                         if on {
-                            fill(cb, azul(), 4.5);
-                            unsafe {
-                                if let Ok(br) = rt().CreateSolidColorBrush(&rgb(255, 255, 255, 1.0), None) {
-                                    let _ = comum::simbolo::draw(rt(), "checkmark", rf(cb.left + 3.0, cb.top + 3.0, cb.right - 3.0, cb.bottom - 3.0), &br);
-                                }
-                            }
+                            marca(cb);
                         } else {
-                            fill(cb, if e { rgb(99, 99, 102, 1.0) } else { rgb(255, 255, 255, 1.0) }, 4.5);
-                            stroke_rect(cb, if e { col(1.0, 1.0, 1.0, 0.25) } else { col(0.0, 0.0, 0.0, 0.2) }, 4.5, 1.0);
+                            vazia(cb);
                         }
                         hit(cb, Acao::Ajuste(*id));
                         cx += 26.0;
                     } else {
                         let rot = valor.trim_start_matches('!');
-                        let tw = (text_w(tf("corpo"), rot) + 26.0).max(56.0);
+                        let tw = (text_w(tf("ajCorpo"), rot) + 26.0).max(60.0);
                         if cx + tw > ctl_r && cx > ctl_l {
                             cx = ctl_l;
                         }
@@ -1893,8 +2003,8 @@ fn ajustes(p: RectF) {
     };
     let nota = |y: &mut f32, s: &str| {
         let w_ = ctl_r - ctl_l;
-        let alt = 16.0 * ((text_w(tf("wrap"), s) / (w_ - 4.0)).ceil().max(1.0));
-        text(s, tf("wrap"), rf(ctl_l, *y - 12.0, ctl_r, *y - 12.0 + alt), cinza_c());
+        let alt = 17.0 * ((text_w(tf("ajWrap"), s) / (w_ - 4.0)).ceil().max(1.0));
+        text(s, tf("ajWrap"), rf(ctl_l, *y - 12.0, ctl_r, *y - 12.0 + alt), t_g);
         *y += alt;
     };
     let aj = a().ajustes.clone();
@@ -2709,12 +2819,12 @@ fn corpo() {
         // e o painel de Ajustes (o mesmo desenho da página de Ajustes) no resto da janela
         let l = layout();
         let e = crate::escuro();
-        fill(rf(0.0, 0.0, l.w, l.h), fundo_pagina(), 0.0);
+        fill(rf(0.0, 0.0, l.w, l.h), aj_fundo(), 0.0);
         let topo = rf(0.0, 0.0, l.w, TITULO_AJUSTES);
-        fill(topo, mistura(fundo_pagina(), cor_barra(), 0.35), 0.0);
-        fill(rf(0.0, TITULO_AJUSTES - 0.5, l.w, TITULO_AJUSTES), col(0.0, 0.0, 0.0, if e { 0.5 } else { 0.1 }), 0.0);
-        text(&titulo_ajustes(a().painel), tf("tituloJanela"), rf(0.0, 0.0, l.w, TITULO_AJUSTES), texto_c());
-        semaforos(19.0, 0.0);
+        fill(topo, aj_barra(), 0.0);
+        fill(rf(0.0, TITULO_AJUSTES - 0.5, l.w, TITULO_AJUSTES), col(0.0, 0.0, 0.0, if e { 0.45 } else { 0.1 }), 0.0);
+        text(&titulo_ajustes(a().painel), tf("tituloJanela"), rf(0.0, 0.0, l.w, TITULO_AJUSTES), aj_texto());
+        semaforos(17.0, 0.0);
         ajustes(rf(0.0, TITULO_AJUSTES, l.w, l.h));
         return;
     }
