@@ -2804,6 +2804,10 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 ui::fechar_campo(0);
             }
             WM_KEYDOWN | WM_SYSKEYDOWN => {
+                if w_.0 == 0x1B && ui::icone_picker_ativo() {
+                    ui::fechar_icone_picker();
+                    return LRESULT(0);
+                }
                 if ui::home_edit_ativo() && ui::home_edit_tecla(w_.0 as u16) {
                     return LRESULT(0);
                 }
@@ -2910,7 +2914,7 @@ fn main() {
             pula = false;
             continue;
         }
-        if ["--foto", "--estilo", "--tema", "--vista", "--perfil", "--foto-espera", "--largura", "--altura", "--painel", "--instalar-ext", "--checar-chrome", "--importar-chrome", "--abrir-popup", "--rolar", "--mouse", "--inativo", "--novo-perfil", "--site-cat", "--site-row", "--ext-sel"].contains(&x.as_str()) {
+        if ["--foto", "--estilo", "--tema", "--vista", "--perfil", "--foto-espera", "--largura", "--altura", "--painel", "--instalar-ext", "--checar-chrome", "--importar-chrome", "--abrir-popup", "--rolar", "--mouse", "--inativo", "--novo-perfil", "--site-cat", "--site-row", "--ext-sel", "--icone-picker"].contains(&x.as_str()) {
             pula = true;
             continue;
         }
@@ -3149,6 +3153,9 @@ fn main() {
     }
     if let Some(v) = arg_valor("--ext-sel").and_then(|s| s.parse().ok()) {
         ui::ext_sel_forcar(v);
+    }
+    if let Some(v) = arg_valor("--icone-picker").and_then(|s| s.parse::<u8>().ok()) {
+        ui::icone_picker_forcar(v);
     }
     reconstruir_menu();
     if !a().ajustes_janela {

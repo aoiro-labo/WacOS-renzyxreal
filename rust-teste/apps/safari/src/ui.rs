@@ -1308,8 +1308,11 @@ fn barra_favoritos(l: &Layout) {
         }
         let ic = rf(b.left + 7.0, r.top + 6.0, b.left + 23.0, r.top + 22.0);
         if pasta {
-            if !desenha_icone_wacos("folder default", ic, 1.0) {
-                glifo("\u{E8B7}", "i14", ic, azul());
+            // pasta dentro do Safari = SF Symbol "folder" (do pacote do WacOS)
+            if !simbolo_wacos("folder", ic, azul()) {
+                if !desenha_icone_wacos("folder default", ic, 1.0) {
+                    glifo("\u{E8B7}", "i14", ic, azul());
+                }
             }
             text(&titulo, tf("aba"), rf(ic.right + 5.0, b.top, b.right - 16.0, b.bottom), tinta(fundo));
             chevron(rf(b.right - 15.0, b.top, b.right - 3.0, b.bottom), tinta2(fundo), 2, 0.6);
@@ -1532,8 +1535,10 @@ fn lateral(l: &Layout) {
                 }
             }
             if matches!(ac, Acao::Pasta(_)) {
-                if !desenha_icone_wacos("folder default", ic, 1.0) {
-                    glifo("\u{E8B7}", "i14", ic, azul());
+                if !simbolo_wacos("folder", ic, azul()) {
+                    if !desenha_icone_wacos("folder default", ic, 1.0) {
+                        glifo("\u{E8B7}", "i14", ic, azul());
+                    }
                 }
             } else if matches!(ac, Acao::Grupo(_)) {
                 glifo("\u{F168}", "i12", ic, cinza_c());
@@ -2415,8 +2420,16 @@ pub struct SheetPerfil {
     pub erro: String,
 }
 static PROF_SHEET: Global<Option<SheetPerfil>> = Global::new(None);
-/// simbolos e cores dos perfis (a mesma lista no painel e na folha de criar perfil)
-const PERFIS_ICONES: [(&str, &str); 12] = [
+/// simbolos e cores dos perfis (a mesma lista no painel e na folha de criar perfil).
+/// Os 5 primeiros sao os atalhos visiveis (lanyardcard.fill, graduationcap.fill, bag.fill,
+/// hammer.fill, building.2.fill); o botao "…" abre o seletor com todos, incluindo os antigos
+/// (person.fill, note.text, ...) para nao quebrar perfis ja criados.
+const PERFIS_ICONES: [(&str, &str); 17] = [
+    ("lanyardcard.fill", "ID"),
+    ("graduationcap.fill", "School"),
+    ("bag.fill", "Work"),
+    ("hammer.fill", "Builder"),
+    ("building.2.fill", "Office"),
     ("person.fill", "Personal"),
     ("note.text", "School"),
     ("briefcase.fill", "Work"),
@@ -2430,6 +2443,23 @@ const PERFIS_ICONES: [(&str, &str); 12] = [
     ("sparkles", "Favorites"),
     ("headphones", "Other"),
 ];
+/// seletor de simbolos aberto pelo botao "…" (0 = fechado, 1 = folha criar perfil, 2 = editor do perfil)
+static ICONE_PICKER: Global<u8> = Global::new(0);
+/// retangulo do botao "…" que abriu o seletor (ancora do popover)
+static ICONE_PICKER_ANCORA: Global<RectF> = Global::new(rf(0.0, 0.0, 0.0, 0.0));
+pub fn icone_picker_ativo() -> bool {
+    *ICONE_PICKER.get() != 0
+}
+/// teste de foto: abre o seletor de símbolos (1 = folha criar perfil, 2 = editor do perfil)
+pub fn icone_picker_forcar(alvo: u8) {
+    *ICONE_PICKER.get() = alvo;
+}
+pub fn fechar_icone_picker() {
+    if *ICONE_PICKER.get() != 0 {
+        *ICONE_PICKER.get() = 0;
+        crate::invalidar();
+    }
+}
 const PERFIS_CORES: [u32; 10] = [0xA8D5A2, 0x9FC4E0, 0xE6B8D8, 0xC9B8E8, 0xF2C38A, 0xF2A6A6, 0xF4E39B, 0xB8C2CC, 0x4A90E2, 0x9BD4C8];
 fn perfil_icone_indice(sym: &str) -> usize {
     PERFIS_ICONES.iter().position(|x| x.0 == sym).unwrap_or(0)
@@ -2453,6 +2483,7 @@ pub fn ext_sel_forcar(i: usize) {
 pub fn abrir_sheet_perfil() {
     let nome = dados::nome_perfil_livre(&t("Profile"));
     *PROF_SHEET.get() = Some(SheetPerfil { nome, icone: 2, cor: 1, fav_modo: 0, fav_pasta: String::new(), erro: String::new() });
+    *ICONE_PICKER.get() = 0;
     crate::invalidar();
 }
 const TRANS_FADE_OUT: u32 = 80;
@@ -2479,6 +2510,7 @@ pub fn transicao_precisa_alvo() -> bool {
 pub fn trocar_painel_ajustes(novo: u8) {
     // a folha de criar perfil pertence ao painel de Perfis: clicar noutra categoria (ou de novo em Perfis) fecha
     *PROF_SHEET.get() = None;
+    *ICONE_PICKER.get() = 0;
     let anterior = a().painel;
     if !a().ajustes_janela || app2d::modo_foto() || a().hwnd.0.is_null() {
         a().painel = novo;
@@ -3455,7 +3487,8 @@ fn ajustes(p: RectF) {
                     text(&vis_nome, aj_fonte_texto(&vis_nome, f.right - f.left - 18.0), rf(f.left + 9.0, f.top, f.right - 9.0, f.bottom), if nome_sel == "Personal" { t_g } else { t_c });
                     hit(f, Acao::Ajuste(1320));
                     ry += step;
-                    // Simbolo: botoes redondos, o escolhido na cor de destaque, e "..." para ver todos
+                    // Simbolo: botoes redondos. O escolhido fica com o anel do circulo e o proprio simbolo
+                    // na cor de destaque (sem preencher o circulo); "…" (SF Symbol ellipsis) abre o seletor
                     let rot_ic = aj_txt("Symbol", "記号");
                     text(&format!("{rot_ic}:"), aj_fonte_rotulo(&rot_ic, 200.0), rf(bd.left + 12.0, ry, rl, ry + 26.0), t_c);
                     let mut ix = cl;
@@ -3468,19 +3501,21 @@ fn ajustes(p: RectF) {
                     for k in visiveis.iter() {
                         let cr_ = rf(ix, ry + 2.0, ix + 24.0, ry + 26.0);
                         let escolhido = *k == cur_i;
-                        let bg = if escolhido {
-                            if inativa { if e { col(1.0, 1.0, 1.0, 0.16) } else { col(0.0, 0.0, 0.0, 0.10) } } else { t_b }
-                        } else if e {
+                        let bg = if e {
                             col(1.0, 1.0, 1.0, if quente(&cr_) { 0.14 } else { 0.08 })
                         } else {
                             col(0.0, 0.0, 0.0, if quente(&cr_) { 0.10 } else { 0.06 })
                         };
                         circle(centro(&cr_), 12.0, bg, true, 0.0);
-                        let cc = if escolhido && !inativa { rgb(255, 255, 255, 1.0) } else { t_c };
+                        let accent = if inativa { t_g } else { t_b };
+                        if escolhido {
+                            circle(centro(&cr_), 11.3, accent, false, 1.6);
+                        }
+                        let cc = if escolhido { accent } else { t_c };
                         if !desenha_sf(PERFIS_ICONES[*k].0, rf(cr_.left + 5.0, cr_.top + 5.0, cr_.right - 5.0, cr_.bottom - 5.0), cc) {
                             text("•", tf("ajCorpoC"), cr_, cc);
                         }
-                        hit(cr_, Acao::Ajuste(1400 + *k as u16));
+                        hit(cr_, Acao::Ajuste(1750 + *k as u16));
                         ix += 30.0;
                     }
                     {
@@ -3488,7 +3523,11 @@ fn ajustes(p: RectF) {
                         let hov_ = quente(&cr_) && !inativa;
                         let bg_ = if e { col(1.0, 1.0, 1.0, if hov_ { 0.16 } else { 0.10 }) } else { col(0.0, 0.0, 0.0, if hov_ { 0.12 } else { 0.08 }) };
                         circle(centro(&cr_), 12.0, bg_, true, 0.0);
-                        text("…", tf("ajCorpoCB"), cr_, if e { rgb(230, 230, 234, 1.0) } else { rgb(70, 70, 74, 1.0) });
+                        let ce = if e { rgb(230, 230, 234, 1.0) } else { rgb(70, 70, 74, 1.0) };
+                        if !desenha_sf("ellipsis", rf(cr_.left + 4.0, cr_.top + 8.0, cr_.right - 4.0, cr_.bottom - 8.0), ce) {
+                            text("…", tf("ajCorpoCB"), cr_, ce);
+                        }
+                        *ICONE_PICKER_ANCORA.get() = cr_;
                         hit(cr_, Acao::Ajuste(1327));
                     }
                     ry += step + 2.0;
@@ -4143,25 +4182,33 @@ fn ajustes(p: RectF) {
             for k in vis.iter() {
                 let cr_ = rf(ix, qy + 1.0, ix + 24.0, qy + 25.0);
                 let escolhido = *k == sh.icone;
-                let bg = if escolhido {
-                    if inativa { if e { col(1.0, 1.0, 1.0, 0.18) } else { col(0.0, 0.0, 0.0, 0.12) } } else { t_b }
-                } else if e {
+                // o escolhido tem o anel do circulo e o simbolo na cor de destaque; o circulo nao enche
+                let bg = if e {
                     col(1.0, 1.0, 1.0, if quente(&cr_) { 0.18 } else { 0.12 })
                 } else {
                     col(0.0, 0.0, 0.0, if quente(&cr_) { 0.14 } else { 0.09 })
                 };
                 circle(centro(&cr_), 12.0, bg, true, 0.0);
-                let cc = if escolhido && !inativa { rgb(255, 255, 255, 1.0) } else if e { rgb(230, 230, 234, 1.0) } else { rgb(70, 70, 74, 1.0) };
+                let accent = if inativa { t_g } else { t_b };
+                if escolhido {
+                    circle(centro(&cr_), 11.3, accent, false, 1.6);
+                }
+                let cc = if escolhido { accent } else if e { rgb(230, 230, 234, 1.0) } else { rgb(70, 70, 74, 1.0) };
                 if !desenha_sf(PERFIS_ICONES[*k].0, rf(cr_.left + 5.0, cr_.top + 5.0, cr_.right - 5.0, cr_.bottom - 5.0), cc) {
                     text("•", tf("ajCorpoC"), cr_, cc);
                 }
-                hit(cr_, Acao::Ajuste(1420 + *k as u16));
+                hit(cr_, Acao::Ajuste(1770 + *k as u16));
                 ix += 27.0;
             }
             {
                 let cr_ = rf(ix, qy + 1.0, ix + 24.0, qy + 25.0);
-                circle(centro(&cr_), 12.0, if e { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.09) }, true, 0.0);
-                text("…", tf("ajCorpoCB"), cr_, if e { rgb(230, 230, 234, 1.0) } else { rgb(70, 70, 74, 1.0) });
+                let hov_ = quente(&cr_) && !inativa;
+                circle(centro(&cr_), 12.0, if e { col(1.0, 1.0, 1.0, if hov_ { 0.18 } else { 0.12 }) } else { col(0.0, 0.0, 0.0, if hov_ { 0.14 } else { 0.09 }) }, true, 0.0);
+                let ce = if e { rgb(230, 230, 234, 1.0) } else { rgb(70, 70, 74, 1.0) };
+                if !desenha_sf("ellipsis", rf(cr_.left + 4.0, cr_.top + 8.0, cr_.right - 4.0, cr_.bottom - 8.0), ce) {
+                    text("…", tf("ajCorpoCB"), cr_, ce);
+                }
+                *ICONE_PICKER_ANCORA.get() = cr_;
                 hit(cr_, Acao::Ajuste(1350));
             }
             qy += 32.0;
@@ -4210,10 +4257,14 @@ fn ajustes(p: RectF) {
                 let hab = on1 && !inativa;
                 fill(bp, if e { col(1.0, 1.0, 1.0, if hab { 0.12 } else { 0.06 }) } else { col(0.0, 0.0, 0.0, if hab { 0.06 } else { 0.035 }) }, 5.5);
                 let rot_p = if sh.fav_modo == 1 && !sh.fav_pasta.is_empty() { sh.fav_pasta.clone() } else { aj_txt("Favorites", "お気に入り") };
-                // pop-up de pasta com o ícone de pasta do pacote do WacOS (folder default.png do tema)
+                // pop-up de pasta: dentro do Safari o icone de pasta e o SF Symbol "folder" (pasta do WacOS);
+                // desabilitado fica cinza, como o controle
                 let bp_cy = (bp.top + bp.bottom) / 2.0;
-                if !desenha_icone_wacos("folder default", rf(bp.left + 7.0, bp_cy - 8.0, bp.left + 23.0, bp_cy + 8.0), if hab { 1.0 } else { 0.45 }) {
-                    icone_pasta(rf(bp.left + 8.0, bp_cy - 6.0, bp.left + 22.0, bp_cy + 6.5), if hab { 1.0 } else { 0.45 });
+                let cor_f = if hab { t_b } else { col(t_g.r, t_g.g, t_g.b, 0.75) };
+                if !simbolo_wacos("folder", rf(bp.left + 6.0, bp_cy - 8.0, bp.left + 22.0, bp_cy + 8.0), cor_f) {
+                    if !desenha_icone_wacos("folder default", rf(bp.left + 7.0, bp_cy - 8.0, bp.left + 23.0, bp_cy + 8.0), if hab { 1.0 } else { 0.45 }) {
+                        icone_pasta(rf(bp.left + 8.0, bp_cy - 6.0, bp.left + 22.0, bp_cy + 6.5), if hab { 1.0 } else { 0.45 });
+                    }
                 }
                 text(&rot_p, aj_fonte_texto(&rot_p, bp.right - bp.left - 56.0), rf(bp.left + 28.0, bp.top, bp.right - 28.0, bp.bottom), if hab { t_c } else { col(t_c.r, t_c.g, t_c.b, 0.45) });
                 let cc_p = if hab { t_c } else { col(t_c.r, t_c.g, t_c.b, 0.45) };
@@ -4239,8 +4290,71 @@ fn ajustes(p: RectF) {
             }
         }
     }
+    // seletor de simbolos do perfil (popover aberto pelo botao "…"): desenhado por cima da folha/editor
+    if *ICONE_PICKER.get() != 0 && a().painel == 4 {
+        desenhar_picker_icones();
+    }
     if !transicao_ativa() && dica_fim() {
         desenhar_dica();
+    }
+}
+
+/// popover com todos os simbolos de perfil, aberto pelo botao "…" (SF Symbol ellipsis) da folha de
+/// criar perfil ou do editor. Grade de 6 colunas; o escolhido tem o anel e o simbolo na cor de destaque.
+fn desenhar_picker_icones() {
+    let sz = size();
+    let e = crate::escuro();
+    let inativa = !a().ativo;
+    let t_b = if inativa { aj_cinza() } else { aj_azul() };
+    // clicar fora fecha o seletor (o hit e registrado antes das celulas, que ficam por cima)
+    hit(rf(0.0, 0.0, sz.width, sz.height), Acao::Ajuste(1790));
+    let anc = *ICONE_PICKER_ANCORA.get();
+    let cols = 6usize;
+    let n = PERFIS_ICONES.len();
+    let rows = n.div_ceil(cols);
+    let cw = 28.0;
+    let pad = 10.0;
+    let w = cols as f32 * cw + pad * 2.0;
+    let h = rows as f32 * cw + pad * 2.0;
+    let x = (anc.right - w).max(10.0).min((sz.width - w - 10.0).max(10.0));
+    let mut y = anc.bottom + 6.0;
+    if y + h > sz.height - 8.0 {
+        y = (anc.top - 6.0 - h).max(36.0);
+    }
+    let p = rf(x, y, x + w, y + h);
+    sombra(p, 10.0, 2.0);
+    fill(p, if e { rgb(52, 52, 54, 1.0) } else { rgb(242, 242, 244, 1.0) }, 10.0);
+    stroke_rect(rf(p.left + 0.5, p.top + 0.5, p.right - 0.5, p.bottom - 0.5), if e { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.14) }, 9.5, 1.0);
+    let alvo = *ICONE_PICKER.get();
+    let sel = if alvo == 1 {
+        PROF_SHEET.get().as_ref().map(|s| s.icone)
+    } else {
+        let perfis = dados::perfis();
+        let i = (*SEL_PERFIL.get()).min(perfis.len().saturating_sub(1));
+        perfis.get(i).map(|nome| perfil_icone_indice(&dados::perfil_meta(nome).icone))
+    };
+    for (idx, (sym, _nome)) in PERFIS_ICONES.iter().enumerate() {
+        let c = idx % cols;
+        let r = idx / cols;
+        let cell = rf(p.left + pad + c as f32 * cw, p.top + pad + r as f32 * cw, p.left + pad + (c as f32 + 1.0) * cw, p.top + pad + (r as f32 + 1.0) * cw);
+        let cr_ = rf(cell.left + 2.0, cell.top + 2.0, cell.right - 2.0, cell.bottom - 2.0);
+        let escolhido = sel == Some(idx);
+        let hov = quente(&cr_);
+        circle(centro(&cr_), 12.0, if e { col(1.0, 1.0, 1.0, if hov { 0.18 } else { 0.12 }) } else { col(0.0, 0.0, 0.0, if hov { 0.14 } else { 0.09 }) }, true, 0.0);
+        if escolhido {
+            circle(centro(&cr_), 11.3, t_b, false, 1.6);
+        }
+        let cc = if escolhido { t_b } else if e { rgb(230, 230, 234, 1.0) } else { rgb(70, 70, 74, 1.0) };
+        let ok = unsafe {
+            match rt().CreateSolidColorBrush(&cc, None) {
+                Ok(br) => comum::simbolo::draw(rt(), sym, rf(cr_.left + 5.0, cr_.top + 5.0, cr_.right - 5.0, cr_.bottom - 5.0), &br),
+                Err(_) => false,
+            }
+        };
+        if !ok {
+            text("•", tf("ajCorpoC"), cr_, cc);
+        }
+        hit(cell, Acao::Ajuste(1800 + idx as u16));
     }
 }
 
@@ -4417,8 +4531,9 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
                 }
             }
         }
-        1400..=1411 => {
-            let idx = (k - 1400) as usize;
+        1750..=1766 => {
+            // simbolos do editor do perfil (atalhos visiveis + atual)
+            let idx = (k - 1750) as usize;
             let perfis = dados::perfis();
             let i = (*SEL_PERFIL.get()).min(perfis.len().saturating_sub(1));
             if let Some(nome) = perfis.get(i) {
@@ -4428,42 +4543,38 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
                     dados::salvar_perfil_meta(nome, &m);
                 }
             }
+            *ICONE_PICKER.get() = 0;
         }
         1327 | 1350 => {
-            // "..." dos simbolos: menu com todos (no editor do perfil ou na folha de criar)
-            let perfis = dados::perfis();
-            let i = (*SEL_PERFIL.get()).min(perfis.len().saturating_sub(1));
-            let nomes = [
-                aj_txt("Personal", "個人用"),
-                aj_txt("School", "学校用"),
-                aj_txt("Work", "仕事用"),
-                aj_txt("Creative", "制作用"),
-                aj_txt("Web", "Web"),
-                aj_txt("Games", "ゲーム"),
-                aj_txt("Night", "夜"),
-                aj_txt("Day", "昼"),
-                aj_txt("Music", "音楽"),
-                aj_txt("Photos", "写真"),
-                aj_txt("Favorites", "お気に入り"),
-                aj_txt("Other", "その他"),
-            ];
-            let sel_ic = if k == 1350 { PROF_SHEET.get().as_ref().map(|s| s.icone) } else { perfis.get(i).map(|n| perfil_icone_indice(&dados::perfil_meta(n).icone)) };
-            let itens: Vec<Item> = nomes.iter().enumerate().map(|(j, n)| Item::new(n.clone(), j as i32 + 1).checked(sel_ic == Some(j))).collect();
-            let id = menu_em(r, &itens);
-            if id > 0 {
-                let j = (id - 1) as usize;
-                if j < PERFIS_ICONES.len() {
-                    if k == 1350 {
+            // botao "…" (SF Symbol ellipsis): abre/fecha o seletor de simbolos (popover com todos eles)
+            let alvo = if k == 1350 { 1u8 } else { 2u8 };
+            let atual = *ICONE_PICKER.get();
+            *ICONE_PICKER.get() = if atual == alvo { 0 } else { alvo };
+        }
+        1790 => *ICONE_PICKER.get() = 0,
+        1800..=1829 => {
+            // celula do seletor de simbolos: aplica no alvo que abriu o seletor e fecha
+            let idx = (k - 1800) as usize;
+            if idx < PERFIS_ICONES.len() {
+                match *ICONE_PICKER.get() {
+                    1 => {
                         if let Some(s) = PROF_SHEET.get().as_mut() {
-                            s.icone = j;
+                            s.icone = idx;
                         }
-                    } else if let Some(nome) = perfis.get(i) {
-                        let mut m = dados::perfil_meta(nome);
-                        m.icone = PERFIS_ICONES[j].0.to_string();
-                        dados::salvar_perfil_meta(nome, &m);
                     }
+                    2 => {
+                        let perfis = dados::perfis();
+                        let i = (*SEL_PERFIL.get()).min(perfis.len().saturating_sub(1));
+                        if let Some(nome) = perfis.get(i) {
+                            let mut m = dados::perfil_meta(nome);
+                            m.icone = PERFIS_ICONES[idx].0.to_string();
+                            dados::salvar_perfil_meta(nome, &m);
+                        }
+                    }
+                    _ => {}
                 }
             }
+            *ICONE_PICKER.get() = 0;
         }
         1328 => {
             let perfis = dados::perfis();
@@ -4554,13 +4665,15 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
                 }
             }
         }
-        1420..=1431 => {
-            let j = (k - 1420) as usize;
+        1770..=1786 => {
+            // simbolos da folha de criar perfil (atalhos visiveis + atual)
+            let j = (k - 1770) as usize;
             if let Some(s) = PROF_SHEET.get().as_mut() {
                 if j < PERFIS_ICONES.len() {
                     s.icone = j;
                 }
             }
+            *ICONE_PICKER.get() = 0;
         }
         1352 => {
             if let Some(s) = PROF_SHEET.get().as_mut() {
@@ -4615,6 +4728,7 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
         }
         1356 => {
             *PROF_SHEET.get() = None;
+            *ICONE_PICKER.get() = 0;
         }
         1357 => {
             // "Criar Perfil": valida o nome, grava o perfil e os dados visuais, seleciona o perfil novo
@@ -4640,6 +4754,7 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
                     criado = Some(real);
                 }
             }
+            *ICONE_PICKER.get() = 0;
             if let Some(real) = criado {
                 let perfis = dados::perfis();
                 *SEL_PERFIL.get() = perfis.iter().position(|p| *p == real).unwrap_or(0);
@@ -6808,8 +6923,11 @@ fn editar_favoritos(p: RectF) {
     for (nome, k) in grupos {
         let cab = rf(x0, y, x0 + w_, y + 30.0);
         if k.is_some() {
-            if !desenha_icone_wacos("folder default", rf(cab.left + 1.0, cab.top + 6.0, cab.left + 19.0, cab.top + 24.0), 1.0) {
-                glifo("\u{E8B7}", "i14", rf(cab.left, cab.top, cab.left + 22.0, cab.bottom), azul());
+            let ic_cab = rf(cab.left + 1.0, cab.top + 6.0, cab.left + 19.0, cab.top + 24.0);
+            if !simbolo_wacos("folder", ic_cab, azul()) {
+                if !desenha_icone_wacos("folder default", ic_cab, 1.0) {
+                    glifo("\u{E8B7}", "i14", rf(cab.left, cab.top, cab.left + 22.0, cab.bottom), azul());
+                }
             }
         } else {
             glifo("\u{E734}", "i14", rf(cab.left, cab.top, cab.left + 22.0, cab.bottom), azul());
