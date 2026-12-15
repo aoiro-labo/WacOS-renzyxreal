@@ -1749,22 +1749,21 @@ fn aj_barra() -> Cor {
     mistura(aj_fundo(), cor_barra_base(), 0.35)
 }
 fn aj_texto() -> Cor {
-    let c = texto_c();
-    if a().ativo { c } else { mistura(c, aj_fundo(), 0.42) }
+    texto_c()
 }
 fn aj_cinza() -> Cor {
-    let c = cinza_c();
-    if a().ativo { c } else { mistura(c, aj_fundo(), 0.28) }
+    cinza_c()
+}
+/// Sem foco, só o título da janela escurece; o conteúdo mantém o texto normal e perde apenas a cor de destaque.
+fn aj_texto_titulo() -> Cor {
+    let c = texto_c();
+    if a().ativo { c } else { mistura(c, aj_fundo(), 0.42) }
 }
 fn aj_azul() -> Cor {
     match comum::ajustes::destaque_rgb() {
         Some((r, g, b)) => col(r, g, b, 1.0),
         None => azul(),
     }
-}
-/// Nos controles sem foco (janela inativa) o destaque vira cinza, como no Safari do Mac.
-fn aj_azul_inativo(e: bool) -> Cor {
-    if e { mistura(aj_fundo(), rgb(255, 255, 255, 1.0), 0.28) } else { rgb(170, 170, 174, 1.0) }
 }
 /// Caixa de desenho de cada símbolo SF na barra de ícones, medida na captura do Safari (janela de 1040):
 /// símbolos largos (AutoFill, Extensões, Sincronizar, Avançado) são mais largos que 28 px, a chave é mais alta
@@ -1796,7 +1795,7 @@ fn ajustes(p: RectF) {
     let topo = rf(p.left, p.top, p.right, p.top + 72.0);
     fill(topo, aj_barra(), 0.0);
     fill(rf(p.left, topo.bottom - 1.0, p.right, topo.bottom), col(0.0, 0.0, 0.0, if e { 0.55 } else { 0.1 }), 0.0);
-    let azul_ = if inativa { aj_azul_inativo(e) } else { aj_azul() };
+    let destaque = aj_azul();
     for (k, (sym, gl, rot, idx)) in PAINEIS.iter().enumerate() {
         let b = rf(x_ini + k as f32 * bw, topo.top + 6.0, x_ini + (k as f32 + 1.0) * bw - 4.0, topo.bottom - 6.0);
         let sel = a().painel == *idx;
@@ -1807,9 +1806,10 @@ fn ajustes(p: RectF) {
         }
         // ícones SF Symbols (barra de ícones dos Ajustes do Safari): selecionado na cor de destaque (cinza sem
         // foco), os demais no cinza claro; glifo de reserva se o SVG faltar
+        // sem foco o item selecionado perde o destaque e fica com a mesma cor dos outros itens da barra
         let c_ic_base = if e { rgb(205, 205, 210, 1.0) } else { rgb(90, 90, 95, 1.0) };
         let c_rot_base = if e { rgb(200, 200, 205, 1.0) } else { rgb(60, 60, 65, 1.0) };
-        let c_ic = if sel { azul_ } else if inativa { mistura(c_ic_base, aj_fundo(), 0.25) } else { c_ic_base };
+        let c_ic = if sel && !inativa { destaque } else { c_ic_base };
         let cx = (b.left + b.right) / 2.0;
         // tamanho óptico medido na captura do Safari (conteúdo do símbolo ≈ 28 px nesta janela de 1040)
         let (iw, ih) = icone_painel(sym);
@@ -1824,7 +1824,7 @@ fn ajustes(p: RectF) {
         if !desenhou {
             glifo(gl, "i16", ic, c_ic);
         }
-        let c_rot = if sel { azul_ } else if inativa { mistura(c_rot_base, aj_fundo(), 0.25) } else { c_rot_base };
+        let c_rot = if sel && !inativa { destaque } else { c_rot_base };
         text(&t(rot), if sel { tf("ajRotulo") } else { tf("ajRotuloN") }, rf(b.left - 4.0, b.top + 32.0, b.right + 4.0, b.bottom - 1.0), c_rot);
         hit(b, Acao::PainelAjustes(*idx));
     }
@@ -1846,7 +1846,7 @@ fn ajustes(p: RectF) {
     let titulo_painel = titulo_ajustes(a().painel);
     let t_c = aj_texto();
     let t_g = aj_cinza();
-    let t_b = aj_azul();
+    let t_b = destaque;
     let caixa = |y: &mut f32, titulo: &str, linhas: &[Linha]| {
         // O título do próprio painel não se repete no conteúdo (como no Safari do Mac); os demais são cabeçalhos
         // de seção alinhados com a coluna dos controles.
@@ -1861,11 +1861,8 @@ fn ajustes(p: RectF) {
             let rad = if tahoe { (b.bottom - b.top) / 2.0 } else { 5.5 };
             if tahoe {
                 // Tahoe (Ajustes do WacOS): botão em cápsula cinza translúcida, sem sombra nem borda
-                let al = if inativa { if e { 0.08 } else { 0.04 } } else if e { 0.12 } else { 0.07 };
+                let al = if e { 0.12 } else { 0.07 };
                 fill(b, if e { col(1.0, 1.0, 1.0, al) } else { col(0.0, 0.0, 0.0, al) }, rad);
-            } else if inativa {
-                let c = if e { aj_azul_inativo(e) } else { rgb(248, 248, 248, 1.0) };
-                fill(b, c, rad);
             } else if e {
                 // botão dos controles do WacOS (janelas/src/controles.rs): cinza 88,88,90 e brilho de 1 px em cima
                 fill(b, rgb(88, 88, 90, 1.0), rad);
@@ -1885,28 +1882,30 @@ fn ajustes(p: RectF) {
             }
             hit(b, Acao::Ajuste(id));
         };
+        let caixa_vazia = |cb: RectF| {
+            // caixa vazia como nos controles do WacOS: translúcida no escuro, branca no claro, aro de 1 pt
+            fill(cb, if e { col(1.0, 1.0, 1.0, 0.12) } else { rgb(255, 255, 255, 1.0) }, 4.5);
+            let aro = if e { col(1.0, 1.0, 1.0, 0.18) } else { col(0.0, 0.0, 0.0, 0.28) };
+            stroke_rect(inflate(cb, -0.5), aro, 4.0, 1.0);
+        };
         let marca = |cb: RectF| {
             // caixa de seleção dos controles do WacOS (janelas/src/controles.rs): 14 pt na origem, ampliada
-            // para os 18 pt do Safari; a cor de destaque vira cinza na janela sem foco
-            fill(cb, azul_, 4.5);
+            // para os 18 pt do Safari. Sem foco o destaque sai: a caixa fica igual à desmarcada, mas o visto fica.
+            if inativa {
+                caixa_vazia(cb);
+            } else {
+                fill(cb, t_b, 4.5);
+            }
             let k_ = (cb.right - cb.left) / 14.0;
             let cy_ = (cb.top + cb.bottom) / 2.0;
+            // no claro sem foco a caixa fica branca, então o visto usa o cinza do texto para continuar visível
+            let visto = if inativa && !e { cinza_c() } else { rgb(255, 255, 255, 1.0) };
             comum::app2d::polyline(
                 &[pt(cb.left + 3.36 * k_, cy_ + 0.28 * k_), pt(cb.left + 6.02 * k_, cy_ + 3.08 * k_), pt(cb.left + 10.78 * k_, cy_ - 3.36 * k_)],
-                rgb(255, 255, 255, 1.0),
+                visto,
                 1.9 * k_,
                 false,
             );
-        };
-        let vazia = |cb: RectF| {
-            // caixa vazia como nos controles do WacOS: translúcida no escuro, branca no claro, aro de 1 pt
-            fill(cb, if e { col(1.0, 1.0, 1.0, 0.12) } else { rgb(255, 255, 255, 1.0) }, 4.5);
-            let aro = if e {
-                col(1.0, 1.0, 1.0, if inativa { 0.12 } else { 0.18 })
-            } else {
-                col(0.0, 0.0, 0.0, if inativa { 0.18 } else { 0.28 })
-            };
-            stroke_rect(inflate(cb, -0.5), aro, 4.0, 1.0);
         };
         for l in linhas {
             let so_bool = l.ctls.len() == 1 && (l.ctls[0].0 == "0" || l.ctls[0].0 == "1");
@@ -1930,7 +1929,7 @@ fn ajustes(p: RectF) {
                 if on {
                     marca(cb);
                 } else {
-                    vazia(cb);
+                    caixa_vazia(cb);
                 }
                 let tx = cb.right + 10.0;
                 text(&l.rot, tf("ajCorpo"), rf(tx, topo_l, ctl_r, topo_l + 26.0), t_c);
@@ -1955,7 +1954,7 @@ fn ajustes(p: RectF) {
                     // campo do URL inicial: no Sequoia/Golden, campo de 5,5 com aro de foco; no Tahoe, cápsula
                     if tahoe {
                         let (fillc, strokec, sw) = if e {
-                            (if inativa { col(1.0, 1.0, 1.0, 0.08) } else { col(0.3, 0.3, 0.32, 0.55) }, if inativa { col(1.0, 1.0, 1.0, 0.12) } else { t_b }, if inativa { 1.0 } else { 2.0 })
+                            (col(0.3, 0.3, 0.32, 0.55), if inativa { col(1.0, 1.0, 1.0, 0.12) } else { t_b }, if inativa { 1.0 } else { 2.0 })
                         } else {
                             (col(0.9, 0.9, 0.92, 0.62), if inativa { col(1.0, 1.0, 1.0, 0.75) } else { t_b }, if inativa { 1.0 } else { 2.0 })
                         };
@@ -1978,8 +1977,7 @@ fn ajustes(p: RectF) {
                     let cy_ = (b.top + b.bottom) / 2.0;
                     let cx_ = ctl_r - 14.0;
                     text(valor, tf("ajCorpoR"), rf(ctl_l, topo_l, cx_ - 10.0, topo_l + 27.0), t_c);
-                    let al = if inativa { 0.07 } else { 0.10 };
-                    circle(pt(cx_, cy_), 10.0, if e { col(1.0, 1.0, 1.0, al) } else { col(0.0, 0.0, 0.0, if inativa { 0.04 } else { 0.06 }) }, true, 0.0);
+                    circle(pt(cx_, cy_), 10.0, if e { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.06) }, true, 0.0);
                     for (dy, sy) in [(-1.8, -4.6), (1.8, 4.6)] {
                         comum::app2d::polyline(&[pt(cx_ - 3.0, cy_ + dy), pt(cx_, cy_ + sy), pt(cx_ + 3.0, cy_ + dy)], t_c, 1.25, false);
                     }
@@ -1989,9 +1987,7 @@ fn ajustes(p: RectF) {
                     // raio 5,5, quadrado de raio 4,0 na cor de destaque e as duas setinhas brancas; sem foco,
                     // o quadrado some e as setinhas ficam cinzas
                     let rad = 5.5;
-                    if inativa {
-                        fill(b, if e { aj_azul_inativo(e) } else { rgb(248, 248, 248, 1.0) }, rad);
-                    } else if !e {
+                    if !e {
                         fill(rf(b.left, b.top + 0.5, b.right, b.bottom + 0.8), col(0.0, 0.0, 0.0, 0.10), rad);
                         fill(b, rgb(255, 255, 255, 1.0), rad);
                         stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), col(0.0, 0.0, 0.0, 0.16), rad, 1.0);
@@ -2053,7 +2049,7 @@ fn ajustes(p: RectF) {
                         if on {
                             marca(cb);
                         } else {
-                            vazia(cb);
+                            caixa_vazia(cb);
                         }
                         hit(cb, Acao::Ajuste(*id));
                         cx += 26.0;
@@ -2896,7 +2892,7 @@ fn corpo() {
         let topo = rf(0.0, 0.0, l.w, TITULO_AJUSTES);
         fill(topo, aj_barra(), 0.0);
         fill(rf(0.0, TITULO_AJUSTES - 0.5, l.w, TITULO_AJUSTES), col(0.0, 0.0, 0.0, if e { 0.45 } else { 0.1 }), 0.0);
-        text(&titulo_ajustes(a().painel), tf("tituloJanela"), rf(0.0, 0.0, l.w, TITULO_AJUSTES), aj_texto());
+        text(&titulo_ajustes(a().painel), tf("tituloJanela"), rf(0.0, 0.0, l.w, TITULO_AJUSTES), aj_texto_titulo());
         semaforos_ajustes(17.0);
         ajustes(rf(0.0, TITULO_AJUSTES, l.w, l.h));
         return;
