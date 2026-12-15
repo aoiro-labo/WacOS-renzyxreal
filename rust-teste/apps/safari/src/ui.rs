@@ -1768,9 +1768,14 @@ fn aj_texto_titulo() -> Cor {
     if a().ativo { c } else { mistura(c, aj_fundo(), 0.42) }
 }
 fn aj_azul() -> Cor {
-    match comum::ajustes::destaque_rgb() {
-        Some((r, g, b)) => col(r, g, b, 1.0),
-        None => azul(),
+    // lê a cor de destaque do ajustes.txt na hora (sem o cache de 2 s): mudar em Ajustes > Aparência
+    // repinta a janela de Ajustes do Safari imediatamente
+    let d = comum::ajustes::setting("destaque", "multicor");
+    const CORES: [(&str, u32); 8] = [("roxo", 0x953D96), ("rosa", 0xF74F9E), ("vermelho", 0xE0383E), ("laranja", 0xF7821B), ("amarelo", 0xFCB827), ("verde", 0x62BA46), ("grafite", 0x8C8C8C), ("lavanda", 0x98A8D9)];
+    if let Some((_, c)) = CORES.iter().find(|(n, _)| *n == d) {
+        col(((c >> 16) & 255) as f32 / 255.0, ((c >> 8) & 255) as f32 / 255.0, (c & 255) as f32 / 255.0, 1.0)
+    } else {
+        azul()
     }
 }
 /// Textos novos da aba Abas: japonês (como no Safari do Mac) ou inglês nos demais idiomas.
@@ -1976,15 +1981,15 @@ fn ajustes(p: RectF) {
     // Formulário em duas colunas como nos Ajustes do Safari do Mac: rótulos à direita na coluna da esquerda,
     // controles (pop-ups largos, botões, caixas de seleção) na coluna da direita.
     let disp = corpo.right - corpo.left;
-    let col_esq = 300.0f32.min((disp - 430.0).max(160.0));
-    let col_dir = (disp - 96.0 - col_esq - 15.0).clamp(260.0, 460.0);
+    let col_esq = 397.0f32.min((disp - 430.0).max(160.0));
+    let col_dir = (disp - 96.0 - col_esq - 15.0).clamp(260.0, 464.0);
     let total = col_esq + 15.0 + col_dir;
     let x_ini = (corpo.left + corpo.right) / 2.0 - total / 2.0;
     let lab_l = x_ini;
     let lab_r = x_ini + col_esq;
     let ctl_l = lab_r + 15.0;
     let ctl_r = ctl_l + col_dir;
-    let mut y = corpo.top + 26.0 - a().rolagem;
+    let mut y = corpo.top + 30.0 - a().rolagem;
     let y_ini = y;
     let titulo_painel = titulo_ajustes(a().painel);
     let t_c = aj_texto();
@@ -2026,7 +2031,7 @@ fn ajustes(p: RectF) {
             *y += 2.0;
         }
         let botao = |b: RectF, rot: &str, id: u16, cheio: bool| {
-            let rad = if vidro { (b.bottom - b.top) / 2.0 } else { 5.5 };
+            let rad = if vidro { (b.bottom - b.top) / 2.0 } else { 6.0 };
             if vidro {
                 // Tahoe (Ajustes do WacOS): botão em cápsula cinza translúcida, sem sombra nem borda
                 let al = if e { 0.12 } else { 0.07 };
@@ -2054,7 +2059,11 @@ fn ajustes(p: RectF) {
             let so_bool = l.ctls.len() == 1 && (l.ctls[0].0 == "0" || l.ctls[0].0 == "1");
             let so_popup = l.ctls.len() == 1 && !so_bool && !l.ctls[0].0.starts_with('!');
             let vazio = l.ctls.is_empty();
-            let h = if so_bool {
+            // os dois pop-ups do alto da aba Abas têm linhas de 34 px (como no Safari 26 do Mac)
+            let pop_alto = l.ctls.len() == 1 && matches!(l.ctls[0].1, 1000 | 1001);
+            let h = if pop_alto {
+                34.0
+            } else if so_bool {
                 if l.sub.is_empty() { 34.0 } else { 54.0 }
             } else if vazio && l.sub.is_empty() {
                 24.0
@@ -2084,22 +2093,26 @@ fn ajustes(p: RectF) {
                 hit(rf(cb.left - 3.0, topo_l, ctl_r, topo_l + h), Acao::Ajuste(*id));
             } else if so_popup {
                 let (valor, id) = &l.ctls[0];
+                let compacto_abas = matches!(*id, 1000 | 1001);
+                let alt_pop = if compacto_abas { 29.0 } else { 27.0 };
                 // rótulo alinhado à direita na coluna da esquerda, com dois-pontos como no Safari do Mac
                 let rot = if l.rot.ends_with(':') || l.rot.ends_with('：') || l.rot.ends_with('…') || l.rot.ends_with("...") { l.rot.clone() } else { format!("{}:", l.rot) };
                 let fonte_rot = aj_fonte_rotulo(&rot, col_esq);
                 if l.sub.is_empty() {
-                    text(&rot, fonte_rot, rf(lab_l, topo_l, lab_r, topo_l + 27.0), t_c);
+                    text(&rot, fonte_rot, rf(lab_l, topo_l, lab_r, topo_l + alt_pop), t_c);
                 } else {
                     text(&rot, fonte_rot, rf(lab_l, topo_l + 1.0, lab_r, topo_l + 23.0), t_c);
                     text(&l.sub, tf("ajPeqR"), rf(lab_l, topo_l + 22.0, lab_r, topo_l + 40.0), t_g);
                 }
-                let larg_ctl = if matches!(*id, 1000 | 1001) {
-                    // pop-ups da aba Abas são compactos (texto + setas), como no Safari 26 do Mac
-                    (text_w(tf("ajCorpo"), valor) + 11.0 + 25.0 + 10.0).clamp(148.0, ctl_r - ctl_l)
+                let larg_ctl = if compacto_abas {
+                    // largura do botão de menu do Safari 26: 162 px ("自動", opções até 5 caracteres) e
+                    // 104 px ("手動"); cresce se o texto do idioma atual não couber
+                    let base = if *id == 1000 { 162.0 } else { 104.0 };
+                    (text_w(tf("ajCorpo"), valor) + 11.0 + 25.0 + 20.0).max(base).min(ctl_r - ctl_l)
                 } else {
                     ctl_r - ctl_l
                 };
-                let b = rf(ctl_l, topo_l, ctl_l + larg_ctl, topo_l + 27.0);
+                let b = rf(ctl_l, topo_l, ctl_l + larg_ctl, topo_l + alt_pop);
                 if *id == 41 {
                     // campo do URL inicial: no Sequoia, campo de 5,5 com aro de foco; no Tahoe/Golden, campo
                     // arredondado translúcido como no Safari 26 (aro na cor de destaque quando ativo)
@@ -2119,9 +2132,9 @@ fn ajustes(p: RectF) {
                         } else {
                             (rgb(255, 255, 255, 1.0), if inativa { rgb(196, 196, 198, 1.0) } else { t_b }, if inativa { 1.0 } else { 2.0 })
                         };
-                        fill(b, fillc, 5.5);
-                        stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), borda, 5.0, bw_);
-                        text(valor, tf("ajCorpo"), rf(b.left + 10.0, b.top, b.right - 10.0, b.bottom), t_c);
+                        fill(b, fillc, 6.0);
+                        stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), borda, 5.5, bw_);
+                        text(valor, tf("ajCorpo"), rf(b.left + 11.0, b.top, b.right - 11.0, b.bottom), t_c);
                     }
                     if !inativa {
                         dica(b, &aj_txt("Homepage address", "ホームページのアドレス"));
@@ -2146,9 +2159,10 @@ fn ajustes(p: RectF) {
                     // pop-up do Sequoia como nos controles do WacOS (janelas/src/controles.rs): corpo de raio
                     // 5,5, quadrado de raio 4,0 na cor de destaque e as duas setinhas brancas; sem foco, o
                     // quadrado some e as setinhas ficam na cor do texto
-                    let rad = 5.5;
+                    let rad = 6.0;
                     if !e {
-                        fill(rf(b.left, b.top + 0.5, b.right, b.bottom + 0.8), col(0.0, 0.0, 0.0, 0.10), rad);
+                        // como no Safari 26 do Sequoia: branco, fio de 1 px cinza-escuro e sombra curta embaixo
+                        fill(rf(b.left, b.top + 1.0, b.right, b.bottom + 1.8), col(0.0, 0.0, 0.0, 0.09), rad);
                         fill(b, rgb(255, 255, 255, 1.0), rad);
                         stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), col(0.0, 0.0, 0.0, 0.16), rad, 1.0);
                     } else {
@@ -2158,12 +2172,13 @@ fn ajustes(p: RectF) {
                         fill(b, if e { col(1.0, 1.0, 1.0, 0.05) } else { col(0.0, 0.0, 0.0, 0.03) }, rad);
                     }
                     let hgt = b.bottom - b.top;
-                    let q = hgt - 6.0;
+                    // quadrado de 21 px (num corpo de 29) com 4 px de folga nas bordas, como na captura do Safari 26
+                    let q = hgt - 8.0;
                     let cy_ = (b.top + b.bottom) / 2.0;
-                    let sq = rf(b.right - 3.0 - q, cy_ - q / 2.0, b.right - 3.0, cy_ + q / 2.0);
-                    text(valor, tf("ajCorpo"), rf(b.left + 9.0, b.top, sq.left - 6.0, b.bottom), t_c);
+                    let sq = rf(b.right - 4.0 - q, cy_ - q / 2.0, b.right - 4.0, cy_ + q / 2.0);
+                    text(valor, tf("ajCorpo"), rf(b.left + 11.0, b.top, sq.left - 6.0, b.bottom), t_c);
                     if !inativa {
-                        fill(sq, t_b, 4.0);
+                        fill(sq, t_b, 5.0);
                     }
                     let (mx, w_, gap, hh) = ((sq.left + sq.right) / 2.0, q * 0.2, q * 0.1, q * 0.13);
                     let seta = if inativa { t_c } else { rgb(255, 255, 255, 1.0) };
@@ -2287,9 +2302,9 @@ fn ajustes(p: RectF) {
                 let r = t("Tab layout");
                 if r.ends_with(':') || r.ends_with('：') || r.ends_with('…') || r.ends_with("...") { r } else { format!("{r}:") }
             };
-            let (tw, th, gap) = (104.0f32, 70.0f32, 38.0f32);
+            let (tw, th, gap) = (96.0f32, 68.0f32, 24.0f32);
             let tx0 = ctl_l;
-            let ty = y + 2.0;
+            let ty = y + 6.0;
             text(&rot, tf("ajCorpoR"), rf(lab_l, ty, lab_r, ty + th), t_c);
             let compacto = aj.layout == "compacto";
             let cor_anel = if inativa { t_g } else { t_b };
@@ -2353,7 +2368,7 @@ fn ajustes(p: RectF) {
                 };
                 dica(area, &dica_txt);
             }
-            y = ty + th + 7.0 + 20.0 + 10.0;
+            y = ty + th + 7.0 + 20.0 + 8.0;
             // "タブバーにカラーを表示" aparece no Tahoe/Golden (no Safari 26 do Sequoia atual não existe)
             if vidro {
                 caixa(
@@ -2373,8 +2388,9 @@ fn ajustes(p: RectF) {
                     ],
                 );
             }
-            // Navegação: rótulo na coluna da esquerda alinhado à primeira linha; três caixas e as quatro
-            // linhas de ajuda dos atalhos do Mac, alinhadas à direita (como no Safari 26 do Mac)
+            // Navegação: o grupo fica 13 px mais perto da caixa de cima (linhas de 29 px, como no Safari 26);
+            // rótulo na coluna da esquerda alinhado à primeira linha, caixas na coluna dos controles
+            y -= 13.0;
             let nav_lbl = aj_txt("Navigation", "ナビゲーション");
             text(&format!("{nav_lbl}:"), tf("ajCorpoR"), rf(lab_l, y, lab_r, y + 27.0), t_c);
             let navs = [
@@ -2383,17 +2399,17 @@ fn ajustes(p: RectF) {
                 (aj_txt("Use ⌘‐1 to ⌘‐9 to switch tabs", "⌘＋1から⌘＋9でタブを切り替える"), b(aj.cmd_numero_abas), 905),
             ];
             for (rot_n, valor, id) in &navs {
-                let cb = rf(ctl_l, y + 5.0, ctl_l + 18.0, y + 23.0);
+                let cb = rf(ctl_l, y + 3.0, ctl_l + 18.0, y + 21.0);
                 if *valor == "1" {
                     marca(cb);
                 } else {
                     caixa_vazia(cb);
                 }
-                text(rot_n, aj_fonte_texto(rot_n, ctl_r - cb.right - 14.0), rf(cb.right + 10.0, y, ctl_r, y + 27.0), t_c);
-                hit(rf(cb.left - 3.0, y, ctl_r, y + 34.0), Acao::Ajuste(*id));
-                y += 34.0;
+                text(rot_n, aj_fonte_texto(rot_n, ctl_r - cb.right - 14.0), rf(cb.right + 10.0, y, ctl_r, y + 29.0), t_c);
+                hit(rf(cb.left - 3.0, y, ctl_r, y + 29.0), Acao::Ajuste(*id));
+                y += 29.0;
             }
-            y += 3.0;
+            y += 2.0;
             // Cada linha tem o atalho com dois-pontos alinhado à direita na coluna dos rótulos (o mesmo
             // alinhamento dos rótulos com dois-pontos) e a descrição começando na coluna dos controles.
             let ajuda_atalhos = [
@@ -2409,7 +2425,7 @@ fn ajustes(p: RectF) {
                 text(desc, tf("ajCorpo"), rf(ctl_l, y, ctl_r, y + 20.0), t_c);
                 y += 21.0;
             }
-            y += 16.0;
+            y += 8.0;
         }
         2 => {
             caixa(&mut y, &t("Search"), &[ln(t("Search engine"), dados::nome_motor(&aj.motor).to_string(), 0), ln(t("Show suggestions while typing"), b(aj.sugestoes), 14)]);
@@ -2580,20 +2596,20 @@ fn ajustes(p: RectF) {
     pop_clip();
     // Botão "?" de ajuda no canto inferior direito, como no Safari 26 do Mac
     let sz = size();
-    let ajuda = rf(sz.width - 46.0, sz.height - 46.0, sz.width - 16.0, sz.height - 16.0);
+    // (na captura do Safari 26: círculo de 28 px com centro a 39 px da direita e 38 px de baixo)
+    let ajuda = rf(sz.width - 53.0, sz.height - 52.0, sz.width - 25.0, sz.height - 24.0);
     let hov_aj = quente(&ajuda) && !inativa;
     if !e {
-        fill(rf(ajuda.left, ajuda.top + 1.0, ajuda.right, ajuda.bottom + 1.5), col(0.0, 0.0, 0.0, 0.10), 15.5);
-        fill(ajuda, rgb(255, 255, 255, if hov_aj { 1.0 } else { 0.94 }), 15.5);
-        stroke_rect(rf(ajuda.left + 0.5, ajuda.top + 0.5, ajuda.right - 0.5, ajuda.bottom - 0.5), col(0.0, 0.0, 0.0, 0.12), 15.0, 0.5);
+        fill(rf(ajuda.left, ajuda.top + 1.0, ajuda.right, ajuda.bottom + 1.6), col(0.0, 0.0, 0.0, 0.09), 14.0);
+        fill(ajuda, rgb(255, 255, 255, if hov_aj { 1.0 } else { 0.96 }), 14.0);
     } else {
-        circle(centro(&ajuda), 15.5, if hov_aj { col(1.0, 1.0, 1.0, 0.20) } else { col(1.0, 1.0, 1.0, 0.12) }, true, 0.0);
+        circle(centro(&ajuda), 14.0, if hov_aj { col(1.0, 1.0, 1.0, 0.20) } else { col(1.0, 1.0, 1.0, 0.12) }, true, 0.0);
     }
     text("?", tf("ajAjuda"), ajuda, if e { rgb(235, 235, 238, 1.0) } else { rgb(90, 90, 94, 1.0) });
     hit(ajuda, Acao::AjudaAjustes);
     dica(ajuda, &aj_txt("Help", "ヘルプ"));
     // A janela de Ajustes cresce/encolhe para caber no painel atual (como no Safari do Mac)
-    crate::ajustar_altura_ajustes(26.0 + (y - y_ini) + 16.0);
+    crate::ajustar_altura_ajustes(30.0 + (y - y_ini) + 16.0);
     if dica_fim() {
         desenhar_dica();
     }

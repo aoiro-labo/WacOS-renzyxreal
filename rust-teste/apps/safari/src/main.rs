@@ -1398,23 +1398,25 @@ pub fn trocar_grupo(k: usize) {
 }
 
 /// o último tema aplicado (visual, grafite, escuro)
-static TEMA_VISTO: Global<(Tema, bool, bool)> = Global::new((Tema::Sequoia, false, false));
+static TEMA_VISTO: Global<(Tema, bool, bool, String)> = Global::new((Tema::Sequoia, false, false, String::new()));
 /// troca o visual na hora quando o WacOS muda de tema (os Ajustes nem sempre avisam as janelas)
 fn conferir_tema() {
-    let agora = (tema_atual(), semaforo::grafite(), escuro());
-    let antes = *TEMA_VISTO.get();
+    // a cor de destaque (Ajustes > Aparência) também entra: mudar só o destaque repinta a janela na hora
+    let agora = (tema_atual(), semaforo::grafite(), escuro(), comum::ajustes::setting("destaque", "multicor"));
+    let antes = TEMA_VISTO.get().clone();
     if agora == antes {
         return;
     }
+    let (tema_agora, escuro_agora) = (agora.0, agora.2);
     *TEMA_VISTO.get() = agora;
-    a().tema = agora.0;
-    if agora.2 != antes.2 {
+    a().tema = tema_agora;
+    if escuro_agora != antes.2 {
         // claro/escuro: a moldura do Windows e as páginas (prefers-color-scheme)
         unsafe {
-            let d = BOOL::from(agora.2);
+            let d = BOOL::from(escuro_agora);
             let _ = DwmSetWindowAttribute(a().hwnd, DWMWINDOWATTRIBUTE(20), &d as *const _ as _, 4);
         }
-        web::esquema_de_cor(agora.2);
+        web::esquema_de_cor(escuro_agora);
         a().bitmaps.clear();
     }
     aplicar_cantos();
@@ -2150,7 +2152,7 @@ fn criar_janela() -> Option<HWND> {
         let (ww, hh) = if app2d::modo_foto() {
             (arg_valor("--largura").and_then(|v| v.parse::<f32>().ok()).unwrap_or(1108.0), arg_valor("--altura").and_then(|v| v.parse::<f32>().ok()).unwrap_or(690.0))
         } else if a().ajustes_janela {
-            (1040.0f32.min((wk.right - wk.left) as f32 / k - 60.0), 600.0f32.min((wk.bottom - wk.top) as f32 / k - 40.0))
+            (1128.0f32.min((wk.right - wk.left) as f32 / k - 60.0), 600.0f32.min((wk.bottom - wk.top) as f32 / k - 40.0))
         } else {
             (1180.0f32.min((wk.right - wk.left) as f32 / k - 60.0), 800.0f32.min((wk.bottom - wk.top) as f32 / k - 40.0))
         };
@@ -3004,7 +3006,7 @@ fn main() {
     app2d::show(h, SW_SHOWNORMAL);
     // o tema do WacOS (visual, cor de destaque, claro/escuro) muda com a janela aberta: confere a cada segundo
     if !app2d::modo_foto() {
-        *TEMA_VISTO.get() = (a().tema, semaforo::grafite(), escuro());
+        *TEMA_VISTO.get() = (a().tema, semaforo::grafite(), escuro(), comum::ajustes::setting("destaque", "multicor"));
         unsafe {
             SetTimer(h, 10, 1000, None);
         }
