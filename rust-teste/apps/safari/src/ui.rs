@@ -4176,14 +4176,24 @@ fn ajustes(p: RectF) {
             qy += 30.0;
             // Favoritos: criar nova pasta (radio) ou usar pasta existente (radio + pop-up)
             {
+                let rot0 = aj_txt("Create a new bookmarks folder", "新規ブックマークフォルダを作成");
+                let rot1 = aj_txt("Use an existing folder:", "既存のフォルダを使用:");
+                // os dois rotulos do mesmo grupo usam SEMPRE a mesma fonte (a que couber nos dois textos),
+                // para um nao ficar menor que o outro quando o texto e mais longo
+                let rot_x = field_l + 22.0;
+                let rot_r = field_r + 32.0;
+                let f_radio = if text_w(tf("ajCorpo"), &rot0) >= text_w(tf("ajCorpo"), &rot1) {
+                    aj_fonte_texto(&rot0, rot_r - rot_x)
+                } else {
+                    aj_fonte_texto(&rot1, rot_r - rot_x)
+                };
                 let c_r = rf(field_l, qy + 2.0, field_l + 16.0, qy + 18.0);
                 let on0 = sh.fav_modo == 0;
                 circle(centro(&c_r), 7.0, if on0 { if inativa { t_g } else { t_b } } else { if e { col(1.0, 1.0, 1.0, 0.25) } else { col(0.0, 0.0, 0.0, 0.28) } }, on0, 1.2);
                 if on0 {
                     circle(centro(&c_r), 3.0, if e && inativa { rgb(60, 60, 63, 1.0) } else { rgb(255, 255, 255, 1.0) }, true, 0.0);
                 }
-                let rot0 = aj_txt("Create a new bookmarks folder", "新規ブックマークフォルダを作成");
-                text(&rot0, aj_fonte_texto(&rot0, field_r - field_l - 24.0), rf(field_l + 24.0, qy, field_r + 40.0, qy + 20.0), t_c);
+                text(&rot0, f_radio, rf(rot_x, qy, rot_r, qy + 20.0), t_c);
                 hit(rf(field_l - 2.0, qy, field_r + 40.0, qy + 20.0), Acao::Ajuste(1352));
                 qy += 22.0;
                 let on1 = sh.fav_modo == 1;
@@ -4192,8 +4202,7 @@ fn ajustes(p: RectF) {
                 if on1 {
                     circle(centro(&c_r), 3.0, if e && inativa { rgb(60, 60, 63, 1.0) } else { rgb(255, 255, 255, 1.0) }, true, 0.0);
                 }
-                let rot1 = aj_txt("Use an existing folder:", "既存のフォルダを使用:");
-                text(&rot1, aj_fonte_texto(&rot1, field_r - field_l - 24.0), rf(field_l + 24.0, qy, field_r + 40.0, qy + 20.0), t_c);
+                text(&rot1, f_radio, rf(rot_x, qy, rot_r, qy + 20.0), t_c);
                 hit(rf(field_l - 2.0, qy, field_r + 40.0, qy + 20.0), Acao::Ajuste(1353));
                 qy += 20.0;
                 // pop-up da pasta existente (desabilitado quando "criar nova pasta" esta escolhido)
