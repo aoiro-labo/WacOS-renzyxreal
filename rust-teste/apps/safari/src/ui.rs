@@ -3317,9 +3317,10 @@ fn ajustes(p: RectF) {
                 };
                 let c_ic = col(t_g.r, t_g.g, t_g.b, 0.82);
                 let iy = y + 4.0;
-                desenha_sf("person.fill", rf(cx - 44.0, iy, cx - 18.0, iy + 26.0), c_ic);
-                desenha_sf("lanyardcard.fill", rf(cx - 9.0, iy + 2.0, cx + 9.0, iy + 25.0), c_ic);
-                desenha_sf("graduationcap.fill", rf(cx + 17.0, iy + 2.0, cx + 45.0, iy + 24.0), c_ic);
+                // os três com a mesma altura visual (24 px) e centros alinhados, como no Safari do Mac
+                desenha_sf("person.fill", rf(cx - 43.0, iy, cx - 19.0, iy + 24.0), c_ic);
+                desenha_sf("lanyardcard.fill", rf(cx - 9.0, iy, cx + 9.0, iy + 24.0), c_ic);
+                desenha_sf("graduationcap.fill", rf(cx + 17.0, iy, cx + 47.0, iy + 24.0), c_ic);
                 y = iy + 46.0;
                 let largura = (corpo.right - corpo.left - 140.0).min(540.0);
                 let xl = cx - largura / 2.0;
