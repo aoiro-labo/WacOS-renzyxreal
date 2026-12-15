@@ -3235,8 +3235,8 @@ fn ajustes(p: RectF) {
                 let c_ic = col(t_g.r, t_g.g, t_g.b, 0.82);
                 let iy = y + 4.0;
                 desenha_sf("person.fill", rf(cx - 44.0, iy, cx - 18.0, iy + 26.0), c_ic);
-                desenha_sf("person.crop.circle", rf(cx - 9.0, iy + 3.0, cx + 9.0, iy + 23.0), c_ic);
-                desenha_sf("briefcase.fill", rf(cx + 20.0, iy + 2.0, cx + 44.0, iy + 24.0), c_ic);
+                desenha_sf("lanyardcard.fill", rf(cx - 9.0, iy + 2.0, cx + 9.0, iy + 25.0), c_ic);
+                desenha_sf("graduationcap.fill", rf(cx + 17.0, iy + 2.0, cx + 45.0, iy + 24.0), c_ic);
                 y = iy + 46.0;
                 let largura = (corpo.right - corpo.left - 140.0).min(540.0);
                 let xl = cx - largura / 2.0;
@@ -4958,24 +4958,30 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
             }
         }
         41 => {
-            let atual = aj.homepage.clone();
-            let tem_pagina = !a().cur().inicio && !a().cur().url.is_empty();
-            let id = menu_em(r, &[Item::new(t("Set to Current Page"), 1).disabled(!tem_pagina), Item::new(t("Edit…"), 2), Item::new(t("Remove"), 3).disabled(atual.is_empty())]);
-            match id {
-                1 => a().ajustes.homepage = a().cur().url.clone(),
-                2 => {
-                    field_open(rf(r.left - 180.0, r.top, r.right, r.bottom), &atual, 13.0, false, |texto, tecla| {
-                        if tecla == 0x0D {
-                            let u = dados::para_url(&texto, &a().ajustes.motor);
-                            a().ajustes.homepage = u;
-                            dados::salvar_ajustes(&a().ajustes);
-                        }
-                        crate::invalidar();
-                    });
+            // "ホームページ" (General): campo de texto editavel direto, como no Safari do Mac. Clicar abre o
+            // EDIT do Windows por cima do campo com o endereco atual selecionado; Enter normaliza e grava
+            // (vazio = "未設定"), Esc/clicar fora cancela.
+            let atual = a().ajustes.homepage.clone();
+            let fundo = aj_fundo();
+            let c = if crate::escuro() { mistura(fundo, rgb(255, 255, 255, 1.0), 0.17) } else { mistura(fundo, rgb(255, 255, 255, 1.0), 0.85) };
+            definir_cor_campo(c);
+            field_open(rf(r.left + 7.0, r.top + 1.5, r.right - 7.0, r.bottom - 1.5), &atual, 13.0, false, |texto, tecla| {
+                if tecla == 0x0D {
+                    let s = texto.trim().to_string();
+                    let u = if s.is_empty() {
+                        String::new()
+                    } else if s.contains("://") || s.starts_with("about:") || s.starts_with("file:") {
+                        s
+                    } else if s.contains(' ') {
+                        dados::para_url(&s, &a().ajustes.motor)
+                    } else {
+                        format!("https://{s}")
+                    };
+                    a().ajustes.homepage = u;
+                    dados::salvar_ajustes(&a().ajustes);
                 }
-                3 => a().ajustes.homepage.clear(),
-                _ => {}
-            }
+                crate::invalidar();
+            });
         }
         600..=699 => {
             if let Some(x) = a().extensoes.get((k - 600) as usize).cloned() {
@@ -5505,6 +5511,10 @@ fn corpo() {
 }
 
 /// WM_CTLCOLOREDIT: o campo de texto (endereço ou busca na página) com o fundo do campo desenhado
+/// cor de fundo do EDIT do Windows usado pelos campos editaveis (ex.: nome do perfil, homepage)
+pub fn definir_cor_campo(c: Cor) {
+    *COR_CAMPO.get() = c;
+}
 pub fn cor_campo(dc: HDC) -> LRESULT {
     let c = *COR_CAMPO.get();
     let priv_ = a().privado && a().busca.is_none();
