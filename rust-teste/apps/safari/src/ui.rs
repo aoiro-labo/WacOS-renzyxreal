@@ -2684,16 +2684,35 @@ fn ajustes(p: RectF) {
     let golden = a().tema == Tema::Golden;
     *DICA_CAND.get() = None;
     fill(p, aj_fundo(), 0.0);
-    // as abas no alto (barra de ícones da janela de Ajustes do Safari)
+    // as abas no alto (barra de ícones da janela de Ajustes do Safari).
+    // Cada categoria tem largura própria conforme o texto (como nas capturas do Safari do usuário): a
+    // pílula clara do item escolhido fica mais comprida em rótulos mais longos ("パスワード" < "セキュリティ").
     let n = PAINEIS.len() as f32;
-    let bw = ((p.right - p.left - 16.0) / n).clamp(48.0, 66.0);
-    let x_ini = (p.left + p.right) / 2.0 - n * bw / 2.0;
     let topo = rf(p.left, p.top, p.right, p.top + BARRA_AJUSTES);
     fill(topo, aj_barra(), 0.0);
     fill(rf(p.left, topo.bottom - 1.0, p.right, topo.bottom), col(0.0, 0.0, 0.0, if e { 0.55 } else { 0.1 }), 0.0);
     let destaque = aj_azul();
+    let rot_larg = |rot: &str| -> f32 {
+        let label = t(rot);
+        text_w(tf("ajRotulo"), &label).max(text_w(tf("ajRotuloN"), &label))
+    };
+    let mut largs: Vec<f32> = PAINEIS.iter().map(|(_, _, rot, _)| (rot_larg(rot) + 24.0).max(48.0)).collect();
+    let disponivel = (p.right - p.left - 16.0).max(320.0);
+    let soma: f32 = largs.iter().sum();
+    let gap = ((disponivel - soma) / (n - 1.0)).clamp(2.0, 10.0);
+    if soma + gap * (n - 1.0) > disponivel {
+        let k = ((disponivel - gap * (n - 1.0)) / soma).max(0.3);
+        for w_ in largs.iter_mut() {
+            *w_ *= k;
+        }
+    }
+    let soma2: f32 = largs.iter().sum();
+    let grupo = soma2 + gap * (n - 1.0);
+    let mut ix = (p.left + p.right) / 2.0 - grupo / 2.0;
     for (k, (sym, gl, rot, idx)) in PAINEIS.iter().enumerate() {
-        let b = rf(x_ini + k as f32 * bw, topo.top, x_ini + (k as f32 + 1.0) * bw - 2.0, topo.bottom - 2.0);
+        let larg = largs[k];
+        let b = rf(ix, topo.top, ix + larg, topo.bottom - 2.0);
+        ix += larg + gap;
         let sel = a().painel == *idx;
         if sel {
             // no Tahoe o item escolhido fica numa pílula de vidro branca (claro) ou clara translúcida (escuro)
