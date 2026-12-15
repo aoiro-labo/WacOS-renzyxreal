@@ -442,6 +442,14 @@ pub struct Ajustes {
     /// janelas e abas novas abrem com: inicio (Página Inicial) | vazia | home (a página inicial escolhida)
     pub abrir_aba: String,
     pub homepage: String,
+    /// Abas (como nos Ajustes do Safari do Mac): abrir páginas em abas em vez de janelas, fechar abas
+    /// automaticamente, mostrar sempre o título do site na aba e os atalhos de navegação com ⌘
+    pub paginas_em_abas: String,
+    pub fechar_abas: String,
+    pub titulo_na_aba: bool,
+    pub cmd_click_nova_aba: bool,
+    pub selecionar_nova_aba: bool,
+    pub cmd_numero_abas: bool,
 }
 impl Default for Ajustes {
     fn default() -> Self {
@@ -479,6 +487,12 @@ impl Default for Ajustes {
             inicial_favoritos: true,
             abrir_aba: "inicio".into(),
             homepage: String::new(),
+            paginas_em_abas: "auto".into(),
+            fechar_abas: "manual".into(),
+            titulo_na_aba: false,
+            cmd_click_nova_aba: true,
+            selecionar_nova_aba: false,
+            cmd_numero_abas: true,
         }
     }
 }
@@ -521,6 +535,12 @@ pub fn ajustes() -> Ajustes {
             "inicial_favoritos" => a.inicial_favoritos = b,
             "abrir_aba" => a.abrir_aba = v.trim().into(),
             "homepage" => a.homepage = v.trim().into(),
+            "paginas_em_abas" => a.paginas_em_abas = v.trim().into(),
+            "fechar_abas" => a.fechar_abas = v.trim().into(),
+            "titulo_na_aba" => a.titulo_na_aba = b,
+            "cmd_click_nova_aba" => a.cmd_click_nova_aba = b,
+            "selecionar_nova_aba" => a.selecionar_nova_aba = b,
+            "cmd_numero_abas" => a.cmd_numero_abas = b,
             _ => {}
         }
     }
@@ -564,6 +584,12 @@ pub fn salvar_ajustes(a: &Ajustes) {
             format!("inicial_favoritos={}", b(a.inicial_favoritos)),
             format!("abrir_aba={}", a.abrir_aba),
             format!("homepage={}", limpa(&a.homepage)),
+            format!("paginas_em_abas={}", a.paginas_em_abas),
+            format!("fechar_abas={}", a.fechar_abas),
+            format!("titulo_na_aba={}", b(a.titulo_na_aba)),
+            format!("cmd_click_nova_aba={}", b(a.cmd_click_nova_aba)),
+            format!("selecionar_nova_aba={}", b(a.selecionar_nova_aba)),
+            format!("cmd_numero_abas={}", b(a.cmd_numero_abas)),
         ],
     );
 }

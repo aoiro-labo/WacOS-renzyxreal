@@ -265,10 +265,12 @@ pub fn fontes() {
     let wrap = fmt_full(13.0, DWRITE_FONT_WEIGHT_NORMAL, L, true, None);
     let wrapc = fmt_full(12.0, DWRITE_FONT_WEIGHT_NORMAL, C, true, None);
     let aj_wrap = fmt_full(12.0, DWRITE_FONT_WEIGHT_NORMAL, L, true, None);
+    let aj_dica = fmt_full(13.0, DWRITE_FONT_WEIGHT_NORMAL, L, true, None);
     unsafe {
         let _ = wrap.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
         let _ = wrapc.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
         let _ = aj_wrap.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+        let _ = aj_dica.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
     }
     let n = DWRITE_FONT_WEIGHT_NORMAL;
     let m = DWRITE_FONT_WEIGHT_MEDIUM;
@@ -297,11 +299,16 @@ pub fn fontes() {
         ("ajCorpoC", f(15.0, n, C, None)),
         ("ajCorpoCB", f(15.0, sb, C, None)),
         ("ajCorpoR", f(15.0, n, T, None)),
+        ("ajCorpoML", f(14.0, n, L, None)),
+        ("ajCorpoNL", f(13.0, n, L, None)),
         ("ajCorpoMR", f(14.0, n, T, None)),
         ("ajCorpoNR", f(13.0, n, T, None)),
         ("ajPeqL", f(12.0, n, L, None)),
         ("ajPeqR", f(12.0, n, T, None)),
+        ("ajPeq13R", f(13.0, n, T, None)),
         ("ajWrap", aj_wrap),
+        ("ajDica", aj_dica),
+        ("ajAjuda", f(17.0, m, C, None)),
         ("ajRotulo", f(12.5, sb, C, None)),
         ("ajRotuloN", f(12.5, n, C, None)),
         ("rotuloAjuste", f(11.0, sb, C, None)),
@@ -1766,6 +1773,130 @@ fn aj_azul() -> Cor {
         None => azul(),
     }
 }
+/// Textos novos da aba Abas: japonês (como no Safari do Mac) ou inglês nos demais idiomas.
+fn aj_ja() -> bool {
+    comum::idioma::current() == comum::idioma::JA
+}
+fn aj_txt(en: &str, jp: &str) -> String {
+    if aj_ja() { jp.to_string() } else { en.to_string() }
+}
+/// Fonte do rótulo da coluna da esquerda: diminui um pouco quando a frase não cabe na coluna (sem reticências).
+fn aj_fonte_rotulo(rot: &str, col_esq: f32) -> &'static IDWriteTextFormat {
+    let w = text_w(tf("ajCorpoR"), rot);
+    if w <= col_esq - 4.0 {
+        tf("ajCorpoR")
+    } else if w * 14.0 / 15.0 <= col_esq - 4.0 {
+        tf("ajCorpoMR")
+    } else if w * 13.0 / 15.0 <= col_esq - 4.0 {
+        tf("ajCorpoNR")
+    } else if w * 12.0 / 15.0 <= col_esq - 4.0 {
+        tf("ajPeqR")
+    } else {
+        tf("peqR")
+    }
+}
+/// Fonte de um texto de caixa (à esquerda): diminui um pouco quando não cabe na largura disponível.
+fn aj_fonte_texto(rot: &str, largura: f32) -> &'static IDWriteTextFormat {
+    let w = text_w(tf("ajCorpo"), rot);
+    if w <= largura {
+        tf("ajCorpo")
+    } else if w * 14.0 / 15.0 <= largura {
+        tf("ajCorpoML")
+    } else if w * 13.0 / 15.0 <= largura {
+        tf("ajCorpoNL")
+    } else if w * 12.0 / 15.0 <= largura {
+        tf("ajPeqL")
+    } else {
+        tf("peq")
+    }
+}
+
+// ------------------------------------------------------------------ dicas (tooltips) dos Ajustes
+static DICA_CAND: Global<Option<(String, RectF)>> = Global::new(None);
+static DICA_ESTADO: Global<Option<(String, RectF, u32, bool)>> = Global::new(None);
+
+/// Registra um texto de dica para a área `r` enquanto o ponteiro estiver nela.
+fn dica(r: RectF, texto: &str) {
+    let (mx, my) = a().mouse;
+    if mx >= 0.0 && in_rect(&r, mx, my) {
+        *DICA_CAND.get() = Some((texto.to_string(), r));
+    }
+}
+/// Fecha a lista de dicas do quadro: a mesma área sob o ponteiro por 900 ms vira dica visível.
+fn dica_fim() -> bool {
+    let cand = (*DICA_CAND.get()).clone();
+    let agora = unsafe { comum::windows::Win32::System::SystemInformation::GetTickCount() };
+    let estado = DICA_ESTADO.get();
+    if app2d::modo_foto() {
+        *estado = cand.as_ref().map(|(t, r)| (t.clone(), *r, agora, true));
+        return cand.is_some();
+    }
+    match cand {
+        Some((txt, area)) => {
+            let mesmo = matches!(estado.as_ref(), Some((t, _, _, _)) if *t == txt);
+            if !mesmo {
+                *estado = Some((txt, area, agora, false));
+                unsafe {
+                    let _ = comum::windows::Win32::UI::WindowsAndMessaging::SetTimer(a().hwnd, 11, 900, None);
+                }
+            }
+            match estado.as_mut() {
+                Some((_, _, inicio, mostrando)) => {
+                    if !*mostrando && agora.wrapping_sub(*inicio) >= 900 {
+                        *mostrando = true;
+                    }
+                    *mostrando
+                }
+                None => false,
+            }
+        }
+        None => {
+            *estado = None;
+            false
+        }
+    }
+}
+/// Desenha a dica ao lado direito da área (ou à esquerda, se não couber), com quebra em até 320 px de texto.
+fn desenhar_dica() {
+    let estado = DICA_ESTADO.get();
+    let Some((txt, area, _, true)) = estado.as_ref() else { return };
+    let (txt, area) = (txt.clone(), *area);
+    let e = crate::escuro();
+    let f = tf("ajDica");
+    let tw = text_w(f, &txt);
+    // a dica do layout compacto quebra depois de "スマ" como no Safari do Mac
+    let inner = if txt.starts_with("ツールバーにタブを表示します。選択中のタブがスマ") {
+        (text_w(f, "ツールバーにタブを表示します。選択中のタブがスマ") + 2.5).min(340.0)
+    } else {
+        tw.min(326.0).max(40.0)
+    };
+    let w = inner + 20.0;
+    let linhas = (tw / inner).ceil().max(1.0);
+    let h = linhas * 17.0 + 12.0;
+    let sz = size();
+    let mut x = area.right + 6.0;
+    if x + w > sz.width - 8.0 {
+        // empurra para a esquerda, mas ainda à direita da área (como no Safari do Mac)
+        let encaixa = sz.width - 8.0 - w;
+        if encaixa >= area.left + 20.0 {
+            x = encaixa;
+        } else {
+            let esq = area.left - w - 6.0;
+            x = if esq >= 8.0 { esq } else { (area.left + area.right) / 2.0 - w / 2.0 };
+        }
+    }
+    let x = x.min(sz.width - w - 8.0).max(8.0);
+    let y = (area.top + 22.0).min(sz.height - h - 8.0).max(8.0);
+    let r = rf(x, y, x + w, y + h);
+    let rad = 6.0;
+    for k in (1..=2).rev() {
+        let k = k as f32;
+        fill(rf(r.left, r.top + k * 0.8, r.right, r.bottom + k * 1.4), if e { col(0.0, 0.0, 0.0, 0.16) } else { col(0.0, 0.0, 0.0, 0.10) }, rad + k * 0.5);
+    }
+    fill(r, if e { rgb(58, 58, 62, 1.0) } else { rgb(236, 236, 238, 1.0) }, rad);
+    stroke_rect(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), if e { col(1.0, 1.0, 1.0, 0.14) } else { col(0.0, 0.0, 0.0, 0.14) }, rad - 0.5, 0.5);
+    text(&txt, f, rf(r.left + 10.0, r.top + 6.0, r.right - 10.0, r.bottom - 6.0), if e { rgb(240, 240, 242, 1.0) } else { rgb(38, 38, 40, 1.0) });
+}
 /// Caixa de desenho de cada símbolo SF na barra de ícones, medida na captura do Safari (janela de 1040):
 /// símbolos largos (AutoFill, Extensões, Sincronizar, Avançado) são mais largos que 28 px, a chave é mais alta
 /// e o cadeado é menor; o centro de todos fica na mesma linha.
@@ -1787,7 +1918,9 @@ fn icone_painel(sym: &str) -> (f32, f32) {
 fn ajustes(p: RectF) {
     let e = crate::escuro();
     let inativa = !a().ativo;
-    let tahoe = a().tema == Tema::Tahoe;
+    let vidro = a().tema != Tema::Sequoia;
+    let golden = a().tema == Tema::Golden;
+    *DICA_CAND.get() = None;
     fill(p, aj_fundo(), 0.0);
     // as abas no alto (barra de ícones da janela de Ajustes do Safari)
     let n = PAINEIS.len() as f32;
@@ -1801,9 +1934,18 @@ fn ajustes(p: RectF) {
         let b = rf(x_ini + k as f32 * bw, topo.top + 6.0, x_ini + (k as f32 + 1.0) * bw - 4.0, topo.bottom - 6.0);
         let sel = a().painel == *idx;
         if sel {
-            fill(b, if e { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.07) }, 9.0);
+            // no Tahoe o item escolhido fica numa pílula de vidro branca (claro) ou clara translúcida (escuro)
+            let pill = if vidro {
+                if e { col(1.0, 1.0, 1.0, 0.12) } else { col(1.0, 1.0, 1.0, 0.72) }
+            } else if e {
+                col(1.0, 1.0, 1.0, 0.12)
+            } else {
+                col(0.0, 0.0, 0.0, 0.07)
+            };
+            fill(b, pill, 9.0);
         } else if quente(&b) && !inativa {
-            fill(b, if e { col(1.0, 1.0, 1.0, 0.055) } else { col(0.0, 0.0, 0.0, 0.03) }, 9.0);
+            let hov = if vidro && !e { col(1.0, 1.0, 1.0, 0.45) } else if e { col(1.0, 1.0, 1.0, 0.055) } else { col(0.0, 0.0, 0.0, 0.03) };
+            fill(b, hov, 9.0);
         }
         // ícones SF Symbols (barra de ícones dos Ajustes do Safari): selecionado na cor de destaque (cinza sem
         // foco), os demais no cinza claro; glifo de reserva se o SVG faltar
@@ -1834,13 +1976,13 @@ fn ajustes(p: RectF) {
     // Formulário em duas colunas como nos Ajustes do Safari do Mac: rótulos à direita na coluna da esquerda,
     // controles (pop-ups largos, botões, caixas de seleção) na coluna da direita.
     let disp = corpo.right - corpo.left;
-    let col_esq = 280.0f32.min((disp - 430.0).max(160.0));
-    let col_dir = (disp - 96.0 - col_esq - 12.0).clamp(260.0, 480.0);
-    let total = col_esq + 12.0 + col_dir;
+    let col_esq = 300.0f32.min((disp - 430.0).max(160.0));
+    let col_dir = (disp - 96.0 - col_esq - 15.0).clamp(260.0, 460.0);
+    let total = col_esq + 15.0 + col_dir;
     let x_ini = (corpo.left + corpo.right) / 2.0 - total / 2.0;
     let lab_l = x_ini;
     let lab_r = x_ini + col_esq;
-    let ctl_l = lab_r + 12.0;
+    let ctl_l = lab_r + 15.0;
     let ctl_r = ctl_l + col_dir;
     let mut y = corpo.top + 26.0 - a().rolagem;
     let y_ini = y;
@@ -1848,6 +1990,31 @@ fn ajustes(p: RectF) {
     let t_c = aj_texto();
     let t_g = aj_cinza();
     let t_b = destaque;
+    let caixa_vazia = |cb: RectF| {
+        // caixa vazia como nos controles do WacOS: translúcida no escuro, branca no claro, aro de 1 pt
+        fill(cb, if e { col(1.0, 1.0, 1.0, 0.12) } else { rgb(255, 255, 255, 1.0) }, 4.5);
+        let aro = if e { col(1.0, 1.0, 1.0, 0.18) } else { col(0.0, 0.0, 0.0, 0.28) };
+        stroke_rect(inflate(cb, -0.5), aro, 4.0, 1.0);
+    };
+    let marca = |cb: RectF| {
+        // caixa de seleção dos controles do WacOS (janelas/src/controles.rs): 14 pt na origem, ampliada
+        // para os 18 pt do Safari. Sem foco o destaque sai: a caixa fica igual à desmarcada, mas o visto fica.
+        if inativa {
+            caixa_vazia(cb);
+        } else {
+            fill(cb, t_b, 4.5);
+        }
+        let k_ = (cb.right - cb.left) / 14.0;
+        let cy_ = (cb.top + cb.bottom) / 2.0;
+        // no claro sem foco a caixa fica branca, então o visto usa o cinza do texto para continuar visível
+        let visto = if inativa && !e { cinza_c() } else { rgb(255, 255, 255, 1.0) };
+        comum::app2d::polyline(
+            &[pt(cb.left + 3.36 * k_, cy_ + 0.28 * k_), pt(cb.left + 6.02 * k_, cy_ + 3.08 * k_), pt(cb.left + 10.78 * k_, cy_ - 3.36 * k_)],
+            visto,
+            1.9 * k_,
+            false,
+        );
+    };
     let caixa = |y: &mut f32, titulo: &str, linhas: &[Linha]| {
         // O título do próprio painel não se repete no conteúdo (como no Safari do Mac); os demais são cabeçalhos
         // de seção alinhados com a coluna dos controles.
@@ -1859,8 +2026,8 @@ fn ajustes(p: RectF) {
             *y += 2.0;
         }
         let botao = |b: RectF, rot: &str, id: u16, cheio: bool| {
-            let rad = if tahoe { (b.bottom - b.top) / 2.0 } else { 5.5 };
-            if tahoe {
+            let rad = if vidro { (b.bottom - b.top) / 2.0 } else { 5.5 };
+            if vidro {
                 // Tahoe (Ajustes do WacOS): botão em cápsula cinza translúcida, sem sombra nem borda
                 let al = if e { 0.12 } else { 0.07 };
                 fill(b, if e { col(1.0, 1.0, 1.0, al) } else { col(0.0, 0.0, 0.0, al) }, rad);
@@ -1882,31 +2049,6 @@ fn ajustes(p: RectF) {
                 text(rot, tf("ajCorpo"), rf(b.left + 9.0, b.top, b.right - 36.0, b.bottom), t_c);
             }
             hit(b, Acao::Ajuste(id));
-        };
-        let caixa_vazia = |cb: RectF| {
-            // caixa vazia como nos controles do WacOS: translúcida no escuro, branca no claro, aro de 1 pt
-            fill(cb, if e { col(1.0, 1.0, 1.0, 0.12) } else { rgb(255, 255, 255, 1.0) }, 4.5);
-            let aro = if e { col(1.0, 1.0, 1.0, 0.18) } else { col(0.0, 0.0, 0.0, 0.28) };
-            stroke_rect(inflate(cb, -0.5), aro, 4.0, 1.0);
-        };
-        let marca = |cb: RectF| {
-            // caixa de seleção dos controles do WacOS (janelas/src/controles.rs): 14 pt na origem, ampliada
-            // para os 18 pt do Safari. Sem foco o destaque sai: a caixa fica igual à desmarcada, mas o visto fica.
-            if inativa {
-                caixa_vazia(cb);
-            } else {
-                fill(cb, t_b, 4.5);
-            }
-            let k_ = (cb.right - cb.left) / 14.0;
-            let cy_ = (cb.top + cb.bottom) / 2.0;
-            // no claro sem foco a caixa fica branca, então o visto usa o cinza do texto para continuar visível
-            let visto = if inativa && !e { cinza_c() } else { rgb(255, 255, 255, 1.0) };
-            comum::app2d::polyline(
-                &[pt(cb.left + 3.36 * k_, cy_ + 0.28 * k_), pt(cb.left + 6.02 * k_, cy_ + 3.08 * k_), pt(cb.left + 10.78 * k_, cy_ - 3.36 * k_)],
-                visto,
-                1.9 * k_,
-                false,
-            );
         };
         for l in linhas {
             let so_bool = l.ctls.len() == 1 && (l.ctls[0].0 == "0" || l.ctls[0].0 == "1");
@@ -1933,7 +2075,7 @@ fn ajustes(p: RectF) {
                     caixa_vazia(cb);
                 }
                 let tx = cb.right + 10.0;
-                text(&l.rot, tf("ajCorpo"), rf(tx, topo_l, ctl_r, topo_l + 26.0), t_c);
+                text(&l.rot, aj_fonte_texto(&l.rot, ctl_r - tx - 4.0), rf(tx, topo_l, ctl_r, topo_l + 26.0), t_c);
                 if !l.sub.is_empty() {
                     let sw = (ctl_r - tx).max(40.0);
                     let alt = 17.0 * ((text_w(tf("ajWrap"), &l.sub) / sw).ceil().max(1.0));
@@ -1944,24 +2086,33 @@ fn ajustes(p: RectF) {
                 let (valor, id) = &l.ctls[0];
                 // rótulo alinhado à direita na coluna da esquerda, com dois-pontos como no Safari do Mac
                 let rot = if l.rot.ends_with(':') || l.rot.ends_with('：') || l.rot.ends_with('…') || l.rot.ends_with("...") { l.rot.clone() } else { format!("{}:", l.rot) };
+                let fonte_rot = aj_fonte_rotulo(&rot, col_esq);
                 if l.sub.is_empty() {
-                    text(&rot, tf("ajCorpoR"), rf(lab_l, topo_l, lab_r, topo_l + 27.0), t_c);
+                    text(&rot, fonte_rot, rf(lab_l, topo_l, lab_r, topo_l + 27.0), t_c);
                 } else {
-                    text(&rot, tf("ajCorpoR"), rf(lab_l, topo_l + 1.0, lab_r, topo_l + 23.0), t_c);
+                    text(&rot, fonte_rot, rf(lab_l, topo_l + 1.0, lab_r, topo_l + 23.0), t_c);
                     text(&l.sub, tf("ajPeqR"), rf(lab_l, topo_l + 22.0, lab_r, topo_l + 40.0), t_g);
                 }
-                let b = rf(ctl_l, topo_l, ctl_r, topo_l + 27.0);
+                let larg_ctl = if matches!(*id, 1000 | 1001) {
+                    // pop-ups da aba Abas são compactos (texto + setas), como no Safari 26 do Mac
+                    (text_w(tf("ajCorpo"), valor) + 11.0 + 25.0 + 10.0).clamp(148.0, ctl_r - ctl_l)
+                } else {
+                    ctl_r - ctl_l
+                };
+                let b = rf(ctl_l, topo_l, ctl_l + larg_ctl, topo_l + 27.0);
                 if *id == 41 {
-                    // campo do URL inicial: no Sequoia/Golden, campo de 5,5 com aro de foco; no Tahoe, cápsula
-                    if tahoe {
-                        let (fillc, strokec, sw) = if e {
-                            (col(0.3, 0.3, 0.32, 0.55), if inativa { col(1.0, 1.0, 1.0, 0.12) } else { t_b }, if inativa { 1.0 } else { 2.0 })
+                    // campo do URL inicial: no Sequoia, campo de 5,5 com aro de foco; no Tahoe/Golden, campo
+                    // arredondado translúcido como no Safari 26 (aro na cor de destaque quando ativo)
+                    if vidro {
+                        let rad = if golden { 12.0 } else { 8.0 };
+                        let (fillc, borda, bw_) = if e {
+                            (col(1.0, 1.0, 1.0, 0.10), if inativa { col(1.0, 1.0, 1.0, 0.10) } else { t_b }, if inativa { 0.5 } else { 2.0 })
                         } else {
-                            (col(0.9, 0.9, 0.92, 0.62), if inativa { col(1.0, 1.0, 1.0, 0.75) } else { t_b }, if inativa { 1.0 } else { 2.0 })
+                            (col(0.0, 0.0, 0.0, 0.055), if inativa { col(0.0, 0.0, 0.0, 0.10) } else { t_b }, if inativa { 0.5 } else { 2.0 })
                         };
-                        fill(b, fillc, 13.5);
-                        stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), strokec, 13.0, sw);
-                        text(valor, tf("ajCorpo"), rf(b.left + 14.0, b.top, b.right - 14.0, b.bottom), t_c);
+                        fill(b, fillc, rad);
+                        stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), borda, rad - 0.5, bw_);
+                        text(valor, tf("ajCorpo"), rf(b.left + 11.0, b.top, b.right - 11.0, b.bottom), t_c);
                     } else {
                         let (fillc, borda, bw_) = if e {
                             (rgb(30, 30, 31, 1.0), if inativa { rgb(70, 70, 72, 1.0) } else { t_b }, if inativa { 1.0 } else { 2.0 })
@@ -1972,21 +2123,29 @@ fn ajustes(p: RectF) {
                         stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), borda, 5.0, bw_);
                         text(valor, tf("ajCorpo"), rf(b.left + 10.0, b.top, b.right - 10.0, b.bottom), t_c);
                     }
-                    hit(b, Acao::Ajuste(*id));
-                } else if tahoe {
-                    // pop-up do Tahoe como nos Ajustes do WacOS: valor à direita e bolinha cinza com as setinhas
-                    let cy_ = (b.top + b.bottom) / 2.0;
-                    let cx_ = ctl_r - 14.0;
-                    text(valor, tf("ajCorpoR"), rf(ctl_l, topo_l, cx_ - 10.0, topo_l + 27.0), t_c);
-                    circle(pt(cx_, cy_), 10.0, if e { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.06) }, true, 0.0);
-                    for (dy, sy) in [(-1.8, -4.6), (1.8, 4.6)] {
-                        comum::app2d::polyline(&[pt(cx_ - 3.0, cy_ + dy), pt(cx_, cy_ + sy), pt(cx_ + 3.0, cy_ + dy)], t_c, 1.25, false);
+                    if !inativa {
+                        dica(b, &aj_txt("Homepage address", "ホームページのアドレス"));
                     }
                     hit(b, Acao::Ajuste(*id));
+                } else if vidro {
+                    // pop-up do Tahoe/Golden como no Safari 26: campo arredondado translúcido, valor à esquerda
+                    // e as duas setinhas na cor do texto à direita (sem o quadrado na cor de destaque)
+                    let rad = if golden { 12.0 } else { 8.0 };
+                    fill(b, if e { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.06) }, rad);
+                    if quente(&b) && !inativa {
+                        fill(b, if e { col(1.0, 1.0, 1.0, 0.04) } else { col(0.0, 0.0, 0.0, 0.03) }, rad);
+                    }
+                    let cy_ = (b.top + b.bottom) / 2.0;
+                    text(valor, tf("ajCorpo"), rf(b.left + 11.0, b.top, b.right - 30.0, b.bottom), t_c);
+                    let mx = b.right - 14.0;
+                    let (w_, gap, hh) = (4.2f32, 2.1f32, 2.73f32);
+                    comum::app2d::polyline(&[pt(mx - w_, cy_ - gap), pt(mx, cy_ - gap - hh), pt(mx + w_, cy_ - gap)], t_c, 1.4, false);
+                    comum::app2d::polyline(&[pt(mx - w_, cy_ + gap), pt(mx, cy_ + gap + hh), pt(mx + w_, cy_ + gap)], t_c, 1.4, false);
+                    hit(b, Acao::Ajuste(*id));
                 } else {
-                    // pop-up do Sequoia/Golden como nos controles do WacOS (janelas/src/controles.rs): corpo de
-                    // raio 5,5, quadrado de raio 4,0 na cor de destaque e as duas setinhas brancas; sem foco,
-                    // o quadrado some e as setinhas ficam cinzas
+                    // pop-up do Sequoia como nos controles do WacOS (janelas/src/controles.rs): corpo de raio
+                    // 5,5, quadrado de raio 4,0 na cor de destaque e as duas setinhas brancas; sem foco, o
+                    // quadrado some e as setinhas ficam na cor do texto
                     let rad = 5.5;
                     if !e {
                         fill(rf(b.left, b.top + 0.5, b.right, b.bottom + 0.8), col(0.0, 0.0, 0.0, 0.10), rad);
@@ -2024,18 +2183,7 @@ fn ajustes(p: RectF) {
                 // botões de ação (e linhas com vários controles, ex.: extensões): rótulo na coluna da esquerda,
                 // controles lado a lado começando na coluna da direita; frases longas (ex.: "Safari não é o
                 // navegador padrão") usam o corpo menor para caber sem reticências
-                let w_rot = text_w(tf("ajCorpoR"), &l.rot);
-                let fonte_rot = if w_rot <= col_esq - 4.0 {
-                    tf("ajCorpoR")
-                } else if w_rot * 14.0 / 15.0 <= col_esq - 4.0 {
-                    tf("ajCorpoMR")
-                } else if w_rot * 13.0 / 15.0 <= col_esq - 4.0 {
-                    tf("ajCorpoNR")
-                } else if w_rot * 12.0 / 15.0 <= col_esq - 4.0 {
-                    tf("ajPeqR")
-                } else {
-                    tf("peqR")
-                };
+                let fonte_rot = aj_fonte_rotulo(&l.rot, col_esq);
                 if l.sub.is_empty() {
                     text(&l.rot, fonte_rot, rf(lab_l, topo_l, lab_r, topo_l + 27.0), t_c);
                 } else {
@@ -2110,15 +2258,37 @@ fn ajustes(p: RectF) {
             );
         }
         1 => {
-            // Layout de abas: duas miniaturas selecionáveis, como as miniaturas de Aparência dos Ajustes do WacOS
-            // e o painel de Abas do Safari do Mac: mini janela do Safari, anel na cor de destaque na escolhida e
-            // o rótulo embaixo (o escolhido em negrito).
+            // Aba Abas como no Safari 26 do Mac: os dois pop-ups do alto, as miniaturas do layout com o
+            // papel de parede do tema (Sequoia: entardecer alaranjado; Tahoe: azul; Golden Gate: dourado),
+            // as caixas de título/cores e a navegação com as quatro linhas de ajuda dos atalhos com ⌘.
+            let op_pag = match aj.paginas_em_abas.as_str() {
+                "sempre" => aj_txt("Always", "常に"),
+                "nunca" => aj_txt("Never", "常にしない"),
+                _ => aj_txt("Automatically", "自動"),
+            };
+            let op_fechar = match aj.fechar_abas.as_str() {
+                "1" => t("After one day"),
+                "7" => t("After one week"),
+                "30" => t("After one month"),
+                _ => t("Manually"),
+            };
+            caixa(
+                &mut y,
+                "",
+                &[
+                    ln(aj_txt("Open pages in tabs instead of windows", "ウインドウの代わりにタブでページを開く"), op_pag, 1000),
+                    ln(aj_txt("Automatically close tabs", "自動的にタブを閉じる"), op_fechar, 1001),
+                ],
+            );
+            // Layout de abas: duas miniaturas selecionáveis, como em Aparência dos Ajustes do WacOS e no
+            // Safari 26 do Mac: mini janela do Safari, anel na cor de destaque na escolhida e o rótulo
+            // embaixo (o escolhido em negrito).
             let rot = {
                 let r = t("Tab layout");
                 if r.ends_with(':') || r.ends_with('：') || r.ends_with('…') || r.ends_with("...") { r } else { format!("{r}:") }
             };
             let (tw, th, gap) = (104.0f32, 70.0f32, 38.0f32);
-            let tx0 = ctl_l + 6.0;
+            let tx0 = ctl_l;
             let ty = y + 2.0;
             text(&rot, tf("ajCorpoR"), rf(lab_l, ty, lab_r, ty + th), t_c);
             let compacto = aj.layout == "compacto";
@@ -2127,11 +2297,14 @@ fn ajustes(p: RectF) {
                 let tile_compacto = k == 1;
                 let x = tx0 + k as f32 * (tw + gap);
                 let t_ = rf(x, ty, x + tw, ty + th);
-                // fundo em degradê: as mesmas cores das miniaturas de Aparência dos Ajustes do WacOS
-                let stops: &[(f32, Cor)] = if e {
-                    &[(0.0, col(0.33, 0.33, 0.72, 1.0)), (0.55, col(0.14, 0.16, 0.52, 1.0)), (1.0, col(0.05, 0.07, 0.28, 1.0))]
-                } else {
-                    &[(0.0, col(0.80, 0.82, 0.86, 1.0)), (0.55, col(0.35, 0.58, 0.92, 1.0)), (1.0, col(0.10, 0.36, 0.85, 1.0))]
+                // papel de parede da miniatura conforme o tema do WacOS (claro/escuro)
+                let stops: &[(f32, Cor)] = match (a().tema, e) {
+                    (Tema::Sequoia, false) => &[(0.0, col(0.36, 0.36, 0.68, 1.0)), (0.34, col(0.96, 0.60, 0.44, 1.0)), (0.62, col(0.86, 0.40, 0.27, 1.0)), (1.0, col(0.10, 0.16, 0.44, 1.0))],
+                    (Tema::Sequoia, true) => &[(0.0, col(0.20, 0.18, 0.36, 1.0)), (0.34, col(0.62, 0.34, 0.22, 1.0)), (0.62, col(0.46, 0.22, 0.17, 1.0)), (1.0, col(0.06, 0.08, 0.20, 1.0))],
+                    (Tema::Tahoe, false) => &[(0.0, col(0.30, 0.54, 0.86, 1.0)), (0.55, col(0.48, 0.72, 0.96, 1.0)), (1.0, col(0.82, 0.92, 0.99, 1.0))],
+                    (Tema::Tahoe, true) => &[(0.0, col(0.12, 0.26, 0.46, 1.0)), (0.55, col(0.20, 0.40, 0.64, 1.0)), (1.0, col(0.40, 0.60, 0.82, 1.0))],
+                    (Tema::Golden, false) => &[(0.0, col(0.98, 0.80, 0.42, 1.0)), (0.52, col(0.90, 0.56, 0.24, 1.0)), (1.0, col(0.42, 0.24, 0.18, 1.0))],
+                    (Tema::Golden, true) => &[(0.0, col(0.58, 0.40, 0.18, 1.0)), (0.52, col(0.44, 0.26, 0.12, 1.0)), (1.0, col(0.16, 0.10, 0.10, 1.0))],
                 };
                 unsafe {
                     if let Some(lb) = comum::linear(rt(), stops, pt(t_.left, t_.top), pt(t_.right, t_.bottom)) {
@@ -2139,7 +2312,7 @@ fn ajustes(p: RectF) {
                         rt().FillRoundedRectangle(&comum::rr(t_, 8.0, 8.0), &br);
                     }
                 }
-                // mini janela do Safari
+                // mini janela do Safari (clara no modo claro, escura no escuro)
                 let w = rf(t_.left + 14.0, t_.top + 14.0, t_.right - 5.0, t_.bottom - 4.0);
                 let (wc, wb) = if e { (rgb(40, 40, 42, 1.0), col(1.0, 1.0, 1.0, 0.14)) } else { (rgb(248, 248, 250, 1.0), col(0.0, 0.0, 0.0, 0.12)) };
                 fill(w, wc, 5.0);
@@ -2150,7 +2323,7 @@ fn ajustes(p: RectF) {
                 }
                 let barra = if e { col(1.0, 1.0, 1.0, 0.16) } else { col(0.0, 0.0, 0.0, 0.10) };
                 if tile_compacto {
-                    // compacto: barra de endereço menor e as abas em pílulas na mesma linha
+                    // compacto: barra de endereço curta e as abas em pílulas na mesma linha
                     fill(rf(w.left + 24.0, w.top + 4.5, w.right - 25.0, w.top + 10.5), barra, 3.0);
                     fill(rf(w.right - 21.0, w.top + 4.5, w.right - 13.0, w.top + 10.5), barra, 3.0);
                     fill(rf(w.right - 11.0, w.top + 4.5, w.right - 4.0, w.top + 10.5), barra, 3.0);
@@ -2171,19 +2344,72 @@ fn ajustes(p: RectF) {
                 }
                 let rotulo = if tile_compacto { t("Compact") } else { t("Separate") };
                 text(&rotulo, if compacto == tile_compacto { tf("ajCorpoCB") } else { tf("ajCorpoC") }, rf(t_.left - 16.0, t_.bottom + 7.0, t_.right + 16.0, t_.bottom + 25.0), t_c);
-                hit(rf(t_.left - 4.0, t_.top - 4.0, t_.right + 4.0, t_.bottom + 26.0), Acao::Ajuste(if tile_compacto { 901 } else { 900 }));
+                let area = rf(t_.left - 4.0, t_.top - 4.0, t_.right + 4.0, t_.bottom + 26.0);
+                hit(area, Acao::Ajuste(if tile_compacto { 901 } else { 900 }));
+                let dica_txt = if tile_compacto {
+                    aj_txt("Shows tabs in the toolbar. The selected tab is the Smart Search field.", "ツールバーにタブを表示します。選択中のタブがスマート検索フィールドです。")
+                } else {
+                    aj_txt("Show tabs in a separate tab bar under the toolbar.", "ツールバーの下にある単独のタブバーにタブを表示します。")
+                };
+                dica(area, &dica_txt);
             }
-            y = ty + th + 7.0 + 20.0 + 12.0;
-            caixa(
-                &mut y,
-                "",
-                &[
-                    ln(t("Always show tab bar"), b(aj.sempre_barra_abas), 2),
-                    ln(t("Show color in tab bar"), b(aj.cor_na_barra), 3),
-                    ln(t("Show Favorites Bar"), b(aj.barra_favoritos), 5),
-                ],
-            );
-            caixa(&mut y, &t("Start Page"), &[ln(t("Favorites"), b(aj.inicial_favoritos), 39), ln(t("Frequently Visited"), b(aj.inicial_frequentes), 6), ln(t("Privacy Report"), b(aj.inicial_privacidade), 7), ln(t("Reading List"), b(aj.inicial_leitura), 8)]);
+            y = ty + th + 7.0 + 20.0 + 10.0;
+            // "タブバーにカラーを表示" aparece no Tahoe/Golden (no Safari 26 do Sequoia atual não existe)
+            if vidro {
+                caixa(
+                    &mut y,
+                    "",
+                    &[
+                        ln(t("Show color in tab bar"), b(aj.cor_na_barra), 3),
+                        ln(aj_txt("Always show website titles in tabs", "常にWebサイトのタイトルをタブに表示"), b(aj.titulo_na_aba), 902),
+                    ],
+                );
+            } else {
+                caixa(
+                    &mut y,
+                    "",
+                    &[
+                        ln(aj_txt("Always show website titles in tabs", "常にWebサイトのタイトルをタブに表示"), b(aj.titulo_na_aba), 902),
+                    ],
+                );
+            }
+            // Navegação: rótulo na coluna da esquerda alinhado à primeira linha; três caixas e as quatro
+            // linhas de ajuda dos atalhos do Mac, alinhadas à direita (como no Safari 26 do Mac)
+            let nav_lbl = aj_txt("Navigation", "ナビゲーション");
+            text(&format!("{nav_lbl}:"), tf("ajCorpoR"), rf(lab_l, y, lab_r, y + 27.0), t_c);
+            let navs = [
+                (aj_txt("⌘‐click opens a link in a new tab", "⌘＋クリックでリンクを新規タブで開く"), b(aj.cmd_click_nova_aba), 903),
+                (aj_txt("When a new tab or window opens, make it active", "新規のタブまたはウインドウを開くときに選択された状態にする"), b(aj.selecionar_nova_aba), 904),
+                (aj_txt("Use ⌘‐1 to ⌘‐9 to switch tabs", "⌘＋1から⌘＋9でタブを切り替える"), b(aj.cmd_numero_abas), 905),
+            ];
+            for (rot_n, valor, id) in &navs {
+                let cb = rf(ctl_l, y + 5.0, ctl_l + 18.0, y + 23.0);
+                if *valor == "1" {
+                    marca(cb);
+                } else {
+                    caixa_vazia(cb);
+                }
+                text(rot_n, aj_fonte_texto(rot_n, ctl_r - cb.right - 14.0), rf(cb.right + 10.0, y, ctl_r, y + 27.0), t_c);
+                hit(rf(cb.left - 3.0, y, ctl_r, y + 34.0), Acao::Ajuste(*id));
+                y += 34.0;
+            }
+            y += 3.0;
+            // Cada linha tem o atalho com dois-pontos alinhado à direita na coluna dos rótulos (o mesmo
+            // alinhamento dos rótulos com dois-pontos) e a descrição começando na coluna dos controles.
+            let ajuda_atalhos = [
+                ("⌘＋クリック:", "⌘ ‐click:", "リンクを新規タブで開きます。", "Opens a link in a new tab."),
+                ("⌘ ＋ Shift ＋ クリック:", "⌘ ‐Shift‐click:", "リンクを新規タブで開き、選択された状態にします。", "Opens a link in a new tab and makes it the active tab."),
+                ("⌘ ＋ Option ＋ クリック:", "⌘ ‐Option‐click:", "リンクを新規ウインドウで開きます。", "Opens a link in a new window."),
+                ("⌘ ＋ Option ＋ Shift ＋ クリック:", "⌘ ‐Option‐Shift‐click:", "リンクを新規ウインドウで開き、選択された状態にします。", "Opens a link in a new window and makes it the active window."),
+            ];
+            for (jp_pref, en_pref, jp_desc, en_desc) in ajuda_atalhos {
+                let pref = if aj_ja() { jp_pref } else { en_pref };
+                let desc = if aj_ja() { jp_desc } else { en_desc };
+                text(pref, tf("ajCorpoR"), rf(lab_l, y, lab_r, y + 20.0), t_c);
+                text(desc, tf("ajCorpo"), rf(ctl_l, y, ctl_r, y + 20.0), t_c);
+                y += 21.0;
+            }
+            y += 16.0;
         }
         2 => {
             caixa(&mut y, &t("Search"), &[ln(t("Search engine"), dados::nome_motor(&aj.motor).to_string(), 0), ln(t("Show suggestions while typing"), b(aj.sugestoes), 14)]);
@@ -2352,8 +2578,25 @@ fn ajustes(p: RectF) {
     }
     a().rolagem_total = (y - y_ini + 40.0 - (corpo.bottom - corpo.top)).max(0.0);
     pop_clip();
+    // Botão "?" de ajuda no canto inferior direito, como no Safari 26 do Mac
+    let sz = size();
+    let ajuda = rf(sz.width - 46.0, sz.height - 46.0, sz.width - 16.0, sz.height - 16.0);
+    let hov_aj = quente(&ajuda) && !inativa;
+    if !e {
+        fill(rf(ajuda.left, ajuda.top + 1.0, ajuda.right, ajuda.bottom + 1.5), col(0.0, 0.0, 0.0, 0.10), 15.5);
+        fill(ajuda, rgb(255, 255, 255, if hov_aj { 1.0 } else { 0.94 }), 15.5);
+        stroke_rect(rf(ajuda.left + 0.5, ajuda.top + 0.5, ajuda.right - 0.5, ajuda.bottom - 0.5), col(0.0, 0.0, 0.0, 0.12), 15.0, 0.5);
+    } else {
+        circle(centro(&ajuda), 15.5, if hov_aj { col(1.0, 1.0, 1.0, 0.20) } else { col(1.0, 1.0, 1.0, 0.12) }, true, 0.0);
+    }
+    text("?", tf("ajAjuda"), ajuda, if e { rgb(235, 235, 238, 1.0) } else { rgb(90, 90, 94, 1.0) });
+    hit(ajuda, Acao::AjudaAjustes);
+    dica(ajuda, &aj_txt("Help", "ヘルプ"));
     // A janela de Ajustes cresce/encolhe para caber no painel atual (como no Safari do Mac)
     crate::ajustar_altura_ajustes(26.0 + (y - y_ini) + 16.0);
+    if dica_fim() {
+        desenhar_dica();
+    }
 }
 
 pub fn mudar_ajuste(k: u16, r: RectF) {
@@ -2376,6 +2619,28 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
         }
         900 => a().ajustes.layout = "separado".into(),
         901 => a().ajustes.layout = "compacto".into(),
+        902 => aj.titulo_na_aba = !aj.titulo_na_aba,
+        903 => aj.cmd_click_nova_aba = !aj.cmd_click_nova_aba,
+        904 => aj.selecionar_nova_aba = !aj.selecionar_nova_aba,
+        905 => aj.cmd_numero_abas = !aj.cmd_numero_abas,
+        1000 => {
+            let atual = aj.paginas_em_abas.clone();
+            let opts = [("auto", aj_txt("Automatically", "自動")), ("sempre", aj_txt("Always", "常に")), ("nunca", aj_txt("Never", "常にしない"))];
+            let itens: Vec<Item> = opts.iter().enumerate().map(|(i, (k, l))| Item::new(l.clone(), i as i32 + 1).checked(atual == *k)).collect();
+            let id = menu_em(r, &itens);
+            if id > 0 {
+                a().ajustes.paginas_em_abas = opts[(id - 1) as usize].0.into();
+            }
+        }
+        1001 => {
+            let atual = aj.fechar_abas.clone();
+            let opts = [("manual", t("Manually")), ("1", t("After one day")), ("7", t("After one week")), ("30", t("After one month"))];
+            let itens: Vec<Item> = opts.iter().enumerate().map(|(i, (k, l))| Item::new(l.clone(), i as i32 + 1).checked(atual == *k)).collect();
+            let id = menu_em(r, &itens);
+            if id > 0 {
+                a().ajustes.fechar_abas = opts[(id - 1) as usize].0.into();
+            }
+        }
         2 => aj.sempre_barra_abas = !aj.sempre_barra_abas,
         3 => aj.cor_na_barra = !aj.cor_na_barra,
         4 => aj.bloquear_rastreadores = !aj.bloquear_rastreadores,

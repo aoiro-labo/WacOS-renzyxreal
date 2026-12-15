@@ -153,6 +153,8 @@ pub enum Acao {
     Fav(u8, usize),
     /// Editar Favoritos: 0 pasta nova, 1 importar HTML, 2 exportar HTML; 10+ renomear pasta, 30+ apagar pasta
     FavGeral(u8),
+    /// botão "?" da janela de Ajustes: abre a ajuda do Safari
+    AjudaAjustes,
     Nada,
 }
 
@@ -2274,6 +2276,13 @@ fn clique(x: f32, y: f32, direito: bool, duplo: bool) {
             }
             Acao::Fav(op, i) => ui::editar_favorito(op, i, r),
             Acao::FavGeral(op) => ui::favoritos_geral(op, r),
+            Acao::AjudaAjustes => {
+                if comum::idioma::current() == comum::idioma::JA {
+                    abrir_janela("https://support.apple.com/ja-jp/guide/safari/welcome/mac");
+                } else {
+                    abrir_janela("https://support.apple.com/guide/safari/welcome/mac");
+                }
+            }
             Acao::PainelAjustes(k) => {
                 a().painel = k;
                 a().rolagem = 0.0;
@@ -2511,6 +2520,10 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 if w_.0 == 9 {
                     // o cursor do campo pisca
+                    invalidar();
+                }
+                if w_.0 == 11 {
+                    // a dica (tooltip) dos Ajustes apareceu depois do tempo parado no controle
                     invalidar();
                 }
                 if w_.0 == 10 {
