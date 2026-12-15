@@ -2094,16 +2094,18 @@ fn desenhar_dica() {
 /// símbolos largos (AutoFill, Extensões, Sincronizar, Avançado) são mais largos que 28 px, a chave é mais alta
 /// e o cadeado é menor; o centro de todos fica na mesma linha.
 fn icone_painel(sym: &str) -> (f32, f32) {
-    // tamanhos do Safari de 4K (774 px de largura): ~0,69 dos valores medidos na captura de 1128 px
+    // tamanhos do Safari de 4K (774 px de largura): ~0,69 dos valores medidos na captura de 1128 px.
+    // Geral (gearshape), Busca (magnifyingglass), Sites (globe) e Avançado (gearshape.2) ficam como estão;
+    // os demais ícones um pouco maiores que antes, como pedido pelo usuário.
     match sym {
-        "square.on.square" => (19.0, 19.0),
-        "rectangle.and.pencil.and.ellipsis" => (24.5, 20.0),
-        "key" => (22.0, 22.0),
+        "square.on.square" => (22.0, 22.0),
+        "rectangle.and.pencil.and.ellipsis" => (27.0, 22.5),
+        "key" => (25.0, 25.0),
         "magnifyingglass" => (19.0, 19.0),
-        "lock" => (17.5, 17.5),
-        "hand.raised" => (19.0, 19.0),
-        "puzzlepiece.extension" => (22.0, 20.0),
-        "arrow.trianglehead.2.clockwise.rotate.90" => (23.0, 20.0),
+        "lock" => (21.5, 21.5),
+        "hand.raised" => (22.0, 22.0),
+        "puzzlepiece.extension" => (25.5, 23.0),
+        "arrow.trianglehead.2.clockwise.rotate.90" => (26.0, 22.5),
         "gearshape.2" => (25.0, 20.0),
         _ => (20.0, 20.0),
     }
@@ -2699,7 +2701,8 @@ fn ajustes(p: RectF) {
     let mut largs: Vec<f32> = PAINEIS.iter().map(|(_, _, rot, _)| (rot_larg(rot) + 24.0).max(48.0)).collect();
     let disponivel = (p.right - p.left - 16.0).max(320.0);
     let soma: f32 = largs.iter().sum();
-    let gap = ((disponivel - soma) / (n - 1.0)).clamp(2.0, 10.0);
+    // espaçamento entre categorias mais apertado (a janela alargou ~1,5 caractere; o grupo fica centrado)
+    let gap = ((disponivel - soma) / (n - 1.0)).clamp(2.0, 5.0);
     if soma + gap * (n - 1.0) > disponivel {
         let k = ((disponivel - gap * (n - 1.0)) / soma).max(0.3);
         for w_ in largs.iter_mut() {
@@ -2709,9 +2712,12 @@ fn ajustes(p: RectF) {
     let soma2: f32 = largs.iter().sum();
     let grupo = soma2 + gap * (n - 1.0);
     let mut ix = (p.left + p.right) / 2.0 - grupo / 2.0;
+    // a pílula clara termina no ponto médio entre o fim do rótulo e a linha divisória (topo.bottom-1):
+    // com o rótulo em b.top+25..44 (glifo até ~b.top+40) e a linha em b.top+53, o meio é ~b.top+46.5
+    let pill_bottom = topo.bottom - 7.0;
     for (k, (sym, gl, rot, idx)) in PAINEIS.iter().enumerate() {
         let larg = largs[k];
-        let b = rf(ix, topo.top, ix + larg, topo.bottom - 2.0);
+        let b = rf(ix, topo.top, ix + larg, pill_bottom);
         ix += larg + gap;
         let sel = a().painel == *idx;
         if sel {
@@ -2749,7 +2755,7 @@ fn ajustes(p: RectF) {
             glifo(gl, "i12", ic, c_ic);
         }
         let c_rot = if sel && !inativa { destaque } else { c_rot_base };
-        text(&t(rot), if sel { tf("ajRotulo") } else { tf("ajRotuloN") }, rf(b.left - 2.0, b.top + 23.0, b.right + 2.0, b.top + 42.0), c_rot);
+        text(&t(rot), if sel { tf("ajRotulo") } else { tf("ajRotuloN") }, rf(b.left - 2.0, b.top + 25.0, b.right + 2.0, b.top + 44.0), c_rot);
         hit(b, Acao::PainelAjustes(*idx));
     }
     let corpo = rf(p.left, topo.bottom, p.right, p.bottom);
