@@ -258,6 +258,52 @@ pub fn invalidar() {
     app2d::invalidate();
 }
 
+static AJ_ALTURA_INICIAL: Global<bool> = Global::new(true);
+
+/// A janela de Ajustes nao pode ser redimensionada pelo usuario: a altura acompanha o conteudo do painel
+/// (como no Safari do Mac) e o topo fica fixo; na primeira vez, centraliza com a altura ja ajustada.
+pub fn ajustar_altura_ajustes(altura_conteudo: f32) {
+    if app2d::modo_foto() || !a().ajustes_janela || a().hwnd.0.is_null() {
+        return;
+    }
+    let h = a().hwnd;
+    unsafe {
+        let mut wr = RECT::default();
+        if GetWindowRect(h, &mut wr).is_err() {
+            return;
+        }
+        let s_ = GetDpiForWindow(h).max(96) as f32 / 96.0;
+        let largura = wr.right - wr.left;
+        let desejada = ((ui::TITULO_AJUSTES + 72.0 + altura_conteudo) * s_).round() as i32;
+        let mut nova = desejada;
+        let (mut x, mut y) = (wr.left, wr.top);
+        let primeira = *AJ_ALTURA_INICIAL.get();
+        let mon = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if GetMonitorInfoW(mon, &mut mi).as_bool() {
+            let wk = mi.rcWork;
+            let m = (12.0 * s_) as i32;
+            nova = nova.min((wk.bottom - wk.top) - 2 * m);
+            if primeira {
+                x = wk.left + ((wk.right - wk.left) - largura) / 2;
+                y = wk.top + ((wk.bottom - wk.top) - nova) / 2;
+            } else {
+                y = wr.top.max(wk.top + m);
+                nova = nova.min(wk.bottom - m - y);
+            }
+        }
+        nova = nova.max((190.0 * s_) as i32);
+        if primeira || (nova - (wr.bottom - wr.top)).abs() >= 2 {
+            let flags = if primeira { SWP_NOZORDER | SWP_NOACTIVATE } else { SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE };
+            let _ = SetWindowPos(h, None, if primeira { x } else { 0 }, if primeira { y } else { 0 }, largura, nova, flags);
+            app2d::invalidate();
+        }
+        if primeira {
+            *AJ_ALTURA_INICIAL.get() = false;
+        }
+    }
+}
+
 // ------------------------------------------------------------------ tema
 fn tema_atual() -> Tema {
     let s = semaforo::ler(false);
@@ -668,15 +714,11 @@ fn abrir_janela(args: &str) {
 pub fn comando(c: u16) {
     use cmd::*;
     if a().ajustes_janela {
-        // janela de Ajustes: só fechar (Cmd+W) e ampliar/restaurar; os demais comandos do Safari não se aplicam
-        match c {
-            FECHAR_ABA | FECHAR_JANELA => unsafe {
+        // janela de Ajustes: so fecha (Cmd+W); nao minimiza, nao amplia e nao redimensiona
+        if matches!(c, FECHAR_ABA | FECHAR_JANELA) {
+            unsafe {
                 let _ = PostMessageW(a().hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
-            },
-            AMPLIAR => unsafe {
-                let _ = ShowWindow(a().hwnd, if IsZoomed(a().hwnd).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
-            },
-            _ => {}
+            }
         }
         return;
     }
@@ -2112,11 +2154,17 @@ fn criar_janela() -> Option<HWND> {
         };
         let (ww, hh) = ((ww * k) as i32, (hh * k) as i32);
         let titulo = if a().ajustes_janela { wz(&t("Safari Settings")) } else { wz("Safari") };
+        // A janela de Ajustes nao minimiza, nao maximiza e nao redimensiona: so o botao vermelho fecha
+        let estilo = if a().ajustes_janela {
+            WS_POPUP | WS_SYSMENU | WS_CLIPCHILDREN
+        } else {
+            WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN
+        };
         let h = CreateWindowExW(
             WS_EX_APPWINDOW | WS_EX_NOREDIRECTIONBITMAP,
             pc(&cls),
             pc(&titulo),
-            WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN,
+            estilo,
             wk.left + (wk.right - wk.left - ww) / 2,
             wk.top + (wk.bottom - wk.top - hh) / 2,
             ww,
@@ -2150,6 +2198,14 @@ unsafe fn hit_test(h: HWND, l: LPARAM) -> LRESULT {
     if a().tela_cheia {
         return LRESULT(HTCLIENT as isize);
     }
+    if a().ajustes_janela {
+        // janela de Ajustes: sem bordas de redimensionamento; arrasta so pela faixa do titulo
+        let (x, y) = (p.x as f32 / s_, p.y as f32 / s_);
+        let l = ui::layout();
+        let controle = a().hits.iter().any(|(r, _)| in_rect(r, x, y));
+        let arrasta = !controle && y < l.barra.bottom;
+        return LRESULT(if arrasta { HTCAPTION } else { HTCLIENT } as isize);
+    }
     if !IsZoomed(h).as_bool() {
         let e = match (p.y < b, p.y >= rc.bottom - b, p.x < b, p.x >= rc.right - b) {
             (true, _, true, _) => HTTOPLEFT,
@@ -2180,7 +2236,7 @@ fn clique(x: f32, y: f32, direito: bool, duplo: bool) {
         extensoes::fechar_popup();
     }
     let Some((r, ac)) = hits.iter().rev().find(|(r, _)| in_rect(r, x, y)).copied() else {
-        if duplo {
+        if duplo && !a().ajustes_janela {
             comando(cmd::AMPLIAR);
         }
         return;
@@ -2312,7 +2368,9 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             }
             WM_NCHITTEST => return hit_test(h, l),
             WM_NCLBUTTONDBLCLK if w_.0 == HTCAPTION as usize => {
-                comando(cmd::AMPLIAR);
+                if !a().ajustes_janela {
+                    comando(cmd::AMPLIAR);
+                }
                 return LRESULT(0);
             }
             WM_NCACTIVATE => {
@@ -2703,7 +2761,7 @@ fn main() {
             pula = false;
             continue;
         }
-        if ["--foto", "--estilo", "--tema", "--vista", "--perfil", "--foto-espera", "--largura", "--altura", "--painel", "--instalar-ext", "--checar-chrome", "--importar-chrome", "--abrir-popup", "--rolar", "--mouse"].contains(&x.as_str()) {
+        if ["--foto", "--estilo", "--tema", "--vista", "--perfil", "--foto-espera", "--largura", "--altura", "--painel", "--instalar-ext", "--checar-chrome", "--importar-chrome", "--abrir-popup", "--rolar", "--mouse", "--inativo"].contains(&x.as_str()) {
             pula = true;
             continue;
         }
@@ -2736,7 +2794,7 @@ fn main() {
         busca: None,
         hits: Vec::new(),
         mouse: (-1.0, -1.0),
-        ativo: true,
+        ativo: !(app2d::modo_foto() && tem_arg("--inativo")),
         luzes: false,
         tf: HashMap::new(),
         env: None,
