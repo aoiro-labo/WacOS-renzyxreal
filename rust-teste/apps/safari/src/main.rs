@@ -2663,6 +2663,13 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return LRESULT(0);
             }
             WM_MOUSEWHEEL => {
+                // Websites: a roda sobre a lista de categorias rola so aquela lista (como no Safari)
+                if a().ajustes_janela && a().painel == 11 {
+                    let (mx0, my0) = a().mouse;
+                    if ui::web_cat_wheel(mx0, my0, wheel_delta(w_) as f32 / 120.0) {
+                        return LRESULT(0);
+                    }
+                }
                 let l = ui::layout();
                 let (mx, my) = a().mouse;
                 if in_rect(&l.abas, mx, my) || (a().ajustes.layout == "compacto" && my < ui::BARRA) {

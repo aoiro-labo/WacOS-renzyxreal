@@ -298,6 +298,7 @@ pub fn fontes() {
         ("peqR", f(11.0, n, T, None)),
         ("ajCorpo", f(13.0, n, L, None)),
         ("ajCorpoB", f(13.0, sb, L, None)),
+        ("ajTitulo15B", f(15.0, sb, L, None)),
         ("ajCorpoC", f(13.0, n, C, None)),
         ("ajCorpoCB", f(13.0, sb, C, None)),
         ("ajCorpoR", f(13.0, n, T, None)),
@@ -1926,6 +1927,22 @@ fn icone_painel(sym: &str) -> (f32, f32) {
 }
 
 // ------------------------------------------------------------------ Websites: dados reais por categoria
+/// icones reais do Safari (PerSitePreferences_* @2x, 64 px, extraidos de safari-icons.html; iguais em
+/// Ventura/Sequoia/Tahoe/Golden Gate), desenhados a 28 px como na captura do Safari 26.
+const WEB_ICONES: [&[u8]; 12] = [
+    include_bytes!("../assets/websites/reader.png"),
+    include_bytes!("../assets/websites/content_blockers.png"),
+    include_bytes!("../assets/websites/auto_play.png"),
+    include_bytes!("../assets/websites/page_zoom.png"),
+    include_bytes!("../assets/websites/camera.png"),
+    include_bytes!("../assets/websites/microphone.png"),
+    include_bytes!("../assets/websites/screen_sharing.png"),
+    include_bytes!("../assets/websites/location.png"),
+    include_bytes!("../assets/websites/downloads.png"),
+    include_bytes!("../assets/websites/notifications.png"),
+    include_bytes!("../assets/websites/popup_windows.png"),
+    include_bytes!("../assets/websites/lockdown.png"),
+];
 const WEB_CATS_TOTAL: usize = 13;
 const WEB_CAT_LOCKDOWN: usize = 11;
 /// hosts abertos agora nas janelas do navegador deste perfil (arquivos abertos/<perfil>_<pid>.txt
@@ -2015,7 +2032,7 @@ fn web_pop_w(cat: usize) -> f32 {
         2 => 206.0,
         10 => 140.0,
         12 => 150.0,
-        _ => 96.0,
+        _ => 82.0,
     }
 }
 fn web_pop_w_default(cat: usize) -> f32 {
@@ -2023,7 +2040,7 @@ fn web_pop_w_default(cat: usize) -> f32 {
         2 => 206.0,
         10 => 140.0,
         12 => 150.0,
-        _ => 104.0,
+        _ => 88.0,
     }
 }
 /// dominios com regra explicita (salva) na categoria (Lockdown Mode nao tem regras configuraveis aqui)
@@ -2245,6 +2262,19 @@ static TRANS: Global<Option<TransAjustes>> = Global::new(None);
 static PAINEL_DESENHO: Global<Option<u8>> = Global::new(None);
 static SEL_SITE_CAT: Global<usize> = Global::new(0);
 static SEL_SITE_ROW: Global<usize> = Global::new(0);
+/// rolagem vertical da lista de categorias do painel Websites (px)
+static WEB_CAT_SCROLL: Global<f32> = Global::new(0.0);
+const WEB_CAT_ROW_H: f32 = 39.0;
+/// roda do mouse sobre a lista de categorias do Websites: rola so a lista (nao o painel inteiro)
+pub fn web_cat_wheel(x: f32, y: f32, linhas: f32) -> bool {
+    if x >= 20.0 && x <= 262.0 && y >= 100.0 && y <= 470.0 {
+        let maxs = ((web_cats_visiveis() as f32) * WEB_CAT_ROW_H - 341.0).max(0.0);
+        *WEB_CAT_SCROLL.get() = (*WEB_CAT_SCROLL.get() - linhas * WEB_CAT_ROW_H).clamp(0.0, maxs);
+        crate::invalidar();
+        return true;
+    }
+    false
+}
 static SEL_EXT: Global<usize> = Global::new(0);
 // Perfis (painel do Safari 26): perfil selecionado na lista, aba (geral/extensiones), estado da folha "criar perfil"
 static SEL_PERFIL: Global<usize> = Global::new(0);
@@ -2285,8 +2315,11 @@ fn perfil_cor_indice(cor: u32) -> usize {
 /// abre a folha de criar perfil (botao "+", "Perfil... -> New Profile..." do menu)
 /// teste de foto: escolhe a categoria e a linha do painel Websites sem clique
 pub fn site_cat_forcar(cat: usize, row: Option<usize>) {
-    *SEL_SITE_CAT.get() = cat.min(WEB_CATS_TOTAL - 1);
+    let c = cat.min(WEB_CATS_TOTAL - 1);
+    *SEL_SITE_CAT.get() = c;
     *SEL_SITE_ROW.get() = row.unwrap_or(usize::MAX);
+    // rola a lista para o item escolhido ficar visivel (como se a pessoa tivesse rolado ate ele)
+    *WEB_CAT_SCROLL.get() = (c as f32 * WEB_CAT_ROW_H - 117.0).max(0.0);
 }
 /// teste de foto: escolhe a extensao exibida no painel Extensoes
 pub fn ext_sel_forcar(i: usize) {
@@ -3376,14 +3409,16 @@ fn ajustes(p: RectF) {
             }
         }
         5 => {
-            // Extensoes: duas caixas como no Safari 26 (lista a esquerda, detalhe a direita). A janela de
-            // Ajustes nao tem motor WebView2: le a fotografia real gravada pelo navegador (extensoes_estado.txt)
-            // e manda comandos (ligar/desligar, remover, opcoes) para a janela do perfil.
+            // Extensoes como no Safari 26/Ventura (captura 774x591): duas caixas de 446 px de altura
+            // (lista a esquerda 208 px, detalhe a direita), linhas de 40 px com caixa de selecao 14 pt,
+            // icone real 24 px na lista e 54 px no detalhe; titulo 15 pt semibold e corpo 13/11 pt.
+            // A janela de Ajustes nao tem motor WebView2: le a fotografia real gravada pelo navegador
+            // (extensoes_estado.txt) e manda comandos para a janela do perfil.
             let top = y;
-            let larg = size().width - 48.0;
-            let h_b = 376.0;
-            let be = rf(24.0, top, 24.0 + 206.0, top + h_b);
-            let bd = rf(be.right + 10.0, top, 24.0 + larg, top + h_b);
+            let largura_total = size().width - 40.0;
+            let h_b = 446.0;
+            let be = rf(20.0, top, 20.0 + 208.0, top + h_b);
+            let bd = rf(be.right + 10.0, top, 20.0 + largura_total, top + h_b);
             caixa_fundo(be);
             caixa_fundo(bd);
             let exts = crate::extensoes::ler_snapshot_ext();
@@ -3394,9 +3429,9 @@ fn ajustes(p: RectF) {
                 let sel = (*SEL_EXT.get()).min(exts.len() - 1);
                 *SEL_EXT.get() = sel;
                 push_clip(rf(be.left + 2.0, be.top + 4.0, be.right - 2.0, be.bottom - 4.0));
-                for (i, x) in exts.iter().take(12).enumerate() {
-                    let ry = be.top + 4.0 + i as f32 * 28.0;
-                    let rr = rf(be.left + 3.0, ry, be.right - 4.0, ry + 26.0);
+                for (i, x) in exts.iter().take(11).enumerate() {
+                    let ry = be.top + 4.0 + i as f32 * 40.0;
+                    let rr = rf(be.left + 1.0, ry, be.right - 3.0, ry + 39.0);
                     let escolhido = i == sel;
                     let ativo_ = escolhido && !inativa;
                     if escolhido {
@@ -3405,24 +3440,12 @@ fn ajustes(p: RectF) {
                         fill(rr, if e { col(1.0, 1.0, 1.0, 0.06) } else { col(0.0, 0.0, 0.0, 0.04) }, 5.0);
                     }
                     let c_txt = if ativo_ { rgb(255, 255, 255, 1.0) } else { t_c };
-                    // icone real da extensao (manifest); letra inicial se nao houver PNG
-                    let ir = rf(rr.left + 5.0, ry + 5.0, rr.left + 21.0, ry + 21.0);
-                    let mut pintou = false;
-                    if let Some(png) = &x.icone {
-                        if let Some(b) = bitmap((chave_dom(&x.id), 3), png) {
-                            desenha_bmp(&b, ir, 1.0);
-                            pintou = true;
-                        }
-                    }
-                    if !pintou {
-                        text(&x.nome.chars().next().unwrap_or('?').to_string(), tf("ajCorpoCB"), ir, c_txt);
-                    }
-                    // caixa de selecao: liga/desliga a extensao (o motor confirma pelo comando)
-                    let cb = rf(rr.left + 27.0, ry + 6.0, rr.left + 41.0, ry + 20.0);
+                    // caixa de selecao 14 pt a esquerda (liga/desliga)
+                    let cb = rf(rr.left + 14.0, ry + 13.0, rr.left + 28.0, ry + 27.0);
                     if x.ativa {
                         if ativo_ {
                             fill(cb, rgb(255, 255, 255, 1.0), 3.5);
-                            comum::app2d::polyline(&[pt(cb.left + 3.36, ry + 13.28), pt(cb.left + 6.02, ry + 16.08), pt(cb.left + 10.78, ry + 9.64)], t_b, 1.9, false);
+                            comum::app2d::polyline(&[pt(cb.left + 3.36, ry + 20.28), pt(cb.left + 6.02, ry + 23.08), pt(cb.left + 10.78, ry + 16.64)], t_b, 1.9, false);
                         } else {
                             marca(cb);
                         }
@@ -3431,28 +3454,44 @@ fn ajustes(p: RectF) {
                     } else {
                         caixa_vazia(cb);
                     }
-                    let tx_nome = cb.right + 7.0;
-                    text(&x.nome, aj_fonte_texto(&x.nome, rr.right - tx_nome - 4.0), rf(tx_nome, ry, rr.right - 4.0, ry + 26.0), c_txt);
+                    // icone real 24 px (PNG do manifest); letra inicial se nao houver
+                    let ir = rf(rr.left + 34.0, ry + 8.0, rr.left + 58.0, ry + 32.0);
+                    let mut pintou = false;
+                    if let Some(png) = &x.icone {
+                        if let Some(b) = bitmap((chave_dom(&x.id), 3), png) {
+                            desenha_bmp(&b, ir, 1.0);
+                            pintou = true;
+                        }
+                    }
+                    if !pintou {
+                        fill(ir, if ativo_ { rgb(255, 255, 255, 0.22) } else if e { col(1.0, 1.0, 1.0, 0.08) } else { col(0.0, 0.0, 0.0, 0.06) }, 5.0);
+                        text(&x.nome.chars().next().unwrap_or('?').to_string(), tf("ajCorpoCB"), ir, c_txt);
+                    }
+                    let tx_nome = rr.left + 66.0;
+                    text(&x.nome, aj_fonte_texto(&x.nome, rr.right - tx_nome - 4.0), rf(tx_nome, ry, rr.right - 4.0, ry + 39.0), c_txt);
                     hit(rr, Acao::Ajuste(1180 + i as u16));
-                    hit(rf(cb.left - 3.0, ry, cb.right + 4.0, ry + 26.0), Acao::Ajuste(1460 + i as u16));
+                    hit(rf(cb.left - 3.0, ry, cb.right + 4.0, ry + 39.0), Acao::Ajuste(1460 + i as u16));
                 }
                 pop_clip();
                 let x = &exts[sel];
                 push_clip(rf(bd.left + 2.0, bd.top + 2.0, bd.right - 2.0, bd.bottom - 2.0));
-                let icx = rf(bd.left + 14.0, bd.top + 14.0, bd.left + 52.0, bd.top + 52.0);
+                // detalhe: icone 54 px, titulo 15 pt semibold, versao/provedor 11 pt, descricao 13 pt
+                let icx = rf(bd.left + 12.0, bd.top + 14.0, bd.left + 66.0, bd.top + 68.0);
                 let mut pintou_ic = false;
                 if let Some(png) = &x.icone {
                     if let Some(b) = bitmap((chave_dom(&x.id), 3), png) {
-                        desenha_bmp(&b, rf(icx.left + 3.0, icx.top + 3.0, icx.right - 3.0, icx.bottom - 3.0), 1.0);
+                        desenha_bmp(&b, icx, 1.0);
                         pintou_ic = true;
                     }
                 }
                 if !pintou_ic {
-                    fill(icx, if e { col(1.0, 1.0, 1.0, 0.08) } else { col(0.0, 0.0, 0.0, 0.06) }, 7.0);
-                    text(&x.nome.chars().next().unwrap_or('?').to_string(), tf("ajCorpoCB"), icx, t_c);
+                    fill(icx, if e { col(1.0, 1.0, 1.0, 0.08) } else { col(0.0, 0.0, 0.0, 0.06) }, 11.0);
+                    text(&x.nome.chars().next().unwrap_or('?').to_string(), tf("ajTitulo15B"), icx, t_c);
                 }
-                let tx = icx.right + 10.0;
-                text(&x.nome, tf("ajCorpoB"), rf(tx, icx.top - 1.0, bd.right - 14.0, icx.top + 17.0), t_c);
+                let tx = icx.right + 12.0;
+                // titulo 15 pt semibold; versao/provedor 11 pt cinza na mesma linha (ou na linha de baixo se nao couber)
+                let nome_w = text_w(tf("ajTitulo15B"), &x.nome);
+                text(&x.nome, tf("ajTitulo15B"), rf(tx, icx.top - 2.0, bd.right - 14.0, icx.top + 18.0), t_c);
                 let mut sub = String::new();
                 if !x.versao.is_empty() {
                     sub.push_str(&format!("{} {}", t("Version"), x.versao));
@@ -3463,19 +3502,25 @@ fn ajustes(p: RectF) {
                     }
                     sub.push_str(&format!("({}: {})", aj_txt("Provided by", "提供元"), x.autor));
                 }
+                let disp = bd.right - 14.0 - tx;
+                let mut linha_desc = icx.top + 23.0;
                 if !sub.is_empty() {
-                    text(&sub, aj_fonte_texto(&sub, bd.right - tx - 14.0), rf(tx, icx.top + 17.0, bd.right - 14.0, icx.top + 32.0), t_g);
+                    if nome_w + 8.0 + text_w(tf("ajPeqL"), &sub) <= disp {
+                        text(&sub, tf("ajPeqL"), rf(tx + nome_w + 8.0, icx.top - 1.0, bd.right - 14.0, icx.top + 19.0), t_g);
+                    } else {
+                        text(&sub, aj_fonte_texto(&sub, disp), rf(tx, icx.top + 18.0, bd.right - 14.0, icx.top + 33.0), t_g);
+                        linha_desc = icx.top + 38.0;
+                    }
                 }
-                let mut abaixo = icx.bottom;
+                let mut abaixo = linha_desc;
                 if !x.descricao.is_empty() {
-                    let wdesc = bd.right - 14.0 - tx;
+                    let wdesc = disp;
                     let alt_d = 17.0 * ((text_w(tf("wrap"), &x.descricao) / (wdesc - 2.0)).ceil().max(1.0)).min(3.0);
-                    text(&x.descricao, tf("wrap"), rf(tx, icx.top + 34.0, bd.right - 14.0, icx.top + 34.0 + alt_d), t_c);
-                    abaixo = abaixo.max(icx.top + 34.0 + alt_d);
+                    text(&x.descricao, tf("wrap"), rf(tx, linha_desc, bd.right - 14.0, linha_desc + alt_d), t_c);
+                    abaixo = linha_desc + alt_d;
                 }
-                // botoes: Desinstalar (ou Remover) e, se houver, Opcoes...
-                let mut bx = bd.left + 14.0;
-                let by = abaixo + 8.0;
+                let mut bx = bd.left + 12.0;
+                let by = abaixo.max(icx.top + 44.0) + 8.0;
                 let rot_del = if x.ativa { aj_txt("Uninstall", "アンインストール") } else { aj_txt("Remove", "削除") };
                 let bw_del = (text_w(tf("ajCorpoC"), &rot_del) + 22.0).max(60.0);
                 botao(rf(bx, by, bx + bw_del, by + alt_ctl), &rot_del, 1410 + sel as u16, true);
@@ -3487,10 +3532,10 @@ fn ajustes(p: RectF) {
                 }
                 // separador e permissoes reais do manifest
                 let sep = by + alt_ctl + 10.0;
-                fill(rf(bd.left + 12.0, sep, bd.right - 12.0, sep + 1.0), if e { col(1.0, 1.0, 1.0, 0.08) } else { col(0.0, 0.0, 0.0, 0.08) }, 0.0);
+                fill(rf(bd.left + 12.0, sep, bd.right - 12.0, sep + 1.0), if e { col(1.0, 1.0, 1.0, 0.06) } else { col(0.0, 0.0, 0.0, 0.08) }, 0.0);
                 let mut py = sep + 10.0;
                 text(&aj_txt("Permissions:", "アクセス権:"), tf("ajCorpoB"), rf(bd.left + 14.0, py, bd.right - 14.0, py + 18.0), t_c);
-                py += 22.0;
+                py += 24.0;
                 let ps = ext_permissoes_agrupadas(&x.pasta);
                 if ps.is_empty() {
                     text(&aj_txt("No special permissions", "特別なアクセス権はありません。"), tf("ajCorpo"), rf(bd.left + 14.0, py, bd.right - 14.0, py + 20.0), t_g);
@@ -3500,22 +3545,22 @@ fn ajustes(p: RectF) {
                             break;
                         }
                         text(&format!("• {titulo}"), tf("ajCorpoB"), rf(bd.left + 14.0, py, bd.right - 14.0, py + 18.0), t_c);
-                        py += 18.0;
+                        py += 19.0;
                         let wd = bd.right - 14.0 - (bd.left + 24.0);
                         let alt_d = 15.0 * ((text_w(tf("ajWrap"), desc) / (wd - 2.0)).ceil().max(1.0));
                         let mostra_ate = (bd.bottom - 6.0).max(py);
                         if py + 14.0 <= mostra_ate {
                             text(desc, tf("ajWrap"), rf(bd.left + 24.0, py, bd.right - 14.0, (py + alt_d).min(mostra_ate)), t_g);
                         }
-                        py += alt_d + 9.0;
+                        py += alt_d + 10.0;
                     }
                 }
                 pop_clip();
             }
             y = top + h_b + 8.0;
-            // rodape como no Safari 26 (referencia de posicionamento): caixa de selecao a esquerda e, a direita,
-            // o botao de acao encostado no "?" de ajuda (mesma linha, sem invadir o circulo de ajuda)
-            let cb = rf(24.0, y + 5.0, 38.0, y + 19.0);
+            // rodape igual ao do Safari (referencia): caixa de selecao a esquerda, botao de acao a direita
+            // encostado no "?" de ajuda
+            let cb = rf(20.0, y + 5.0, 34.0, y + 19.0);
             if aj.compartilhar_dispositivos { marca(cb); } else { caixa_vazia(cb); }
             let rot_sh = aj_txt("Share across devices", "デバイス間で共有");
             text(&rot_sh, tf("ajCorpo"), rf(cb.right + 8.0, y, 320.0, y + 24.0), t_c);
@@ -3525,13 +3570,11 @@ fn ajustes(p: RectF) {
             let rr = size().width - 56.0;
             let bt = y + (26.0 - alt_ctl) / 2.0;
             botao(rf(rr - bw, bt, rr, bt + alt_ctl), &bot, 1172, true);
-            y += 28.0;
+            y += 26.0;
             if !a().aviso_ext.is_empty() {
                 let s_ = a().aviso_ext.clone();
-                y += 14.0;
+                y += 16.0;
                 nota(&mut y, &s_);
-            } else {
-                y += 6.0;
             }
         }
         6 => {
@@ -3604,40 +3647,52 @@ fn ajustes(p: RectF) {
             y += 4.0;
         }
         11 => {
-            // Websites no Safari 26: a caixa da esquerda tem o cabecalho de secao "General" (nao clicavel)
-            // e a lista de categorias com icones coloridos; "Lockdown Mode" aparece no fim. A direita,
-            // "Currently Open Websites" e "Configured Websites", ligados aos dados reais do perfil.
-            let cats: [(&str, &str, &str, &str, u32); WEB_CATS_TOTAL] = [
-                ("note.text", "✎", "Reader", "リーダー", 0x2C2C2E),
-                ("checkmark", "✓", "Content Blockers", "コンテンツブロッカー", 0x34C759),
-                ("play.fill", "▶", "Auto-Play", "自動再生", 0xFF9F0A),
-                ("plus.magnifyingglass", "+", "Page Zoom", "ページの拡大/縮小", 0xFF9F0A),
-                ("camera.fill", "●", "Camera", "カメラ", 0x8E8E93),
-                ("microphone.fill", "●", "Microphone", "マイク", 0x8E8E93),
-                ("rectangle.on.rectangle", "▢", "Screen Sharing", "画面共有", 0x32ADE6),
-                ("location.fill", "➤", "Location", "位置情報", 0x0A84FF),
-                ("arrow.down.circle.fill", "↓", "Downloads", "ダウンロード", 0x5E5CE6),
-                ("bell.badge.fill", "●", "Notifications", "通知", 0xFF453A),
-                ("macwindow.on.rectangle", "▣", "Pop-up Windows", "ポップアップウインドウ", 0x8E8E93),
-                ("hand.raised.fill", "✋", "Lockdown Mode", "ロックダウンモード", 0x0A84FF),
-                ("arrow.trianglehead.2.clockwise.rotate.90", "⇥", "Open Links With Profile", "プロファイルでリンクを開く", 0x0A84FF),
+            // Websites no Safari 26 (capturas do usuario em 773x521): a caixa da esquerda tem o cabecalho
+            // de secao "General" (nao clicavel, 11 pt cinza) e categorias com os icones reais do Safari
+            // (28 px) em linhas de 39 px, com barra de rolagem; a direita, "Currently Open Websites" e
+            // "Configured Websites", ligados aos dados reais do perfil.
+            let cats: [(&str, &str, &str, u32); WEB_CATS_TOTAL] = [
+                ("Reader", "リーダー", "▤", 0x2C2C2E),
+                ("Content Blockers", "コンテンツブロッカー", "✓", 0x34C759),
+                ("Auto-Play", "自動再生", "▶", 0xFF9F0A),
+                ("Page Zoom", "ページの拡大/縮小", "+", 0xFF9F0A),
+                ("Camera", "カメラ", "●", 0x8E8E93),
+                ("Microphone", "マイク", "●", 0x8E8E93),
+                ("Screen Sharing", "画面共有", "▢", 0x32ADE6),
+                ("Location", "位置情報", "➤", 0x0A84FF),
+                ("Downloads", "ダウンロード", "↓", 0x5E5CE6),
+                ("Notifications", "通知", "●", 0xFF453A),
+                ("Pop-up Windows", "ポップアップウインドウ", "▣", 0x8E8E93),
+                ("Lockdown Mode", "ロックダウンモード", "✋", 0x0A84FF),
+                ("Open Links With Profile", "プロファイルでリンクを開く", "⇥", 0x0A84FF),
             ];
             let ncats = web_cats_visiveis();
             let sel = (*SEL_SITE_CAT.get()).min(ncats - 1);
             *SEL_SITE_CAT.get() = sel;
             let top = y;
-            let larg = size().width - 48.0;
-            let h_b = 376.0;
-            let be = rf(24.0, top, 24.0 + 206.0, top + h_b);
-            let bd = rf(be.right + 10.0, top, 24.0 + larg, top + h_b);
+            let largura_total = size().width - 40.0;
+            let h_b = 368.0;
+            let be = rf(20.0, top, 20.0 + 240.0, top + h_b);
+            let bd = rf(be.right + 3.0, top, 20.0 + largura_total, top + h_b);
             caixa_fundo(be);
             caixa_fundo(bd);
             // cabecalho de secao "General" (como no Safari 26): nao e item, nao recebe clique
-            text(&aj_txt("General", "一般"), tf("ajPeqL"), rf(be.left + 12.0, be.top + 6.0, be.right - 10.0, be.top + 21.0), t_g);
-            push_clip(rf(be.left + 2.0, be.top + 23.0, be.right - 2.0, be.bottom - 4.0));
-            for (i, (sym, glyph, en, jp, cor)) in cats.iter().take(ncats).enumerate() {
-                let ry = be.top + 24.0 + i as f32 * 26.0;
-                let rr = rf(be.left + 4.0, ry, be.right - 6.0, ry + 25.0);
+            text(&aj_txt("General", "一般"), tf("ajPeqL"), rf(be.left + 15.0, be.top + 6.0, be.right - 10.0, be.top + 21.0), t_g);
+            // lista rolavel de categorias: linhas de 39 px, icones de 28 px, texto 13 pt
+            let view_top = be.top + 24.0;
+            let view_bottom = be.bottom - 3.0;
+            let view_h = view_bottom - view_top;
+            let content_h = ncats as f32 * WEB_CAT_ROW_H;
+            let max_scroll = (content_h - view_h).max(0.0);
+            let scroll = (*WEB_CAT_SCROLL.get()).clamp(0.0, max_scroll);
+            *WEB_CAT_SCROLL.get() = scroll;
+            push_clip(rf(be.left + 2.0, view_top, be.right - 21.0, view_bottom));
+            for (i, (en, jp, glyph, cor)) in cats.iter().take(ncats).enumerate() {
+                let ry = view_top + i as f32 * WEB_CAT_ROW_H - scroll;
+                if ry + 38.0 < view_top || ry > view_bottom {
+                    continue;
+                }
+                let rr = rf(be.left + 1.0, ry, be.right - 21.0, ry + 38.0);
                 let escolhido = i == sel;
                 let ativo_ = escolhido && !inativa;
                 if escolhido {
@@ -3645,25 +3700,32 @@ fn ajustes(p: RectF) {
                 } else if quente(&rr) && !inativa {
                     fill(rr, if e { col(1.0, 1.0, 1.0, 0.06) } else { col(0.0, 0.0, 0.0, 0.04) }, 5.0);
                 }
-                // icone da categoria: quadrado colorido com SF Symbol branco (letra/glyph de reserva)
-                let cg = col((cor >> 16 & 255) as f32 / 255.0, (cor >> 8 & 255) as f32 / 255.0, (cor & 255) as f32 / 255.0, 1.0);
-                let ic_box = rf(rr.left + 5.0, ry + 2.5, rr.left + 25.0, ry + 22.5);
-                fill(ic_box, cg, 5.0);
-                let mut pintou = false;
-                unsafe {
-                    if let Ok(br) = rt().CreateSolidColorBrush(&rgb(255, 255, 255, 1.0), None) {
-                        pintou = comum::simbolo::draw(rt(), sym, rf(ic_box.left + 3.5, ic_box.top + 3.5, ic_box.right - 3.5, ic_box.bottom - 3.5), &br);
-                    }
-                }
-                if !pintou {
-                    text(glyph, tf("ajCorpoCB"), ic_box, rgb(255, 255, 255, 1.0));
+                // icone real do Safari (PNG 64 px @2x desenhado a 28 px); se faltar, quadrado colorido + glyph
+                let ic = rf(rr.left + 15.0, ry + 5.0, rr.left + 43.0, ry + 33.0);
+                let bmp = WEB_ICONES.get(i).and_then(|png| bitmap((0x7FFF_FFE0 + i as u32, 9), png));
+                if let Some(bmp) = bmp {
+                    desenha_bmp(&bmp, ic, 1.0);
+                } else {
+                    let cg = col((cor >> 16 & 255) as f32 / 255.0, (cor >> 8 & 255) as f32 / 255.0, (cor & 255) as f32 / 255.0, 1.0);
+                    fill(ic, cg, 7.0);
+                    text(glyph, tf("ajCorpoCB"), ic, rgb(255, 255, 255, 1.0));
                 }
                 let nome = aj_txt(en, jp);
                 let c_txt = if ativo_ { rgb(255, 255, 255, 1.0) } else { t_c };
-                text(&nome, aj_fonte_texto(&nome, rr.right - rr.left - 40.0), rf(rr.left + 32.0, ry, rr.right - 4.0, ry + 25.0), c_txt);
+                let tx = rr.left + 55.0;
+                text(&nome, aj_fonte_texto(&nome, rr.right - tx - 4.0), rf(tx, ry, rr.right - 4.0, ry + 38.0), c_txt);
                 hit(rr, Acao::Ajuste(1700 + i as u16));
             }
             pop_clip();
+            // barra de rolagem (trilho discreto + polegar de 8 px), como na captura
+            if max_scroll > 0.5 {
+                let scx = be.right - 13.0;
+                let track = rf(scx - 7.0, view_top + 2.0, scx + 7.0, view_bottom - 2.0);
+                fill(track, if e { col(1.0, 1.0, 1.0, 0.04) } else { col(0.0, 0.0, 0.0, 0.035) }, 7.0);
+                let th = ((view_h / content_h) * (track.bottom - track.top)).clamp(44.0, track.bottom - track.top);
+                let ty = track.top + (scroll / max_scroll) * ((track.bottom - track.top) - th);
+                fill(rf(scx - 4.0, ty, scx + 4.0, ty + th), if e { col(1.0, 1.0, 1.0, 0.34) } else { col(0.0, 0.0, 0.0, 0.30) }, 4.0);
+            }
             let desc_ = match sel {
                 0 => aj_txt("Use Reader automatically on the websites below:", "以下のWebサイトで自動的にリーダーを使用:"),
                 1 => aj_txt("Use content blockers on the websites below:", "以下のWebサイトでコンテンツブロッカーを使用:"),
@@ -3681,13 +3743,13 @@ fn ajustes(p: RectF) {
             };
             let extra_desc = if sel == WEB_CAT_LOCKDOWN { 20.0 } else { 0.0 };
             if sel == WEB_CAT_LOCKDOWN {
-                text(&desc_, tf("wrap"), rf(bd.left + 12.0, bd.top + 9.0, bd.right - 12.0, bd.top + 48.0), t_c);
+                text(&desc_, tf("wrap"), rf(bd.left + 20.0, bd.top + 14.0, bd.right - 20.0, bd.top + 52.0), t_c);
             } else {
-                text(&desc_, aj_fonte_texto(&desc_, bd.right - bd.left - 24.0), rf(bd.left + 12.0, bd.top + 10.0, bd.right - 12.0, bd.top + 30.0), t_c);
+                text(&desc_, aj_fonte_texto(&desc_, bd.right - bd.left - 40.0), rf(bd.left + 20.0, bd.top + 14.0, bd.right - 20.0, bd.top + 34.0), t_c);
             }
             // Notifications: abaixo da lista fica o checkbox que permite/desliga o proprio pedido de permissao
             let extra_notif = if sel == 9 { 24.0 } else { 0.0 };
-            let lista = rf(bd.left + 12.0, bd.top + 36.0 + extra_desc, bd.right - 12.0, bd.bottom - 46.0 - extra_notif);
+            let lista = rf(bd.left + 20.0, bd.top + 43.0 + extra_desc, bd.right - 20.0, bd.bottom - 50.0 - extra_notif);
             fill(lista, if e { col(0.0, 0.0, 0.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.02) }, 4.0);
             stroke_rect(inflate(lista, -0.5), if e { col(1.0, 1.0, 1.0, 0.07) } else { col(0.0, 0.0, 0.0, 0.10) }, 4.0, 1.0);
             let linhas = web_linhas_cat(sel);
@@ -3708,7 +3770,7 @@ fn ajustes(p: RectF) {
                     let site = &linhas[i].0;
                     let escolhido = tem_sel && i == sel_idx;
                     let ativo_ = escolhido && !inativa;
-                    let rr = rf(lista.left + 4.0, ry, lista.right - 4.0, ry + 25.0);
+                    let rr = rf(lista.left + 4.0, ry, lista.right - 4.0, ry + 27.0);
                     if escolhido {
                         fill(rr, if inativa { if e { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.07) } } else { t_b }, 4.5);
                     } else if quente(&rr) && !inativa {
@@ -3716,67 +3778,75 @@ fn ajustes(p: RectF) {
                     }
                     let c_txt = if ativo_ { rgb(255, 255, 255, 1.0) } else { t_c };
                     let lim_txt = rr.right - pop_w - 8.0;
-                    text(site, aj_fonte_texto(site, lim_txt - (rr.left + 8.0) - 2.0), rf(rr.left + 8.0, ry, lim_txt, ry + 25.0), c_txt);
-                    hit(rf(rr.left, ry, rr.right - pop_w - 4.0, ry + 25.0), Acao::Ajuste(1620 + i as u16));
+                    text(site, aj_fonte_texto(site, lim_txt - (rr.left + 8.0) - 2.0), rf(rr.left + 8.0, ry, lim_txt, ry + 27.0), c_txt);
+                    hit(rf(rr.left, ry, rr.right - pop_w - 4.0, ry + 27.0), Acao::Ajuste(1620 + i as u16));
                     let valor = web_site_valor(sel, site, &aj);
-                    popup_mini(rf(rr.right - 4.0 - pop_w, ry + 1.5, rr.right - 4.0, ry + 1.5 + pop_h), &valor, 1500 + i as u16, true);
+                    let pt_ = ry + (27.0 - pop_h) / 2.0;
+                    popup_mini(rf(rr.right - 4.0 - pop_w, pt_, rr.right - 4.0, pt_ + pop_h), &valor, 1500 + i as u16, true);
                 };
-                let mut ry = lista.top + 6.0;
                 let mut usados = 0usize;
+                let mut ry = lista.top + 4.0;
                 if n_ab > 0 {
                     text(&aj_txt("Currently Open Websites", "現在開いているWebサイト"), tf("ajPeqL"), rf(lista.left + 10.0, ry, lista.right - 10.0, ry + 16.0), t_g);
-                    ry += 19.0;
+                    ry = lista.top + 35.0;
                     let mostrar = n_ab.min(4);
                     for i in 0..mostrar {
                         desenha(i, ry, &linhas);
-                        ry += 26.0;
+                        ry += 29.0;
                         usados += 1;
                     }
                 }
                 let n_conf = linhas.len() - n_ab;
                 let mostrar_conf = n_conf.min(9usize.saturating_sub(usados));
                 if mostrar_conf > 0 {
+                    if n_ab > 0 {
+                        ry += 6.0;
+                    }
                     text(&aj_txt("Configured Websites", "設定済みのWebサイト"), tf("ajPeqL"), rf(lista.left + 10.0, ry, lista.right - 10.0, ry + 16.0), t_g);
-                    ry += 19.0;
+                    ry += 31.0;
                     for j in 0..mostrar_conf {
                         let idx = n_ab + j;
                         desenha(idx, ry, &linhas);
-                        ry += 26.0;
+                        ry += 29.0;
                     }
                 }
                 pop_clip();
             }
-            // rodape da caixa da direita: botao Excluir (apaga a regra do site selecionado) e o padrao dos outros sites
-            let by_del = bd.bottom - 8.0 - alt_ctl;
+            // rodape da caixa da direita: botao Excluir e o padrao dos outros sites (centro a 28 px do fundo)
+            let centro_rod = bd.bottom - 28.0;
+            let by_del = centro_rod - alt_ctl / 2.0;
+            let by_pop = centro_rod - pop_h / 2.0;
             if sel == 9 {
-                let y_n = by_del - 24.0;
-                let cb = rf(bd.left + 14.0, y_n + 5.0, bd.left + 28.0, y_n + 19.0);
+                let y_n = by_del - 26.0;
+                let cb = rf(bd.left + 20.0, y_n + 5.0, bd.left + 34.0, y_n + 19.0);
                 if aj.notificacoes_perguntar { marca(cb); } else { caixa_vazia(cb); }
                 let rot_n = aj_txt("Allow websites to ask for permission to send notifications", "Webサイトによる通知の送信許可の要求を許可");
-                text(&rot_n, aj_fonte_texto(&rot_n, bd.right - 14.0 - (cb.right + 8.0) - 2.0), rf(cb.right + 8.0, y_n, bd.right - 14.0, y_n + 24.0), t_c);
-                hit(rf(cb.left - 3.0, y_n, bd.right - 14.0, y_n + 24.0), Acao::Ajuste(1382));
+                text(&rot_n, aj_fonte_texto(&rot_n, bd.right - 20.0 - (cb.right + 8.0) - 2.0), rf(cb.right + 8.0, y_n, bd.right - 20.0, y_n + 24.0), t_c);
+                hit(rf(cb.left - 3.0, y_n, bd.right - 20.0, y_n + 24.0), Acao::Ajuste(1382));
             }
             let configurado = tem_sel && web_site_configurado(sel, &linhas[sel_idx].0);
             let rot_del = aj_txt("Remove", "削除");
             let bw_del = (text_w(tf("ajCorpoC"), &rot_del) + 24.0).max(52.0);
             if configurado {
-                botao(rf(bd.left + 14.0, by_del, bd.left + 14.0 + bw_del, by_del + alt_ctl), &rot_del, 1380, true);
+                botao(rf(bd.left + 20.0, by_del, bd.left + 20.0 + bw_del, by_del + alt_ctl), &rot_del, 1380, true);
             } else {
                 let rad_ = if vidro { alt_ctl / 2.0 } else { 5.5 };
-                fill(rf(bd.left + 14.0, by_del, bd.left + 14.0 + bw_del, by_del + alt_ctl), if e { col(1.0, 1.0, 1.0, 0.06) } else { col(0.0, 0.0, 0.0, 0.035) }, rad_);
-                text(&rot_del, tf("ajCorpoC"), rf(bd.left + 14.0, by_del, bd.left + 14.0 + bw_del, by_del + alt_ctl), col(t_g.r, t_g.g, t_g.b, 0.65));
+                fill(rf(bd.left + 20.0, by_del, bd.left + 20.0 + bw_del, by_del + alt_ctl), if e { col(1.0, 1.0, 1.0, 0.06) } else { col(0.0, 0.0, 0.0, 0.035) }, rad_);
+                text(&rot_del, tf("ajCorpoC"), rf(bd.left + 20.0, by_del, bd.left + 20.0 + bw_del, by_del + alt_ctl), col(t_g.r, t_g.g, t_g.b, 0.65));
             }
             // Lockdown Mode nao tem pop-up de padrao (so o botao Excluir, como na captura do Safari 26)
             if sel != WEB_CAT_LOCKDOWN {
                 let pw_d = web_pop_w_default(sel);
-                let bp = rf(bd.right - 14.0 - pw_d, by_del, bd.right - 14.0, by_del + pop_h);
+                let bp = rf(bd.right - 28.0 - pw_d, by_pop, bd.right - 28.0, by_pop + pop_h);
                 let rot_ = aj_txt("Default setting for other websites:", "これ以外のWebサイトでのデフォルト設定:");
-                let espaco = (bp.left - 8.0) - (bd.left + 80.0);
-                text(&rot_, aj_fonte_rotulo(&rot_, espaco), rf(bd.left + 80.0, by_del + (alt_ctl - 18.0) / 2.0, bp.left - 8.0, by_del + (alt_ctl - 18.0) / 2.0 + 20.0), t_c);
+                let espaco = (bp.left - 10.0) - (bd.left + 20.0 + bw_del + 12.0);
+                let label_r = bp.left - 10.0;
+                let tx_l = (label_r - text_w(tf("ajCorpoR"), &rot_) - 16.0).max(bd.left + 20.0 + bw_del + 10.0);
+                text(&rot_, aj_fonte_rotulo(&rot_, espaco), rf(tx_l, centro_rod - 10.0, label_r, centro_rod + 10.0), t_c);
                 popup_mini(bp, &web_default_label(sel, &aj), 1381, web_cat_default_habilitado(sel));
             }
             y = top + h_b + 8.0;
-            let cb = rf(24.0, y + 5.0, 38.0, y + 19.0);
+            let cb = rf(20.0, y + 5.0, 34.0, y + 19.0);
             if aj.compartilhar_dispositivos { marca(cb); } else { caixa_vazia(cb); }
             let rot_sh = aj_txt("Share across devices", "デバイス間で共有");
             text(&rot_sh, tf("ajCorpo"), rf(cb.right + 8.0, y, 320.0, y + 24.0), t_c);
