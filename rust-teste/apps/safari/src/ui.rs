@@ -295,6 +295,7 @@ pub fn fontes() {
         ("ajCorpo", f(15.0, n, L, None)),
         ("ajCorpoB", f(14.0, sb, L, None)),
         ("ajCorpoC", f(15.0, n, C, None)),
+        ("ajCorpoCB", f(15.0, sb, C, None)),
         ("ajCorpoR", f(15.0, n, T, None)),
         ("ajCorpoMR", f(14.0, n, T, None)),
         ("ajCorpoNR", f(13.0, n, T, None)),
@@ -2109,11 +2110,74 @@ fn ajustes(p: RectF) {
             );
         }
         1 => {
+            // Layout de abas: duas miniaturas selecionáveis, como as miniaturas de Aparência dos Ajustes do WacOS
+            // e o painel de Abas do Safari do Mac: mini janela do Safari, anel na cor de destaque na escolhida e
+            // o rótulo embaixo (o escolhido em negrito).
+            let rot = {
+                let r = t("Tab layout");
+                if r.ends_with(':') || r.ends_with('：') || r.ends_with('…') || r.ends_with("...") { r } else { format!("{r}:") }
+            };
+            let (tw, th, gap) = (104.0f32, 70.0f32, 38.0f32);
+            let tx0 = ctl_l + 6.0;
+            let ty = y + 2.0;
+            text(&rot, tf("ajCorpoR"), rf(lab_l, ty, lab_r, ty + th), t_c);
+            let compacto = aj.layout == "compacto";
+            let cor_anel = if inativa { t_g } else { t_b };
+            for k in 0..2 {
+                let tile_compacto = k == 1;
+                let x = tx0 + k as f32 * (tw + gap);
+                let t_ = rf(x, ty, x + tw, ty + th);
+                // fundo em degradê: as mesmas cores das miniaturas de Aparência dos Ajustes do WacOS
+                let stops: &[(f32, Cor)] = if e {
+                    &[(0.0, col(0.33, 0.33, 0.72, 1.0)), (0.55, col(0.14, 0.16, 0.52, 1.0)), (1.0, col(0.05, 0.07, 0.28, 1.0))]
+                } else {
+                    &[(0.0, col(0.80, 0.82, 0.86, 1.0)), (0.55, col(0.35, 0.58, 0.92, 1.0)), (1.0, col(0.10, 0.36, 0.85, 1.0))]
+                };
+                unsafe {
+                    if let Some(lb) = comum::linear(rt(), stops, pt(t_.left, t_.top), pt(t_.right, t_.bottom)) {
+                        let br: ID2D1Brush = lb.cast().unwrap();
+                        rt().FillRoundedRectangle(&comum::rr(t_, 8.0, 8.0), &br);
+                    }
+                }
+                // mini janela do Safari
+                let w = rf(t_.left + 14.0, t_.top + 14.0, t_.right - 5.0, t_.bottom - 4.0);
+                let (wc, wb) = if e { (rgb(40, 40, 42, 1.0), col(1.0, 1.0, 1.0, 0.14)) } else { (rgb(248, 248, 250, 1.0), col(0.0, 0.0, 0.0, 0.12)) };
+                fill(w, wc, 5.0);
+                stroke_rect(rf(w.left + 0.5, w.top + 0.5, w.right - 0.5, w.bottom - 0.5), wb, 4.5, 0.5);
+                let cores = [rgb(255, 95, 87, 1.0), rgb(254, 188, 46, 1.0), rgb(40, 200, 64, 1.0)];
+                for (i, c) in cores.into_iter().enumerate() {
+                    circle(pt(w.left + 8.0 + i as f32 * 5.5, w.top + 7.5), 1.7, c, true, 0.0);
+                }
+                let barra = if e { col(1.0, 1.0, 1.0, 0.16) } else { col(0.0, 0.0, 0.0, 0.10) };
+                if tile_compacto {
+                    // compacto: barra de endereço menor e as abas em pílulas na mesma linha
+                    fill(rf(w.left + 24.0, w.top + 4.5, w.right - 25.0, w.top + 10.5), barra, 3.0);
+                    fill(rf(w.right - 21.0, w.top + 4.5, w.right - 13.0, w.top + 10.5), barra, 3.0);
+                    fill(rf(w.right - 11.0, w.top + 4.5, w.right - 4.0, w.top + 10.5), barra, 3.0);
+                } else {
+                    // separado: barra de endereço larga e a barra de abas embaixo, com três abas
+                    fill(rf(w.left + 24.0, w.top + 4.5, w.right - 5.0, w.top + 10.5), barra, 3.0);
+                    let ty2 = w.top + 14.0;
+                    fill(rf(w.left + 1.0, ty2, w.right - 1.0, w.bottom - 1.0), if e { rgb(32, 32, 34, 1.0) } else { rgb(242, 242, 245, 1.0) }, 3.0);
+                    let ativa = if e { col(1.0, 1.0, 1.0, 0.16) } else { col(0.0, 0.0, 0.0, 0.09) };
+                    let apagada = if e { col(1.0, 1.0, 1.0, 0.06) } else { col(0.0, 0.0, 0.0, 0.04) };
+                    fill(rf(w.left + 2.0, ty2, w.left + 26.0, ty2 + 9.0), ativa, 2.5);
+                    fill(rf(w.left + 28.0, ty2, w.left + 46.0, ty2 + 9.0), apagada, 2.5);
+                    fill(rf(w.left + 48.0, ty2, w.left + 66.0, ty2 + 9.0), apagada, 2.5);
+                }
+                stroke_rect(rf(t_.left + 0.5, t_.top + 0.5, t_.right - 0.5, t_.bottom - 0.5), if e { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.1) }, 7.5, 0.5);
+                if compacto == tile_compacto {
+                    stroke_rect(inflate(t_, 2.0), cor_anel, 10.0, 3.0);
+                }
+                let rotulo = if tile_compacto { t("Compact") } else { t("Separate") };
+                text(&rotulo, if compacto == tile_compacto { tf("ajCorpoCB") } else { tf("ajCorpoC") }, rf(t_.left - 16.0, t_.bottom + 7.0, t_.right + 16.0, t_.bottom + 25.0), t_c);
+                hit(rf(t_.left - 4.0, t_.top - 4.0, t_.right + 4.0, t_.bottom + 26.0), Acao::Ajuste(if tile_compacto { 901 } else { 900 }));
+            }
+            y = ty + th + 7.0 + 20.0 + 12.0;
             caixa(
                 &mut y,
-                &t("Tabs"),
+                "",
                 &[
-                    ln(t("Tab layout"), if aj.layout == "compacto" { t("Compact") } else { t("Separate") }, 1),
                     ln(t("Always show tab bar"), b(aj.sempre_barra_abas), 2),
                     ln(t("Show color in tab bar"), b(aj.cor_na_barra), 3),
                     ln(t("Show Favorites Bar"), b(aj.barra_favoritos), 5),
@@ -2310,6 +2374,8 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
                 a().ajustes.layout = if id == 2 { "compacto".into() } else { "separado".into() };
             }
         }
+        900 => a().ajustes.layout = "separado".into(),
+        901 => a().ajustes.layout = "compacto".into(),
         2 => aj.sempre_barra_abas = !aj.sempre_barra_abas,
         3 => aj.cor_na_barra = !aj.cor_na_barra,
         4 => aj.bloquear_rastreadores = !aj.bloquear_rastreadores,
