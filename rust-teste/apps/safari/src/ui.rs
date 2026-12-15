@@ -1927,8 +1927,9 @@ fn icone_painel(sym: &str) -> (f32, f32) {
 
 // ------------------------------------------------------------------ Websites: dados reais por categoria
 const WEB_CATS_TOTAL: usize = 13;
+const WEB_CAT_LOCKDOWN: usize = 11;
 /// hosts abertos agora nas janelas do navegador deste perfil (arquivos abertos/<perfil>_<pid>.txt
-/// gravados a cada segundo pela janela do navegador; ignoramos os que pararam de atualizar)
+/// gravados a cada segundo pela janela do navegador; a primeira linha e "#<epoch>")
 fn web_sites_abertos() -> Vec<String> {
     let dir = dados::pasta().join("abertos");
     let prefix = format!("{}_", dados::nome_seguro(&dados::perfil_atual()));
@@ -1943,8 +1944,6 @@ fn web_sites_abertos() -> Vec<String> {
             let Ok(s) = std::fs::read_to_string(e.path()) else { continue };
             let mut linhas = s.lines();
             let primeira = linhas.next().unwrap_or("");
-            // arquivos gravados pelo navegador tem "#<epoch>" na primeira linha (batimento de 1 s);
-            // se o carimbo sumiu ou ficou velho, a janela foi fechada e o arquivo e ignorado
             let (fresco, inicio_carimbo) = match primeira.strip_prefix('#').and_then(|x| x.trim().parse::<i64>().ok()) {
                 Some(ts) => (agora - ts <= 5, true),
                 None => (true, false),
@@ -1976,12 +1975,12 @@ fn web_cats_visiveis() -> usize {
 /// tipo de permissao do WebView2 ligado a cada categoria do painel Websites
 fn web_cat_tipo(cat: usize) -> &'static str {
     match cat {
-        5 => "camera",
-        6 => "microphone",
-        7 => "screen",
-        8 => "location",
-        9 => "downloads",
-        10 => "notifications",
+        4 => "camera",
+        5 => "microphone",
+        6 => "screen",
+        7 => "location",
+        8 => "downloads",
+        9 => "notifications",
         _ => "",
     }
 }
@@ -2013,64 +2012,28 @@ fn web_perm_padrao_label(v: &str) -> String {
 /// largura do pop-up de uma linha da lista conforme o texto possivel
 fn web_pop_w(cat: usize) -> f32 {
     match cat {
-        3 => 206.0,
-        11 => 140.0,
+        2 => 206.0,
+        10 => 140.0,
         12 => 150.0,
         _ => 96.0,
     }
 }
 fn web_pop_w_default(cat: usize) -> f32 {
     match cat {
-        3 => 206.0,
-        11 => 140.0,
+        2 => 206.0,
+        10 => 140.0,
         12 => 150.0,
         _ => 104.0,
     }
 }
-/// dominios com regra explicita (salva) na categoria
+/// dominios com regra explicita (salva) na categoria (Lockdown Mode nao tem regras configuraveis aqui)
 fn web_sites_cat(cat: usize) -> Vec<String> {
     match cat {
-        0 => {
-            let mut v: Vec<String> = Vec::new();
-            let mut add = |d: &str| {
-                if !d.is_empty() && !v.iter().any(|x| x == d) {
-                    v.push(d.to_string());
-                }
-            };
-            for d in dados::leitor_sites() {
-                add(&d);
-            }
-            for (d, _) in dados::zoom_sites() {
-                add(&d);
-            }
-            for (d, _, _) in dados::permissoes() {
-                add(&d);
-            }
-            for (d, _) in dados::permissoes_ask_lista() {
-                add(&d);
-            }
-            for (d, _) in dados::bloqueadores_lista() {
-                add(&d);
-            }
-            for (d, _) in dados::autoplay_lista() {
-                add(&d);
-            }
-            for (d, _) in dados::popups_lista() {
-                add(&d);
-            }
-            for (d, _) in dados::rotas_lista() {
-                add(&d);
-            }
-            v.sort_by_key(|x| x.to_lowercase());
-            v
-        }
-        1 => dados::leitor_sites(),
-        2 => dados::bloqueadores_lista().into_iter().map(|(d, _)| d).collect(),
-        3 => dados::autoplay_lista().into_iter().map(|(d, _)| d).collect(),
-        4 => dados::zoom_sites().into_iter().map(|(d, _)| d).collect(),
-        11 => dados::popups_lista().into_iter().map(|(d, _)| d).collect(),
-        12 => dados::rotas_lista().into_iter().map(|(d, _)| d).collect(),
-        _ => {
+        0 => dados::leitor_sites(),
+        1 => dados::bloqueadores_lista().into_iter().map(|(d, _)| d).collect(),
+        2 => dados::autoplay_lista().into_iter().map(|(d, _)| d).collect(),
+        3 => dados::zoom_sites().into_iter().map(|(d, _)| d).collect(),
+        4..=9 => {
             let tp = web_cat_tipo(cat);
             let mut v: Vec<String> = dados::permissoes().into_iter().filter(|(_, k, _)| k == tp).map(|(d, _, _)| d).collect();
             for (d, k) in dados::permissoes_ask_lista() {
@@ -2080,12 +2043,19 @@ fn web_sites_cat(cat: usize) -> Vec<String> {
             }
             v
         }
+        10 => dados::popups_lista().into_iter().map(|(d, _)| d).collect(),
+        11 => Vec::new(),
+        12 => dados::rotas_lista().into_iter().map(|(d, _)| d).collect(),
+        _ => Vec::new(),
     }
 }
-/// lista da direita: primeiro "Currently Open Websites" (todas abertas), depois "Configured Websites"
-/// (regras salvas; um site aberto pode aparecer nos dois grupos, como no Safari)
+/// lista da direita: "Currently Open Websites" (todas abertas) e depois "Configured Websites" (regras salvas).
+/// Um site aberto pode aparecer nos dois grupos, como no Safari. "Lockdown Mode" fica sempre vazio aqui.
 fn web_linhas_cat(cat: usize) -> Vec<(String, bool)> {
     let mut v: Vec<(String, bool)> = Vec::new();
+    if cat == WEB_CAT_LOCKDOWN {
+        return v;
+    }
     for d in web_sites_abertos() {
         v.push((d, true));
     }
@@ -2094,48 +2064,46 @@ fn web_linhas_cat(cat: usize) -> Vec<(String, bool)> {
     }
     v
 }
-/// o dominio tem uma regra explicita salva nesta categoria?
 fn web_site_configurado(cat: usize, dom: &str) -> bool {
     match cat {
-        0 => web_sites_cat(0).iter().any(|x| x == dom),
-        1 => dados::leitor_sites().iter().any(|x| x == dom),
-        2 => dados::bloqueador_site(dom).is_some(),
-        3 => dados::autoplay_site(dom).is_some(),
-        4 => dados::zoom_sites().iter().any(|(d, _)| d == dom),
-        5..=10 => dados::permissao_estado(dom, web_cat_tipo(cat)).is_some(),
-        11 => dados::popup_site(dom).is_some(),
+        0 => dados::leitor_sites().iter().any(|x| x == dom),
+        1 => dados::bloqueador_site(dom).is_some(),
+        2 => dados::autoplay_site(dom).is_some(),
+        3 => dados::zoom_sites().iter().any(|(d, _)| d == dom),
+        4..=9 => dados::permissao_estado(dom, web_cat_tipo(cat)).is_some(),
+        10 => dados::popup_site(dom).is_some(),
         12 => dados::rota_site(dom).is_some(),
         _ => false,
     }
 }
-/// texto do pop-up de um site na categoria: a regra explicita ou, se nao houver, o padrao efetivo
+/// texto do pop-up de um site: a regra explicita ou, se nao houver, o padrao efetivo
 fn web_site_valor(cat: usize, dom: &str, aj: &dados::Ajustes) -> String {
     match cat {
-        1 => {
+        0 => {
             if dados::leitor_sites().iter().any(|x| x == dom) {
                 aj_txt("On", "オン")
             } else {
                 aj_txt("Off", "オフ")
             }
         }
-        2 => {
+        1 => {
             if dados::bloqueador_ativo(dom, aj.bloquear_rastreadores) {
                 aj_txt("On", "オン")
             } else {
                 aj_txt("Off", "オフ")
             }
         }
-        3 => web_autoplay_label(&dados::autoplay_modo(dom, &aj.autoplay_padrao)),
-        4 => {
+        2 => web_autoplay_label(&dados::autoplay_modo(dom, &aj.autoplay_padrao)),
+        3 => {
             let z = dados::zoom_sites().into_iter().find(|(d, _)| d == dom).map(|(_, z)| z).unwrap_or(aj.zoom);
             web_zoom_label(z)
         }
-        5..=10 => {
+        4..=9 => {
             let tp = web_cat_tipo(cat);
             let est = dados::permissao_estado(dom, tp).unwrap_or_else(|| dados::permissao_padrao(tp));
             web_perm_padrao_label(&est)
         }
-        11 => web_popup_label(&dados::popup_modo(dom, &aj.bloquear_popups)),
+        10 => web_popup_label(&dados::popup_modo(dom, &aj.bloquear_popups)),
         12 => match dados::rota_site(dom) {
             Some(p) => perfil_exibir(&p),
             None => aj_txt("Current Profile", "現在のプロファイル"),
@@ -2143,27 +2111,28 @@ fn web_site_valor(cat: usize, dom: &str, aj: &dados::Ajustes) -> String {
         _ => String::new(),
     }
 }
-/// texto do pop-up "Default setting for other websites" (o padrao efetivo)
 fn web_default_label(cat: usize, aj: &dados::Ajustes) -> String {
     match cat {
-        1 => aj_txt("Off", "オフ"),
-        2 => {
+        0 => aj_txt("Off", "オフ"),
+        1 => {
             if aj.bloquear_rastreadores {
                 aj_txt("On", "オン")
             } else {
                 aj_txt("Off", "オフ")
             }
         }
-        3 => web_autoplay_label(&aj.autoplay_padrao),
-        4 => web_zoom_label(aj.zoom),
-        5..=10 => web_perm_padrao_label(&dados::permissao_padrao(web_cat_tipo(cat))),
-        11 => web_popup_label(&aj.bloquear_popups),
+        2 => web_autoplay_label(&aj.autoplay_padrao),
+        3 => web_zoom_label(aj.zoom),
+        4..=9 => web_perm_padrao_label(&dados::permissao_padrao(web_cat_tipo(cat))),
+        10 => web_popup_label(&aj.bloquear_popups),
         12 => aj_txt("Current Profile", "現在のプロファイル"),
         _ => String::new(),
     }
 }
+/// categorias com pop-up de padrao ativo (Reader e Open Links With Profile ficam desabilitados;
+/// Lockdown Mode nem tem pop-up de padrao)
 fn web_cat_default_habilitado(cat: usize) -> bool {
-    matches!(cat, 2..=11)
+    matches!(cat, 1..=10)
 }
 /// aplica o zoom a todas as abas abertas do dominio (se dom vazio, respeita as regras por site)
 fn aplicar_zoom_dominio(dom: &str, z: f64) {
@@ -2274,7 +2243,7 @@ pub struct TransAjustes {
 }
 static TRANS: Global<Option<TransAjustes>> = Global::new(None);
 static PAINEL_DESENHO: Global<Option<u8>> = Global::new(None);
-static SEL_SITE_CAT: Global<usize> = Global::new(1);
+static SEL_SITE_CAT: Global<usize> = Global::new(0);
 static SEL_SITE_ROW: Global<usize> = Global::new(0);
 static SEL_EXT: Global<usize> = Global::new(0);
 // Perfis (painel do Safari 26): perfil selecionado na lista, aba (geral/extensiones), estado da folha "criar perfil"
@@ -3635,24 +3604,23 @@ fn ajustes(p: RectF) {
             y += 4.0;
         }
         11 => {
-            // Websites no Safari: duas caixas (categorias a esquerda, sites da categoria a direita). Tudo
-            // ligado aos dados reais do perfil: regras explicitas por dominio + padrao global da categoria.
-            // A lista da direita tem "Currently Open Websites" (hosts das janelas abertas, publicado pelo
-            // navegador) e "Configured Websites" (regras salvas), como no Safari do macOS.
-            let cats: [(&str, &str, &str, u32); WEB_CATS_TOTAL] = [
-                ("≡", "General", "一般", 0x8E8E93),
-                ("▤", "Reader", "リーダー", 0x0A84FF),
-                ("✓", "Content Blockers", "コンテンツブロッカー", 0x34C759),
-                ("▶", "Auto-Play", "自動再生", 0xFF9F0A),
-                ("+", "Page Zoom", "ページの拡大/縮小", 0xFF9F0A),
-                ("●", "Camera", "カメラ", 0x8E8E93),
-                ("●", "Microphone", "マイク", 0x8E8E93),
-                ("▢", "Screen Sharing", "画面共有", 0x0A84FF),
-                ("➤", "Location", "位置情報", 0x0A84FF),
-                ("↓", "Downloads", "ダウンロード", 0x5E5CE6),
-                ("●", "Notifications", "通知", 0xF74F9E),
-                ("▣", "Pop-up Windows", "ポップアップウインドウ", 0x8E8E93),
-                ("⇥", "Open Links With Profile", "プロファイルでリンクを開く", 0x0A84FF),
+            // Websites no Safari 26: a caixa da esquerda tem o cabecalho de secao "General" (nao clicavel)
+            // e a lista de categorias com icones coloridos; "Lockdown Mode" aparece no fim. A direita,
+            // "Currently Open Websites" e "Configured Websites", ligados aos dados reais do perfil.
+            let cats: [(&str, &str, &str, &str, u32); WEB_CATS_TOTAL] = [
+                ("note.text", "✎", "Reader", "リーダー", 0x2C2C2E),
+                ("checkmark", "✓", "Content Blockers", "コンテンツブロッカー", 0x34C759),
+                ("play.fill", "▶", "Auto-Play", "自動再生", 0xFF9F0A),
+                ("plus.magnifyingglass", "+", "Page Zoom", "ページの拡大/縮小", 0xFF9F0A),
+                ("camera.fill", "●", "Camera", "カメラ", 0x8E8E93),
+                ("microphone.fill", "●", "Microphone", "マイク", 0x8E8E93),
+                ("rectangle.on.rectangle", "▢", "Screen Sharing", "画面共有", 0x32ADE6),
+                ("location.fill", "➤", "Location", "位置情報", 0x0A84FF),
+                ("arrow.down.circle.fill", "↓", "Downloads", "ダウンロード", 0x5E5CE6),
+                ("bell.badge.fill", "●", "Notifications", "通知", 0xFF453A),
+                ("macwindow.on.rectangle", "▣", "Pop-up Windows", "ポップアップウインドウ", 0x8E8E93),
+                ("hand.raised.fill", "✋", "Lockdown Mode", "ロックダウンモード", 0x0A84FF),
+                ("arrow.trianglehead.2.clockwise.rotate.90", "⇥", "Open Links With Profile", "プロファイルでリンクを開く", 0x0A84FF),
             ];
             let ncats = web_cats_visiveis();
             let sel = (*SEL_SITE_CAT.get()).min(ncats - 1);
@@ -3664,9 +3632,11 @@ fn ajustes(p: RectF) {
             let bd = rf(be.right + 10.0, top, 24.0 + larg, top + h_b);
             caixa_fundo(be);
             caixa_fundo(bd);
-            push_clip(rf(be.left + 2.0, be.top + 6.0, be.right - 2.0, be.bottom - 6.0));
-            for (i, (glyph, en, jp, cor)) in cats.iter().take(ncats).enumerate() {
-                let ry = be.top + 6.0 + i as f32 * 26.0;
+            // cabecalho de secao "General" (como no Safari 26): nao e item, nao recebe clique
+            text(&aj_txt("General", "一般"), tf("ajPeqL"), rf(be.left + 12.0, be.top + 6.0, be.right - 10.0, be.top + 21.0), t_g);
+            push_clip(rf(be.left + 2.0, be.top + 23.0, be.right - 2.0, be.bottom - 4.0));
+            for (i, (sym, glyph, en, jp, cor)) in cats.iter().take(ncats).enumerate() {
+                let ry = be.top + 24.0 + i as f32 * 26.0;
                 let rr = rf(be.left + 4.0, ry, be.right - 6.0, ry + 25.0);
                 let escolhido = i == sel;
                 let ativo_ = escolhido && !inativa;
@@ -3675,9 +3645,19 @@ fn ajustes(p: RectF) {
                 } else if quente(&rr) && !inativa {
                     fill(rr, if e { col(1.0, 1.0, 1.0, 0.06) } else { col(0.0, 0.0, 0.0, 0.04) }, 5.0);
                 }
-                let cg = if i == sel { rgb(255, 255, 255, 1.0) } else { col((cor >> 16 & 255) as f32 / 255.0, (cor >> 8 & 255) as f32 / 255.0, (cor & 255) as f32 / 255.0, 1.0) };
-                fill(rf(rr.left + 5.0, ry + 2.5, rr.left + 25.0, ry + 22.5), cg, 5.0);
-                text(glyph, tf("ajCorpoCB"), rf(rr.left + 5.0, ry + 2.5, rr.left + 25.0, ry + 22.5), rgb(255, 255, 255, 1.0));
+                // icone da categoria: quadrado colorido com SF Symbol branco (letra/glyph de reserva)
+                let cg = col((cor >> 16 & 255) as f32 / 255.0, (cor >> 8 & 255) as f32 / 255.0, (cor & 255) as f32 / 255.0, 1.0);
+                let ic_box = rf(rr.left + 5.0, ry + 2.5, rr.left + 25.0, ry + 22.5);
+                fill(ic_box, cg, 5.0);
+                let mut pintou = false;
+                unsafe {
+                    if let Ok(br) = rt().CreateSolidColorBrush(&rgb(255, 255, 255, 1.0), None) {
+                        pintou = comum::simbolo::draw(rt(), sym, rf(ic_box.left + 3.5, ic_box.top + 3.5, ic_box.right - 3.5, ic_box.bottom - 3.5), &br);
+                    }
+                }
+                if !pintou {
+                    text(glyph, tf("ajCorpoCB"), ic_box, rgb(255, 255, 255, 1.0));
+                }
                 let nome = aj_txt(en, jp);
                 let c_txt = if ativo_ { rgb(255, 255, 255, 1.0) } else { t_c };
                 text(&nome, aj_fonte_texto(&nome, rr.right - rr.left - 40.0), rf(rr.left + 32.0, ry, rr.right - 4.0, ry + 25.0), c_txt);
@@ -3685,24 +3665,29 @@ fn ajustes(p: RectF) {
             }
             pop_clip();
             let desc_ = match sel {
-                0 => aj_txt("Settings you have customized for individual websites:", "Webサイトごとに設定した項目の一覧:"),
-                1 => aj_txt("Use Reader automatically on the websites below:", "以下のWebサイトで自動的にリーダーを使用:"),
-                2 => aj_txt("Use content blockers on the websites below:", "以下のWebサイトでコンテンツブロッカーを使用:"),
-                3 => aj_txt("Allow Auto-Play on the websites below:", "以下のWebサイトで自動再生を使用:"),
-                4 => aj_txt("Use page zoom on the websites below:", "以下のWebサイトでページの拡大/縮小を使用:"),
-                5 => aj_txt("Allow the websites below to use the camera:", "以下のWebサイトでカメラを使用:"),
-                6 => aj_txt("Allow the websites below to use the microphone:", "以下のWebサイトでマイクを使用:"),
-                7 => aj_txt("Allow the websites below to share the screen:", "以下のWebサイトで画面共有を許可:"),
-                8 => aj_txt("Allow the websites below to use your location:", "以下のWebサイトで位置情報を使用:"),
-                9 => aj_txt("Allow the websites below to download files:", "以下のWebサイトでダウンロードを許可:"),
-                10 => aj_txt("Allow the websites below to send notifications:", "以下のWebサイトで通知を許可:"),
-                11 => aj_txt("Block or allow pop-up windows on the websites below:", "以下のWebサイトでポップアップウインドウを制御:"),
+                0 => aj_txt("Use Reader automatically on the websites below:", "以下のWebサイトで自動的にリーダーを使用:"),
+                1 => aj_txt("Use content blockers on the websites below:", "以下のWebサイトでコンテンツブロッカーを使用:"),
+                2 => aj_txt("Allow Auto-Play on the websites below:", "以下のWebサイトで自動再生を使用:"),
+                3 => aj_txt("Use page zoom on the websites below:", "以下のWebサイトでページの拡大/縮小を使用:"),
+                4 => aj_txt("Allow the websites below to use the camera:", "以下のWebサイトでカメラを使用:"),
+                5 => aj_txt("Allow the websites below to use the microphone:", "以下のWebサイトでマイクを使用:"),
+                6 => aj_txt("Allow the websites below to share the screen:", "以下のWebサイトで画面共有を許可:"),
+                7 => aj_txt("Allow the websites below to use your location:", "以下のWebサイトで位置情報を使用:"),
+                8 => aj_txt("Allow websites to download files using the settings below:", "以下の設定を使用してWebサイトでのダウンロードを許可:"),
+                9 => aj_txt("Allow the websites below to send notifications:", "以下のWebサイトで通知を許可:"),
+                10 => aj_txt("Block or allow pop-up windows on the websites below:", "以下のWebサイトでポップアップウインドウを制御:"),
+                11 => aj_txt("To enable Lockdown Mode protection for selected websites, turn on Lockdown Mode on this Mac:", "選択したWebサイトに対してロックダウンモード保護機能を有効にするには、このMacでロックダウンモードをオンにします："),
                 _ => aj_txt("Open links from the websites below with a profile:", "以下のWebサイトのリンクを開くプロファイル:"),
             };
-            text(&desc_, aj_fonte_texto(&desc_, bd.right - bd.left - 24.0), rf(bd.left + 12.0, bd.top + 10.0, bd.right - 12.0, bd.top + 30.0), t_c);
+            let extra_desc = if sel == WEB_CAT_LOCKDOWN { 20.0 } else { 0.0 };
+            if sel == WEB_CAT_LOCKDOWN {
+                text(&desc_, tf("wrap"), rf(bd.left + 12.0, bd.top + 9.0, bd.right - 12.0, bd.top + 48.0), t_c);
+            } else {
+                text(&desc_, aj_fonte_texto(&desc_, bd.right - bd.left - 24.0), rf(bd.left + 12.0, bd.top + 10.0, bd.right - 12.0, bd.top + 30.0), t_c);
+            }
             // Notifications: abaixo da lista fica o checkbox que permite/desliga o proprio pedido de permissao
-            let extra_notif = if sel == 10 { 24.0 } else { 0.0 };
-            let lista = rf(bd.left + 12.0, bd.top + 36.0, bd.right - 12.0, bd.bottom - 46.0 - extra_notif);
+            let extra_notif = if sel == 9 { 24.0 } else { 0.0 };
+            let lista = rf(bd.left + 12.0, bd.top + 36.0 + extra_desc, bd.right - 12.0, bd.bottom - 46.0 - extra_notif);
             fill(lista, if e { col(0.0, 0.0, 0.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.02) }, 4.0);
             stroke_rect(inflate(lista, -0.5), if e { col(1.0, 1.0, 1.0, 0.07) } else { col(0.0, 0.0, 0.0, 0.10) }, 4.0, 1.0);
             let linhas = web_linhas_cat(sel);
@@ -3713,15 +3698,9 @@ fn ajustes(p: RectF) {
                 *SEL_SITE_ROW.get() = usize::MAX;
             }
             if linhas.is_empty() {
-                let vazio = match sel {
-                    0 => aj_txt("No website has custom settings.", "Webサイトごとの設定はありません。"),
-                    1 => aj_txt("No websites open in Reader automatically.", "自動的にリーダーで開くWebサイトはありません。"),
-                    2 => aj_txt("No websites have a content blocker setting.", "コンテンツブロッカーを設定したWebサイトはありません。"),
-                    3 => aj_txt("No websites have an Auto-Play setting.", "自動再生を設定したWebサイトはありません。"),
-                    4 => aj_txt("No websites have a page zoom setting.", "拡大率を変更したWebサイトはありません。"),
-                    _ => aj_txt("No websites have been configured.", "設定済みのWebサイトはありません。"),
-                };
-                text(&vazio, tf("ajCorpo"), rf(lista.left + 10.0, lista.top + 24.0, lista.right - 10.0, lista.top + 46.0), t_g);
+                // lista vazia: mensagem centralizada em cinza, como "設定済みWebサイトなし" no Safari 26
+                let cy = (lista.top + lista.bottom) / 2.0;
+                text(&aj_txt("No Configured Websites", "設定済みWebサイトなし"), tf("ajCorpoC"), rf(lista.left + 10.0, cy - 10.0, lista.right - 10.0, cy + 10.0), t_g);
             } else {
                 push_clip(rf(lista.left + 2.0, lista.top + 2.0, lista.right - 2.0, lista.bottom - 2.0));
                 let pop_w = web_pop_w(sel);
@@ -3736,13 +3715,11 @@ fn ajustes(p: RectF) {
                         fill(rr, if e { col(1.0, 1.0, 1.0, 0.06) } else { col(0.0, 0.0, 0.0, 0.04) }, 4.5);
                     }
                     let c_txt = if ativo_ { rgb(255, 255, 255, 1.0) } else { t_c };
-                    let lim_txt = if sel == 0 { rr.right - 6.0 } else { rr.right - pop_w - 8.0 };
+                    let lim_txt = rr.right - pop_w - 8.0;
                     text(site, aj_fonte_texto(site, lim_txt - (rr.left + 8.0) - 2.0), rf(rr.left + 8.0, ry, lim_txt, ry + 25.0), c_txt);
-                    hit(rf(rr.left, ry, if sel == 0 { rr.right } else { rr.right - pop_w - 4.0 }, ry + 25.0), Acao::Ajuste(1620 + i as u16));
-                    if sel != 0 {
-                        let valor = web_site_valor(sel, site, &aj);
-                        popup_mini(rf(rr.right - 4.0 - pop_w, ry + 1.5, rr.right - 4.0, ry + 1.5 + pop_h), &valor, 1500 + i as u16, true);
-                    }
+                    hit(rf(rr.left, ry, rr.right - pop_w - 4.0, ry + 25.0), Acao::Ajuste(1620 + i as u16));
+                    let valor = web_site_valor(sel, site, &aj);
+                    popup_mini(rf(rr.right - 4.0 - pop_w, ry + 1.5, rr.right - 4.0, ry + 1.5 + pop_h), &valor, 1500 + i as u16, true);
                 };
                 let mut ry = lista.top + 6.0;
                 let mut usados = 0usize;
@@ -3759,7 +3736,7 @@ fn ajustes(p: RectF) {
                 let n_conf = linhas.len() - n_ab;
                 let mostrar_conf = n_conf.min(9usize.saturating_sub(usados));
                 if mostrar_conf > 0 {
-                    text(&aj_txt("Configured Websites", "構成済みのWebサイト"), tf("ajPeqL"), rf(lista.left + 10.0, ry, lista.right - 10.0, ry + 16.0), t_g);
+                    text(&aj_txt("Configured Websites", "設定済みのWebサイト"), tf("ajPeqL"), rf(lista.left + 10.0, ry, lista.right - 10.0, ry + 16.0), t_g);
                     ry += 19.0;
                     for j in 0..mostrar_conf {
                         let idx = n_ab + j;
@@ -3771,7 +3748,7 @@ fn ajustes(p: RectF) {
             }
             // rodape da caixa da direita: botao Excluir (apaga a regra do site selecionado) e o padrao dos outros sites
             let by_del = bd.bottom - 8.0 - alt_ctl;
-            if sel == 10 {
+            if sel == 9 {
                 let y_n = by_del - 24.0;
                 let cb = rf(bd.left + 14.0, y_n + 5.0, bd.left + 28.0, y_n + 19.0);
                 if aj.notificacoes_perguntar { marca(cb); } else { caixa_vazia(cb); }
@@ -3789,10 +3766,8 @@ fn ajustes(p: RectF) {
                 fill(rf(bd.left + 14.0, by_del, bd.left + 14.0 + bw_del, by_del + alt_ctl), if e { col(1.0, 1.0, 1.0, 0.06) } else { col(0.0, 0.0, 0.0, 0.035) }, rad_);
                 text(&rot_del, tf("ajCorpoC"), rf(bd.left + 14.0, by_del, bd.left + 14.0 + bw_del, by_del + alt_ctl), col(t_g.r, t_g.g, t_g.b, 0.65));
             }
-            if sel == 0 {
-                let rot_ = aj_txt("Change default settings for each category on the left.", "デフォルト設定は左の各カテゴリで変更できます。");
-                text(&rot_, tf("ajPeqR"), rf(bd.left + 80.0, by_del + (alt_ctl - 16.0) / 2.0, bd.right - 14.0, by_del + (alt_ctl - 16.0) / 2.0 + 18.0), t_g);
-            } else {
+            // Lockdown Mode nao tem pop-up de padrao (so o botao Excluir, como na captura do Safari 26)
+            if sel != WEB_CAT_LOCKDOWN {
                 let pw_d = web_pop_w_default(sel);
                 let bp = rf(bd.right - 14.0 - pw_d, by_del, bd.right - 14.0, by_del + pop_h);
                 let rot_ = aj_txt("Default setting for other websites:", "これ以外のWebサイトでのデフォルト設定:");
@@ -3807,7 +3782,6 @@ fn ajustes(p: RectF) {
             text(&rot_sh, tf("ajCorpo"), rf(cb.right + 8.0, y, 320.0, y + 24.0), t_c);
             let hit_sh = rf(cb.left - 3.0, y + 1.0, cb.right + 8.0 + text_w(tf("ajCorpo"), &rot_sh) + 4.0, y + 23.0);
             hit(hit_sh, Acao::Ajuste(1173));
-            // tooltip: o que e compartilhado e o que fica so neste dispositivo (como no iCloud do Safari)
             dica(hit_sh, &aj_txt("Reader, Content Blockers and Auto-Play are shared across your devices. Page Zoom is shared only between Mac and iPad. Camera, Microphone, Screen Sharing and Location are never shared.", "リーダー、コンテンツブロッカー、自動再生はデバイス間で共有されます。ページの拡大/縮小はMacとiPadの間でのみ共有されます。カメラ、マイク、画面共有、位置情報は共有されません。"));
             y += 34.0;
         }
@@ -4475,6 +4449,9 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
             }
         }
         // ---- Websites (regras explicitas por dominio + padrao global; tudo salvo no perfil)
+        // indices: 0 Reader, 1 Content Blockers, 2 Auto-Play, 3 Page Zoom, 4 Camera, 5 Microphone,
+        // 6 Screen Sharing, 7 Location, 8 Downloads, 9 Notifications, 10 Pop-up Windows,
+        // 11 Lockdown Mode, 12 Open Links With Profile
         1700..=1712 => {
             *SEL_SITE_CAT.get() = (k - 1700) as usize;
             *SEL_SITE_ROW.get() = usize::MAX;
@@ -4486,7 +4463,7 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
             let linhas = web_linhas_cat(cat);
             if let Some((dom, _)) = linhas.get(i).cloned() {
                 match cat {
-                    1 => {
+                    0 => {
                         let on = dados::leitor_sites().iter().any(|x| x == &dom);
                         let itens = [Item::new(aj_txt("On", "オン"), 1).checked(on), Item::new(aj_txt("Off", "オフ"), 2).checked(!on)];
                         let id = menu_em(r, &itens);
@@ -4494,7 +4471,7 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
                             dados::guardar_leitor_site(&dom, id == 1);
                         }
                     }
-                    2 => {
+                    1 => {
                         let pad = aj.bloquear_rastreadores;
                         let on = dados::bloqueador_ativo(&dom, pad);
                         let itens = [Item::new(aj_txt("On", "オン"), 1).checked(on), Item::new(aj_txt("Off", "オフ"), 2).checked(!on)];
@@ -4508,7 +4485,7 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
                             }
                         }
                     }
-                    3 => {
+                    2 => {
                         let pad = aj.autoplay_padrao.clone();
                         let cur = dados::autoplay_modo(&dom, &pad);
                         let itens = [
@@ -4526,7 +4503,7 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
                             }
                         }
                     }
-                    4 => {
+                    3 => {
                         let pad = aj.zoom;
                         let cur = dados::zoom_sites().into_iter().find(|(d, _)| *d == dom).map(|(_, z)| z).unwrap_or(pad);
                         let itens: Vec<Item> = ZOOM_NIVEIS.iter().enumerate().map(|(j, z)| Item::new(web_zoom_label(*z), j as i32 + 1).checked((*z - cur).abs() < 0.005)).collect();
@@ -4542,18 +4519,18 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
                             }
                         }
                     }
-                    5..=10 => {
+                    4..=9 => {
                         let tp = web_cat_tipo(cat);
                         let pad = dados::permissao_padrao(tp);
                         let cur = dados::permissao_estado(&dom, tp).unwrap_or_else(|| pad.clone());
                         let mut itens = vec![Item::new(web_perm_padrao_label("ask"), 1).checked(cur == "ask")];
-                        if cat != 7 {
+                        if cat != 6 {
                             itens.push(Item::new(web_perm_padrao_label("allow"), 2).checked(cur == "allow"));
                         }
                         itens.push(Item::new(web_perm_padrao_label("deny"), 3).checked(cur == "deny"));
                         let id = menu_em(r, &itens);
                         if id > 0 {
-                            let novo = match (cat == 7, id) {
+                            let novo = match (cat == 6, id) {
                                 (true, 1) => "ask",
                                 (true, _) => "deny",
                                 (false, 1) => "ask",
@@ -4567,7 +4544,7 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
                             }
                         }
                     }
-                    11 => {
+                    10 => {
                         let pad = aj.bloquear_popups.clone();
                         let cur = dados::popup_modo(&dom, &pad);
                         let itens = [
@@ -4586,7 +4563,6 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
                         }
                     }
                     12 => {
-                        // abre links deste site em uma janela do perfil escolhido ("Current Profile" = remove a regra)
                         let atual = a().perfil.clone();
                         let perfis = dados::perfis();
                         let mut ops: Vec<(String, String)> = vec![(String::new(), aj_txt("Current Profile", "現在のプロファイル"))];
@@ -4624,28 +4600,18 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
             let idx = *SEL_SITE_ROW.get();
             if let Some((dom, _)) = linhas.get(idx).cloned() {
                 match cat {
-                    0 => {
-                        dados::remover_zoom(&dom);
-                        dados::guardar_leitor_site(&dom, false);
-                        dados::remover_permissoes_site(&dom);
-                        dados::guardar_bloqueador_site(&dom, None);
-                        dados::guardar_autoplay_site(&dom, None);
-                        dados::guardar_popup_site(&dom, None);
-                        dados::guardar_rota_site(&dom, None);
-                        aplicar_zoom_dominio(&dom, aj.zoom);
-                    }
-                    1 => dados::guardar_leitor_site(&dom, false),
-                    2 => dados::guardar_bloqueador_site(&dom, None),
-                    3 => dados::guardar_autoplay_site(&dom, None),
-                    4 => {
+                    0 => dados::guardar_leitor_site(&dom, false),
+                    1 => dados::guardar_bloqueador_site(&dom, None),
+                    2 => dados::guardar_autoplay_site(&dom, None),
+                    3 => {
                         dados::remover_zoom(&dom);
                         aplicar_zoom_dominio(&dom, aj.zoom);
                     }
-                    5..=10 => {
+                    4..=9 => {
                         let tp = web_cat_tipo(cat);
                         dados::guardar_permissao_site(&dom, tp, None);
                     }
-                    11 => dados::guardar_popup_site(&dom, None),
+                    10 => dados::guardar_popup_site(&dom, None),
                     12 => dados::guardar_rota_site(&dom, None),
                     _ => {}
                 }
@@ -4657,7 +4623,7 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
             // pop-up "Default setting for other websites": muda so o padrao; regras explicitas ficam como estao
             let cat = (*SEL_SITE_CAT.get()).min(web_cats_visiveis() - 1);
             match cat {
-                2 => {
+                1 => {
                     let cur = aj.bloquear_rastreadores;
                     let itens = [Item::new(aj_txt("On", "オン"), 1).checked(cur), Item::new(aj_txt("Off", "オフ"), 2).checked(!cur)];
                     let id = menu_em(r, &itens);
@@ -4665,7 +4631,7 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
                         aj.bloquear_rastreadores = id == 1;
                     }
                 }
-                3 => {
+                2 => {
                     let cur = aj.autoplay_padrao.clone();
                     let itens = [
                         Item::new(web_autoplay_label("all"), 1).checked(cur == "all"),
@@ -4677,7 +4643,7 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
                         aj.autoplay_padrao = ["all", "sound", "none"][(id - 1) as usize].into();
                     }
                 }
-                4 => {
+                3 => {
                     let cur = aj.zoom;
                     let itens: Vec<Item> = ZOOM_NIVEIS.iter().enumerate().map(|(j, z)| Item::new(web_zoom_label(*z), j as i32 + 1).checked((*z - cur).abs() < 0.005)).collect();
                     let id = menu_em(r, &itens);
@@ -4687,17 +4653,17 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
                         aplicar_zoom_padrao(z);
                     }
                 }
-                5..=10 => {
+                4..=9 => {
                     let tp = web_cat_tipo(cat);
                     let cur = dados::permissao_padrao(tp);
                     let mut itens = vec![Item::new(web_perm_padrao_label("ask"), 1).checked(cur == "ask")];
-                    if cat != 7 {
+                    if cat != 6 {
                         itens.push(Item::new(web_perm_padrao_label("allow"), 2).checked(cur == "allow"));
                     }
                     itens.push(Item::new(web_perm_padrao_label("deny"), 3).checked(cur == "deny"));
                     let id = menu_em(r, &itens);
                     if id > 0 {
-                        let valor = match (cat == 7, id) {
+                        let valor = match (cat == 6, id) {
                             (true, 1) => "ask",
                             (true, _) => "deny",
                             (false, 1) => "ask",
@@ -4707,7 +4673,7 @@ pub fn mudar_ajuste(k: u16, r: RectF) {
                         dados::guardar_permissao_padrao(tp, valor);
                     }
                 }
-                11 => {
+                10 => {
                     let cur = aj.bloquear_popups.clone();
                     let itens = [
                         Item::new(web_popup_label("notify"), 1).checked(cur == "notify"),
