@@ -348,6 +348,24 @@ pub fn carregar_icones() {
         }
     }
 }
+/// acrescenta os favicons que o navegador gravou depois que esta janela abriu (a janela de Ajustes e
+/// outro processo: quando o site aberto ganha o icone, a lista de Websites passa a mostra-lo sem reabrir)
+pub fn recarregar_icones() {
+    let p = dados::pasta().join("icones");
+    if let Ok(rd) = std::fs::read_dir(p) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if let Some(d) = n.strip_suffix(".png") {
+                if a().icones_dom.contains_key(d) {
+                    continue;
+                }
+                if let Ok(b) = std::fs::read(e.path()) {
+                    a().icones_dom.insert(d.to_string(), b);
+                }
+            }
+        }
+    }
+}
 
 pub fn vidro_dos_menus() {
     ctxmenu::init();
@@ -550,6 +568,23 @@ fn icone_lupa(r: RectF, c: Cor) {
     let p = centro(&r);
     circle(pt(p.x - 1.5, p.y - 1.5), 5.0, c, false, 1.4);
     linha(p.x + 2.2, p.y + 2.2, p.x + 6.0, p.y + 6.0, c, 1.5);
+}
+/// ícone da pasta azul do macOS (o mesmo que aparece no pop-up do local de downloads dos Ajustes):
+/// aba clara no alto à esquerda, corpo azul com brilho em cima e sombra na base
+fn icone_pasta(r: RectF, alpha: f32) {
+    if alpha <= 0.0 {
+        return;
+    }
+    let w = r.right - r.left;
+    let h = r.bottom - r.top;
+    // aba (atrás do corpo)
+    fill(rf(r.left + w * 0.04, r.top, r.left + w * 0.50, r.top + h * 0.38), rgb(126, 192, 250, alpha), 1.4);
+    // corpo
+    fill(rf(r.left, r.top + h * 0.20, r.right, r.bottom), rgb(74, 162, 246, alpha), 2.2);
+    // brilho superior
+    fill(rf(r.left + 1.0, r.top + h * 0.20 + 0.6, r.right - 1.0, r.top + h * 0.46), col(1.0, 1.0, 1.0, 0.24 * alpha), 1.6);
+    // base um pouco mais escura
+    fill(rf(r.left + 1.2, r.bottom - h * 0.22, r.right - 1.2, r.bottom - 0.7), col(0.0, 0.18, 0.42, 0.20 * alpha), 1.4);
 }
 
 fn semaforos(cy: f32, x0: f32) {
@@ -1186,12 +1221,13 @@ fn barra_favoritos(l: &Layout) {
     fill(rf(r.left, r.bottom - 0.5, r.right, r.bottom), col(0.0, 0.0, 0.0, 0.1), 0.0);
     let mut x = r.left + 12.0;
     let favs = a().favoritos.clone();
-    let mut botoes: Vec<(String, Acao, bool)> = favs.iter().enumerate().filter(|(_, f)| f.pasta.is_empty()).map(|(i, f)| (f.titulo.clone(), Acao::Link(4, i), false)).collect();
+    let mut botoes: Vec<(String, String, Acao, bool)> = favs.iter().enumerate().filter(|(_, f)| f.pasta.is_empty()).map(|(i, f)| (f.titulo.clone(), f.url.clone(), Acao::Link(4, i), false)).collect();
     for (k, pn) in dados::pastas(&favs).into_iter().enumerate() {
-        botoes.push((pn, Acao::Pasta(k), true));
+        botoes.push((pn, String::new(), Acao::Pasta(k), true));
     }
-    for (titulo, ac, pasta) in botoes {
-        let tw = text_w(tf("aba"), &titulo).min(150.0) + if pasta { 30.0 } else { 16.0 };
+    for (titulo, url, ac, pasta) in botoes {
+        // cada favorito na barra mostra o icone do site (16 px) e, se for pasta, o icone da pasta azul
+        let tw = text_w(tf("aba"), &titulo).min(150.0) + if pasta { 48.0 } else { 37.0 };
         if x + tw > r.right - 8.0 {
             break;
         }
@@ -1199,11 +1235,18 @@ fn barra_favoritos(l: &Layout) {
         if quente(&b) {
             fill(b, col(0.0, 0.0, 0.0, 0.07), 5.0);
         }
+        let ic = rf(b.left + 7.0, r.top + 6.0, b.left + 23.0, r.top + 22.0);
         if pasta {
-            text(&titulo, tf("aba"), rf(b.left, b.top, b.right - 14.0, b.bottom), tinta(fundo));
-            chevron(rf(b.right - 16.0, b.top, b.right - 4.0, b.bottom), tinta2(fundo), 2, 0.6);
+            glifo("\u{E8B7}", "i14", ic, azul());
+            text(&titulo, tf("aba"), rf(ic.right + 5.0, b.top, b.right - 16.0, b.bottom), tinta(fundo));
+            chevron(rf(b.right - 15.0, b.top, b.right - 3.0, b.bottom), tinta2(fundo), 2, 0.6);
         } else {
-            text(&titulo, tf("aba"), b, tinta(fundo));
+            if let Some(bmp) = icone_do_site(&url, None) {
+                desenha_bmp(&bmp, ic, 1.0);
+            } else {
+                glifo("\u{E774}", "i12", ic, tinta2(fundo));
+            }
+            text(&titulo, tf("aba"), rf(ic.right + 5.0, b.top, b.right - 5.0, b.bottom), tinta(fundo));
         }
         hit(b, ac);
         x += tw + 4.0;
@@ -1724,9 +1767,14 @@ struct Linha {
     #[allow(dead_code)]
     icone: Option<(u32, Vec<u8>)>,
     ctls: Vec<(String, u16)>,
+    /// pop-up de pasta: desenha o ícone da pasta azul antes do nome (ex.: local de downloads)
+    pasta: bool,
 }
 fn ln(rot: String, valor: String, id: u16) -> Linha {
-    Linha { rot, sub: String::new(), icone: None, ctls: if valor.is_empty() { Vec::new() } else { vec![(valor, id)] } }
+    Linha { rot, sub: String::new(), icone: None, ctls: if valor.is_empty() { Vec::new() } else { vec![(valor, id)] }, pasta: false }
+}
+fn ln_pasta(rot: String, valor: String, id: u16) -> Linha {
+    Linha { pasta: true, ..ln(rot, valor, id) }
 }
 
 /// (SF Symbols sem preenchimento, como na barra de ícones dos Ajustes do Safari do Mac)
@@ -2764,7 +2812,13 @@ fn ajustes(p: RectF) {
                         fill(b, if e { col(1.0, 1.0, 1.0, 0.04) } else { col(0.0, 0.0, 0.0, 0.03) }, rad);
                     }
                     let cy_ = (b.top + b.bottom) / 2.0;
-                    text(valor, tf("ajCorpo"), rf(b.left + 10.0, b.top, b.right - 30.0, b.bottom), t_c);
+                    let (tx, lim) = if l.pasta {
+                        icone_pasta(rf(b.left + 9.0, cy_ - 6.0, b.left + 23.0, cy_ + 6.5), 1.0);
+                        (b.left + 29.0, b.right - 30.0)
+                    } else {
+                        (b.left + 10.0, b.right - 30.0)
+                    };
+                    text(valor, aj_fonte_texto(valor, lim - tx - 2.0), rf(tx, b.top, lim, b.bottom), t_c);
                     let mx = b.right - 14.0;
                     let (w_, gap, hh) = (4.2f32, 2.1f32, 2.73f32);
                     comum::app2d::polyline(&[pt(mx - w_, cy_ - gap), pt(mx, cy_ - gap - hh), pt(mx + w_, cy_ - gap)], t_c, 1.4, false);
@@ -2792,7 +2846,13 @@ fn ajustes(p: RectF) {
                     let q = hgt - 6.0;
                     let cy_ = (b.top + b.bottom) / 2.0;
                     let sq = rf(b.right - 3.0 - q, cy_ - q / 2.0, b.right - 3.0, cy_ + q / 2.0);
-                    text(valor, tf("ajCorpo"), rf(b.left + 9.0, b.top, sq.left - 6.0, b.bottom), t_c);
+                    let (tx, lim) = if l.pasta {
+                        icone_pasta(rf(b.left + 8.0, cy_ - 6.0, b.left + 22.0, cy_ + 6.5), 1.0);
+                        (b.left + 28.0, sq.left - 4.0)
+                    } else {
+                        (b.left + 9.0, sq.left - 6.0)
+                    };
+                    text(valor, aj_fonte_texto(valor, lim - tx - 2.0), rf(tx, b.top, lim, b.bottom), t_c);
                     if !inativa {
                         fill(sq, t_b, 4.0);
                     }
@@ -2933,7 +2993,7 @@ fn ajustes(p: RectF) {
                 &mut y,
                 "",
                 &[
-                    ln(t("File download location"), pasta, 28),
+                    ln_pasta(t("File download location"), pasta, 28),
                     ln(t("Ask where to save each download"), b(aj.perguntar_download), 29),
                     ln(padrao_txt, if crate::padrao::eh_padrao() { String::new() } else { format!("!{}", t("Set Default…")) }, 10),
                 ],
@@ -3585,7 +3645,7 @@ fn ajustes(p: RectF) {
                 &mut y,
                 &t("Sync with Google Chrome"),
                 &[
-                    Linha { rot: t("Chrome profile"), sub: quando, icone: None, ctls: vec![(if ligado { vin.nome.clone() } else { t("None") }, 19)] },
+                    Linha { rot: t("Chrome profile"), sub: quando, icone: None, ctls: vec![(if ligado { vin.nome.clone() } else { t("None") }, 19)], pasta: false },
                     ln(t("Bookmarks"), b(vin.favoritos), 20),
                     ln(t("History"), b(vin.historico), 21),
                     ln(t("Extensions"), b(vin.extensoes), 22),
@@ -3778,7 +3838,16 @@ fn ajustes(p: RectF) {
                     }
                     let c_txt = if ativo_ { rgb(255, 255, 255, 1.0) } else { t_c };
                     let lim_txt = rr.right - pop_w - 8.0;
-                    text(site, aj_fonte_texto(site, lim_txt - (rr.left + 8.0) - 2.0), rf(rr.left + 8.0, ry, lim_txt, ry + 27.0), c_txt);
+                    // ícone do site (16 px) antes do domínio, como no Safari 26; globo cinza quando o site
+                    // ainda não tem favicon gravado em icones\<domínio>.png
+                    let ic = rf(rr.left + 18.0, ry + 5.5, rr.left + 34.0, ry + 21.5);
+                    if let Some(b) = icone_do_site(site, None) {
+                        desenha_bmp(&b, ic, 1.0);
+                    } else {
+                        glifo("\u{E774}", "i14", ic, if ativo_ { rgb(255, 255, 255, 0.92) } else { t_g });
+                    }
+                    let tx_site = rr.left + 38.0;
+                    text(site, aj_fonte_texto(site, lim_txt - tx_site - 2.0), rf(tx_site, ry, lim_txt, ry + 27.0), c_txt);
                     hit(rf(rr.left, ry, rr.right - pop_w - 4.0, ry + 27.0), Acao::Ajuste(1620 + i as u16));
                     let valor = web_site_valor(sel, site, &aj);
                     let pt_ = ry + (27.0 - pop_h) / 2.0;
@@ -4035,7 +4104,9 @@ fn ajustes(p: RectF) {
                 let hab = on1 && !inativa;
                 fill(bp, if e { col(1.0, 1.0, 1.0, if hab { 0.12 } else { 0.06 }) } else { col(0.0, 0.0, 0.0, if hab { 0.06 } else { 0.035 }) }, 5.5);
                 let rot_p = if sh.fav_modo == 1 && !sh.fav_pasta.is_empty() { sh.fav_pasta.clone() } else { aj_txt("Favorites", "お気に入り") };
-                text(&rot_p, aj_fonte_texto(&rot_p, bp.right - bp.left - 34.0), rf(bp.left + 9.0, bp.top, bp.right - 26.0, bp.bottom), if hab { t_c } else { col(t_c.r, t_c.g, t_c.b, 0.45) });
+                // pop-up de pasta com o ícone da pasta azul (como nos pop-ups de pasta do Safari)
+                icone_pasta(rf(bp.left + 8.0, (bp.top + bp.bottom) / 2.0 - 6.0, bp.left + 22.0, (bp.top + bp.bottom) / 2.0 + 6.5), if hab { 1.0 } else { 0.45 });
+                text(&rot_p, aj_fonte_texto(&rot_p, bp.right - bp.left - 56.0), rf(bp.left + 28.0, bp.top, bp.right - 28.0, bp.bottom), if hab { t_c } else { col(t_c.r, t_c.g, t_c.b, 0.45) });
                 let cc_p = if hab { t_c } else { col(t_c.r, t_c.g, t_c.b, 0.45) };
                 let cy_p = (bp.top + bp.bottom) / 2.0;
                 let mx_p = bp.right - 14.0;

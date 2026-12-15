@@ -1444,6 +1444,10 @@ fn conferir_tema() {
     if a().ajustes_janela {
         // a janela de Ajustes acompanha o estado real das extensoes e os sites abertos no navegador
         if matches!(a().painel, 4 | 5 | 11) {
+            if a().painel == 11 {
+                // favicons gravados pelo navegador depois que a janela de Ajustes abriu
+                ui::recarregar_icones();
+            }
             invalidar();
         }
     } else {
@@ -2022,6 +2026,19 @@ fn ao_evento(e: web::Ev) {
             }
             a().bitmaps.remove(&(id, 0));
             invalidar();
+        }
+        Ev::IconeSite(dom, png) => {
+            // ícone buscado em segundo plano (favoritos/histórico que ainda não tinham favicon gravado)
+            if !dom.is_empty() && !a().privado && !a().icones_dom.contains_key(&dom) {
+                let p = dados::pasta().join("icones");
+                let _ = std::fs::create_dir_all(&p);
+                let arq = p.join(format!("{dom}.png"));
+                if !arq.exists() {
+                    let _ = std::fs::write(&arq, &png);
+                }
+                a().icones_dom.insert(dom, png);
+                invalidar();
+            }
         }
         Ev::Cor(id, s) => {
             if let Some(t) = a().aba_mut(id) {
@@ -3124,5 +3141,44 @@ fn main() {
     if url.is_none() && !app2d::modo_foto() && a().vista == Vista::Pagina && a().cur().inicio {
         editar_endereco();
     }
+    if !a().ajustes_janela && !a().privado && !app2d::modo_foto() {
+        buscar_favicons_faltando();
+    }
     std::process::exit(run());
+}
+
+/// completa os ícones dos sites que ainda não têm favicon gravado (favoritos e histórico): busca o ícone
+/// de 64 px do domínio numa thread e manda a janela gravar em icones\<domínio>.png. Assim a Página
+/// Inicial, a barra de favoritos, as abas e sugestões mostram o ícone do site sem precisar visitá-lo antes.
+fn buscar_favicons_faltando() {
+    let mut doms: Vec<String> = Vec::new();
+    let mut add = |u: &str| {
+        let d = dados::dominio(u);
+        if d.is_empty() || d.contains(' ') || !d.contains('.') || doms.iter().any(|x| x == &d) {
+            return;
+        }
+        if dados::pasta().join("icones").join(format!("{d}.png")).exists() {
+            return;
+        }
+        doms.push(d);
+    };
+    for f in a().favoritos.iter().take(40) {
+        add(&f.url);
+    }
+    for h in a().historico.iter().rev().take(160) {
+        add(&h.url);
+    }
+    doms.truncate(24);
+    if doms.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        for d in doms {
+            let caminho = format!("/s2/favicons?domain={}&sz=64", comum::rede::url_encode(&d));
+            let Some(png) = comum::rede::get("www.google.com", &caminho, "Mozilla/5.0 (Windows NT 10.0; Win64; x64) WacOS-Safari", 256 * 1024) else { continue };
+            if png.starts_with(&[0x89, b'P', b'N', b'G']) {
+                web::postar(web::Ev::IconeSite(d, png));
+            }
+        }
+    });
 }

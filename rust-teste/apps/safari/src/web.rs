@@ -22,6 +22,8 @@ pub enum Ev {
     Historico(u32, bool, bool),
     Concluido(u32, bool),
     Icone(u32, Vec<u8>),
+    /// favicon buscado em segundo plano para um domínio que ainda não tinha ícone gravado
+    IconeSite(String, Vec<u8>),
     Cor(u32, String),
     NovaJanela(String),
     Busca(i32, i32),
