@@ -672,9 +672,9 @@ fn semaforos_ajustes(cy: f32) {
     let golden = a().tema == Tema::Golden;
     let ativo = a().ativo;
     let luzes = a().luzes;
-    // janela sem NSToolbar: Tahoe/Golden com centro vermelho em (18,16) — 2 px à direita do (16,16)
+    // janela sem NSToolbar: Tahoe/Golden com centro vermelho em (20,16) — mais 2 px à direita do (18,16)
     // para não ficar colado na borda; Sequoia em (25.5,25.5)
-    let (raio, passo, x1) = if a().tema == Tema::Sequoia { (6.0f32, 20.0f32, 25.5f32) } else { (7.0f32, 23.0f32, 18.0f32) };
+    let (raio, passo, x1) = if a().tema == Tema::Sequoia { (6.0f32, 20.0f32, 25.5f32) } else { (7.0f32, 23.0f32, 20.0f32) };
     let cores = semaforo::pick([rgb(255, 95, 87, 1.0), rgb(254, 188, 46, 1.0), rgb(40, 200, 64, 1.0)], semaforo::Kind::Fill);
     for (i, c) in cores.into_iter().enumerate() {
         let x = x1 + i as f32 * passo;
