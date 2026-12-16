@@ -423,30 +423,18 @@ pub unsafe fn draw_view_options(rt: &ID2D1RenderTarget, pal: &Palette, b: &ID2D1
         ctls.push(OptCtl { r: bx, id });
         *y += row_h;
     };
+    // caixas de seleção e rádios da biblioteca comum de controles (tema do WacOS, aparencia e cor de destaque)
+    let tema_ctl = comum::controls::d2d::tema_wacos(dark);
     let checkbox = |id: i32, title: &str, on: bool, indent: f32, y: &mut f32, ctls: &mut Vec<OptCtl>| {
-        let bx = rf(x0 + indent, *y + 8.0, x0 + indent + 14.0, *y + 22.0);
-        fill_rr(rt, b, bx, 3.5, if on { pal.accent } else { pal.field });
-        if !on {
-            stroke_rr(rt, b, bx, 3.5, pal.text2, 1.0);
-        } else {
-            b.SetColor(&col(1.0, 1.0, 1.0, 1.0));
-            polyline(rt, &bb, &[pt(bx.left + 3.5, bx.top + 7.0), pt(bx.left + 6.0, bx.top + 10.0), pt(bx.left + 10.5, bx.top + 4.0)], 1.6, false);
-        }
+        let tam = comum::controls::d2d::checkbox_size(&tema_ctl);
+        comum::controls::d2d::checkbox(rt, &tema_ctl, x0 + indent + (14.0 - tam) / 2.0, *y + 8.0 + (14.0 - tam) / 2.0, on, comum::controls::ControlState::Normal);
         label(title, indent + 22.0, *y);
         ctls.push(OptCtl { r: rf(x0 + indent, *y, x1, *y + row_h), id });
         *y += row_h;
     };
     let radio = |id: i32, title: &str, on: bool, left: f32, y: f32, ctls: &mut Vec<OptCtl>| {
         let (cx, cy) = (x0 + left + 7.0, y + row_h / 2.0);
-        b.SetColor(&if on { pal.accent } else { pal.field });
-        rt.FillEllipse(&ell(pt(cx, cy), 7.0, 7.0), b);
-        if on {
-            b.SetColor(&col(1.0, 1.0, 1.0, 1.0));
-            rt.FillEllipse(&ell(pt(cx, cy), 2.6, 2.6), b);
-        } else {
-            b.SetColor(&pal.text2);
-            rt.DrawEllipse(&ell(pt(cx, cy), 7.0, 7.0), b, 1.0, None);
-        }
+        comum::controls::d2d::radio(rt, &tema_ctl, cx, cy, on, comum::controls::ControlState::Normal);
         b.SetColor(&pal.text);
         text(rt, title, &row_f, rf(cx + 12.0, y, cx + 120.0, y + row_h), &bb);
         ctls.push(OptCtl { r: rf(cx - 8.0, y, cx + 100.0, y + row_h), id });

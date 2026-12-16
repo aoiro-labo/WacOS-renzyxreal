@@ -578,19 +578,12 @@ unsafe fn chevron(rt: &ID2D1RenderTarget, b: &ID2D1SolidColorBrush, cx: f32, cy:
     let (a, m, c) = if open { (pt(cx - 3.5, cy - 1.8), pt(cx, cy + 1.8), pt(cx + 3.5, cy - 1.8)) } else { (pt(cx - 1.8, cy - 3.5), pt(cx + 1.8, cy), pt(cx - 1.8, cy + 3.5)) };
     crate::desenho::polyline(rt, b, &[a, m, c], 1.4, false);
 }
-unsafe fn checkbox(rt: &ID2D1RenderTarget, b: &ID2D1SolidColorBrush, x: f32, cy: f32, on: bool, enabled: bool, dark: bool) {
-    let r = rf(x, cy - 7.0, x + 14.0, cy + 7.0);
-    if on {
-        b.SetColor(&if enabled { col(0.04, 0.47, 1.0, 1.0) } else { col(0.5, 0.5, 0.5, 0.5) });
-        rt.FillRoundedRectangle(&rr(r, 3.5, 3.5), b);
-        b.SetColor(&col(1.0, 1.0, 1.0, 1.0));
-        crate::desenho::polyline(rt, b, &[pt(x + 3.5, cy), pt(x + 6.0, cy + 3.0), pt(x + 10.5, cy - 3.5)], 1.6, false);
-    } else {
-        b.SetColor(&if dark { col(1.0, 1.0, 1.0, if enabled { 0.12 } else { 0.06 }) } else { col(1.0, 1.0, 1.0, 1.0) });
-        rt.FillRoundedRectangle(&rr(r, 3.5, 3.5), b);
-        b.SetColor(&if dark { col(1.0, 1.0, 1.0, 0.22) } else { col(0.0, 0.0, 0.0, 0.22) });
-        rt.DrawRoundedRectangle(&rr(inflate(r, -0.5), 3.0, 3.0), b, 1.0, None);
-    }
+unsafe fn checkbox(rt: &ID2D1RenderTarget, _b: &ID2D1SolidColorBrush, x: f32, cy: f32, on: bool, enabled: bool, dark: bool) {
+    // caixa de seleção da biblioteca comum de controles (segue tema do WacOS, aparencia e destaque)
+    let tema = comum::controls::d2d::tema_wacos(dark);
+    let tam = comum::controls::d2d::checkbox_size(&tema);
+    let estado = if enabled { comum::controls::ControlState::Normal } else { comum::controls::ControlState::Disabled };
+    comum::controls::d2d::checkbox(rt, &tema, x, cy - tam / 2.0, on, estado);
 }
 unsafe fn light_cx(k: i32) -> f32 {
     // semaforos_direita=1: no canto direito, na ordem do Windows (o fechar na ponta)
