@@ -1,0 +1,59 @@
+name: render-settings-icons
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: GitHub-hosted macOS runner label
+        default: xcode-27
+        required: true
+        type: string
+
+jobs:
+  render:
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System info
+        run: |
+          sw_vers
+          uname -a
+          xcodebuild -version || true
+          ls /System/Library/ExtensionKit/Extensions | wc -l
+
+      - name: Compile renderer
+        run: swiftc -O tools/render-icones-macos.swift -o /tmp/render-icons
+
+      - name: Render macOS 27 icon styles
+        run: |
+          render_style() {
+            style="$1"; token="$2"; appearance="$3"
+            if [ -n "$token" ]; then
+              defaults write -g AppleIconAppearanceTheme -string "$token"
+            else
+              defaults delete -g AppleIconAppearanceTheme || true
+            fi
+            if [ "$appearance" = "dark" ]; then
+              defaults write -g AppleInterfaceStyle -string Dark
+            else
+              defaults delete -g AppleInterfaceStyle || true
+            fi
+            sudo killall iconservicesagent 2>/dev/null || killall iconservicesagent 2>/dev/null || true
+            sleep 2
+            echo "style=$style token=$(defaults read -g AppleIconAppearanceTheme 2>/dev/null || echo unset) appearance=$(defaults read -g AppleInterfaceStyle 2>/dev/null || echo light)"
+            STYLE_TAG="$style" /tmp/render-icons "out/27/$style" direct recipes recipes_fake types
+          }
+          render_style light-default "" light
+          render_style dark-icon RegularDark light
+          render_style clear-light ClearLight light
+          render_style clear-dark ClearDark dark
+          render_style tinted-light TintedLight light
+          render_style tinted-dark TintedDark dark
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: settings-icons-macos27-full
+          path: out
+          if-no-files-found: error
