@@ -879,11 +879,13 @@ pub fn comando(c: u16) {
             // Ao fechar, o painel sai primeiro e os botões só voltam quando ele termina.
             let abrindo = !a().ajustes.barra_lateral;
             if abrindo {
-                ui::animar("botoes", 160);
-                ui::animar_depois("lateral", 520, 160);
+                // a troca dos botões ainda está terminando quando o painel já começa a entrar
+                ui::animar("botoes", 170);
+                ui::animar_depois("lateral", 520, 50);
             } else {
+                // o painel ainda está saindo quando os botões já voltam ao lugar de origem
                 ui::animar("lateral", 520);
-                ui::animar_depois("botoes", 160, 520);
+                ui::animar_depois("botoes", 170, 180);
             }
             a().ajustes.barra_lateral = abrindo;
             dados::salvar_ajustes(&a().ajustes);
