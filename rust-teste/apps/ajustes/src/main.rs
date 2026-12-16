@@ -1215,7 +1215,7 @@ fn descricao_categoria(id: &str) -> Option<&'static str> {
         "bluetooth" => "Conecte acessórios para ouvir música, digitar e jogar.",
         "rede" => "Gerencie suas conexões de rede, como Ethernet, VPN, firewall e proxies.",
         "energia" => "Acompanhe o uso da bateria e escolha as opções de energia e repouso.",
-        "geral" => "Gerencie as configurações gerais e as preferências do Mac, como atualizações de software, idioma do dispositivo, AirDrop e mais.",
+        "geral" => "Gerencie as configurações gerais e as preferências do Mac, como atualizações de\nsoftware, idioma do dispositivo, AirDrop e mais.",
         "acessibilidade" => "Configure os recursos de acessibilidade, como Narrador, Lupa, legendas e controle por voz.",
         "aparencia" => "Escolha o tema, o modo claro ou escuro e a cor de destaque.",
         "dock" => "Ajuste o tamanho do Dock, a ampliação e as opções de janelas.",
