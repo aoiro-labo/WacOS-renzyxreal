@@ -153,17 +153,54 @@ fn bezel(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32, r: f32, dark: bool, fac
 
 fn draw_bezel(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32, r: f32,
               side: Rgb, top: Rgb, hl: Rgb, shade: Rgb, bot: Rgb, face: Rgb, contact: bool) {
-    c.fill_mask(&mask_rounded(c.ss, x, y, w, h, r), side);
-    c.band(x, y, w, h, r, y, 1.0, top);
-    c.band(x, y, w, h, r, y + h - 1.0, 1.0, bot);
+    if contact {
+        // Contact shadow follows the rounded shape (incl. corners), not a
+        // straight inset line that stops short of the corner arc.
+        c.shadow(&mask_rounded(c.ss, x, y, w, h, r), 7, 0.0, 0.9, 0.5, (0, 0, 0), None);
+    }
+    // Outer ring: edge colors follow the corner arc (bottom color along
+    // the lower arc, top color along the upper arc), instead of only the
+    // top/bottom rows, which left diagonal corners pale.
+    let outer = mask_rounded(c.ss, x, y, w, h, r);
     let ir = (r - 1.0).max(0.5);
-    c.fill_mask(&mask_rounded(c.ss, x + 1.0, y + 1.0, w - 2.0, h - 2.0, ir), face);
+    let inner = mask_rounded(c.ss, x + 1.0, y + 1.0, w - 2.0, h - 2.0, ir);
+    ring(c, &outer, &inner, x, y, w, h, r, top, side, bot);
+    c.fill_mask(&inner, face);
     c.band(x + 1.0, y + 1.0, w - 2.0, h - 2.0, ir, y + 1.0, 1.0, hl);
     c.band(x + 1.0, y + 1.0, w - 2.0, h - 2.0, ir, y + h - 2.0, 1.0, shade);
-    if contact {
-        let m = mask_rounded(c.ss, x + 2.0, y + h, w - 4.0, 1.0, 0.5);
-        let data: Vec<u8> = m.data.iter().map(|v| (*v as u32 * 200 / 255) as u8).collect();
-        c.paste_mask(&data, m.w, m.h, m.ox, m.oy, gray(232));
+}
+
+/// Paste the ring between outer and inner rounded masks, coloring by
+/// position: top arc/row = top, bottom arc/row = bot, sides = side.
+fn ring(c: &mut Canvas, outer: &Mask, inner: &Mask, _x: f32, y: f32, _w: f32, h: f32, r: f32,
+        top: Rgb, side: Rgb, bot: Rgb) {
+    let ss = c.ss as f32;
+    let mut masks: [Vec<u8>; 3] = [vec![0; outer.w * outer.h], vec![0; outer.w * outer.h], vec![0; outer.w * outer.h]];
+    for j in 0..outer.h {
+        let py = y + (j as f32 + 0.5) / ss;
+        for i in 0..outer.w {
+            if outer.data[j * outer.w + i] == 0 { continue; }
+            let (ix, iy) = (outer.ox + i as i32 - inner.ox, outer.oy + j as i32 - inner.oy);
+            if ix >= 0 && iy >= 0 && (ix as usize) < inner.w && (iy as usize) < inner.h
+                && inner.data[iy as usize * inner.w + ix as usize] > 0
+            {
+                continue;
+            }
+            // Corner-center relative position decides arc coloring.
+            let cy = py.clamp(y + r, y + h - r);
+            let dy = py - cy;
+            let idx = if dy < -0.01 || py < y + 1.0 {
+                0
+            } else if dy > 0.01 || py > y + h - 1.0 {
+                2
+            } else {
+                1
+            };
+            masks[idx][j * outer.w + i] = 255;
+        }
+    }
+    for (data, col) in masks.iter().zip([top, side, bot]) {
+        c.paste_mask(data, outer.w, outer.h, outer.ox, outer.oy, col);
     }
 }
 
