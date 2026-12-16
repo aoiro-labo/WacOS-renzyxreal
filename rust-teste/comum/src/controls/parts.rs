@@ -194,25 +194,27 @@ pub fn switch(c: &mut Canvas, x: f32, y: f32, on: bool, theme: &ControlTheme) {
     switch_state(c, x, y, on, ControlState::Normal, theme);
 }
 
-/// Dimensions of the switch in the WacOS style: 38×21 (Sequoia) or 36×16 (Tahoe/Golden Gate).
+/// Dimensions of the switch in the WacOS style: 38×22 (Sequoia, 20 pt knob inset 1 pt on every side)
+/// or 36×16 (Tahoe/Golden Gate).
 pub fn switch_size(theme: &ControlTheme) -> (f32, f32) {
-    if theme.generation == Generation::Sequoia { (38.0, 21.0) } else { (36.0, 16.0) }
+    if theme.generation == Generation::Sequoia { (38.0, 22.0) } else { (36.0, 16.0) }
 }
 
 pub fn switch_state(c: &mut Canvas, x: f32, y: f32, on: bool, state: ControlState, theme: &ControlTheme) {
     switch_pos_state(c, x, y, on, if on { 1.0 } else { 0.0 }, state, theme);
 }
 
-/// Switch with an animation position `pos` (0 = off side, 1 = on side). The knob slides between the
-/// two rest positions and the track cross-fades from the off color to the on color (so apps that
-/// animate toggles can keep the spring timing and still use the library drawing).
+/// Switch with the knob at position `pos` (0 = off side, 1 = on side): the knob slides between the
+/// two rest positions and the track cross-fades from the off color to the on color, so apps that
+/// animate toggles can pass their animation progress (`if on { t } else { 1.0 - t }`) and still use
+/// the library drawing. Static on/off are `pos = 1.0` / `pos = 0.0`.
 pub fn switch_pos_state(c: &mut Canvas, x: f32, y: f32, on: bool, pos: f32, state: ControlState, theme: &ControlTheme) {
     if theme.style == Style::Wacos {
         let e = theme.dark();
         let seq = theme.generation == Generation::Sequoia;
-        let (w, h, knob_d) = if seq { (38.0, 21.0, 20.0) } else { (36.0, 16.0, 13.0) };
+        let (w, h, knob_d) = if seq { (38.0, 22.0, 20.0) } else { (36.0, 16.0, 13.0) };
         let r = if seq { 11.0 } else { h / 2.0 };
-        let pos = if on { pos } else { 1.0 - pos }.clamp(0.0, 1.0);
+        let pos = pos.clamp(0.0, 1.0);
         let desab = state == ControlState::Disabled;
         let m = mask_rounded(c.ss, x, y, w, h, r);
         // track: off color first
@@ -243,7 +245,9 @@ pub fn switch_pos_state(c: &mut Canvas, x: f32, y: f32, on: bool, pos: f32, stat
             }
         }
         let kx = x + 1.0 + pos * (w - knob_d - 2.0);
-        let ky = if seq { y } else { y + (h - knob_d) / 2.0 };
+        // pino centrado na altura do trilho: no Sequoia 20 pt em 22 pt = 1 pt de folga em cima e embaixo
+        // (antes o pino encostava na borda de cima e o topo parecia cortado)
+        let ky = y + (h - knob_d) / 2.0;
         let km = mask_ellipse(c.ss, kx, ky, knob_d, knob_d);
         if seq {
             c.shadow(&km, if e { 115 } else { 105 }, 0.0, 1.1, 0.5, (0, 0, 0), None);
@@ -738,6 +742,16 @@ pub fn segmented(c: &mut Canvas, x: f32, y: f32, labels: &[&str], selected: usiz
 
 /// Intrinsic size (pt) of a part under a theme, for layout use.
 pub fn intrinsic_size(part: &str, theme: &ControlTheme) -> (f32, f32) {
+    if theme.is_wacos() {
+        let q = if theme.generation == Generation::Sequoia { 14.0 } else { 16.0 };
+        match part {
+            "checkbox" | "radio" => return (q, q),
+            "switch" => return switch_size(theme),
+            "button" => return (77.0, if theme.generation == Generation::Sequoia { 20.0 } else { 24.0 }),
+            "popup" => return (112.0, if theme.generation == Generation::Sequoia { 20.0 } else { 24.0 }),
+            _ => {}
+        }
+    }
     match (part, theme.generation) {
         ("checkbox", Generation::GoldenGate) => (16.0, 16.0),
         ("checkbox", _) => (14.0, 14.0),

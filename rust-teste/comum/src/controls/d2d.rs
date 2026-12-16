@@ -249,6 +249,7 @@ pub fn switch(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, ligad
 
 /// Animated switch: `pos` is the knob position 0 (off side) ..= 1 (on side), as produced by the
 /// app's toggle animation (e.g. `if on { t } else { 1.0 - t }`). Track color cross-fades with `pos`.
+/// Static callers can just use `switch`, or pass 1.0 / 0.0 here.
 pub fn switch_pos(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, ligado: bool, pos: f32, estado: ControlState) {
     let (w, h) = switch_size(tema);
     let pos = pos.clamp(0.0, 1.0);
