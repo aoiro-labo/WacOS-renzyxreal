@@ -653,22 +653,39 @@ fn half_disc(c: &Ctx, r: RectF, ink: Cor) {
 fn glass_rim(c: &Ctx, r: RectF, rad: f32, k: f32) {
     unsafe { comum::vidro::borda(&c.rt, r, rad, 1.0, c.dark, k, true, 1.0, -1.0, -1.0) }
 }
-fn settings_icons() -> &'static HashMap<String, String> {
-    static ICONS: OnceLock<HashMap<String, String>> = OnceLock::new();
-    ICONS.get_or_init(|| {
-        let dir = install_dir().join("icones").join("ajustes-mac");
-        std::fs::read_dir(dir).into_iter().flatten().filter_map(|entry| {
-            let path = entry.ok()?.path();
-            if !path.extension()?.eq_ignore_ascii_case("png") || !path.is_file() {
-                return None;
-            }
-            Some((path.file_stem()?.to_str()?.to_string(), path.to_str()?.to_string()))
-        }).collect()
-    })
+fn ler_pasta_icones(dir: &std::path::Path) -> HashMap<String, String> {
+    std::fs::read_dir(dir).into_iter().flatten().filter_map(|entry| {
+        let path = entry.ok()?.path();
+        if !path.extension()?.eq_ignore_ascii_case("png") || !path.is_file() {
+            return None;
+        }
+        Some((path.file_stem()?.to_str()?.to_string(), path.to_str()?.to_string()))
+    }).collect()
+}
+/// Pacote de ícones do Ajustes (`icones\ajustes-mac\<estilo>\<id|sym-symbol>.png`), extraído do IPSW do macOS 27
+/// (padrao = ícones "Icon Composer" / símbolos sintetizados; escuro = estilo Escuro). No escuro também aceita PNGs
+/// soltos na raiz da pasta (formato antigo do pacote opcional de ícones escuros).
+fn settings_icons(estilo: &str) -> &'static HashMap<String, String> {
+    static ICONS: OnceLock<Mutex<HashMap<String, &'static HashMap<String, String>>>> = OnceLock::new();
+    let cache = ICONS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = cache.lock().unwrap();
+    if let Some(m) = map.get(estilo) {
+        return *m;
+    }
+    let dir = install_dir().join("icones").join("ajustes-mac");
+    let mut icons = ler_pasta_icones(&dir.join(estilo));
+    if estilo == "escuro" {
+        for (k, v) in ler_pasta_icones(&dir) {
+            icons.entry(k).or_insert(v);
+        }
+    }
+    let leak: &'static HashMap<String, String> = Box::leak(Box::new(icons));
+    map.insert(estilo.to_string(), leak);
+    leak
 }
 
 fn personal_layout() -> bool {
-    golden() && !settings_icons().is_empty()
+    golden() && (!settings_icons("padrao").is_empty() || !settings_icons("escuro").is_empty())
 }
 
 fn icon_path<'a>(icons: &'a HashMap<String, String>, id: &str, symbol: &str) -> Option<&'a str> {
@@ -677,8 +694,8 @@ fn icon_path<'a>(icons: &'a HashMap<String, String>, id: &str, symbol: &str) -> 
     }).map(String::as_str)
 }
 
-fn draw_settings_icon(c: &Ctx, r: RectF, id: &str, symbol: &str) -> bool {
-    let Some(path) = icon_path(settings_icons(), id, symbol) else { return false };
+fn draw_settings_icon(c: &Ctx, r: RectF, id: &str, symbol: &str, estilo: &str) -> bool {
+    let Some(path) = icon_path(settings_icons(estilo), id, symbol) else { return false };
     let (mut dpi_x, mut dpi_y) = (0.0, 0.0);
     unsafe { c.rt.GetDpi(&mut dpi_x, &mut dpi_y) };
     let size = ((r.right - r.left) * dpi_x / 96.0).round().max(1.0) as u32;
@@ -729,8 +746,12 @@ pub fn tile(c: &Ctx, r: RectF, glyph: u16, color: u32, symbol: &str, id: &str) {
             return;
         }
         if est == "escuro" || est == "tingido" {
-            let ink = if est == "escuro" {
-                if draw_settings_icon(c, r, id, symbol) {
+            // Estilos Escuro e Tingido (capturas do macOS 26): no claro o Tingido é o quadradinho na cor de
+            // destaque com o símbolo branco; no escuro tanto o Escuro quanto o Tingido usam o quadradinho grafite,
+            // com o símbolo na cor da categoria (Escuro) ou na cor de destaque (Tingido).
+            let noite = est == "tingido" && c.dark;
+            let ink = if est == "escuro" || noite {
+                if est == "escuro" && draw_settings_icon(c, r, id, symbol, "escuro") {
                     return;
                 }
                 let stops = [(0.0, gg_rgb(0x1F1F1E)), (1.0, gg_rgb(0x10100F))];
@@ -739,10 +760,19 @@ pub fn tile(c: &Ctx, r: RectF, glyph: u16, color: u32, symbol: &str, id: &str) {
                 } else {
                     fill_rr(c, r, w_ * 0.24, gg_rgb(0x171717));
                 }
-                dark_symbol_color(color)
+                if est == "tingido" {
+                    accent()
+                } else {
+                    dark_symbol_color(color)
+                }
             } else {
                 let acc = accent();
-                fill_rr(c, r, w_ * 0.24, col(acc.r, acc.g, acc.b, if c.dark { 0.62 } else { 0.72 }));
+                let top = col((acc.r * 1.08 + 0.05).min(1.0), (acc.g * 1.08 + 0.05).min(1.0), (acc.b * 1.08 + 0.05).min(1.0), 1.0);
+                if let Some(lg) = gradient(c, &[(0.0, top), (1.0, acc)], pt(0.0, r.top), pt(0.0, r.bottom)) {
+                    c.rt.FillRoundedRectangle(&rr(r, w_ * 0.24, w_ * 0.24), &lg);
+                } else {
+                    fill_rr(c, r, w_ * 0.24, acc);
+                }
                 glass_rim(c, r, w_ * 0.24, 1.0);
                 col(1.0, 1.0, 1.0, 1.0)
             };
@@ -763,6 +793,11 @@ pub fn tile(c: &Ctx, r: RectF, glyph: u16, color: u32, symbol: &str, id: &str) {
             if glyph != 0 {
                 text(c, &g1(glyph), r, glyph_fmt(w_), ink);
             }
+            return;
+        }
+        // Padrão no Tahoe/Golden Gate: usa o ícone do pacote extraído do macOS 27 (se existir); senão, ou no
+        // Sequoia, desenha o quadradinho com gradiente leve e o símbolo branco
+        if est == "padrao" && a().tahoe && draw_settings_icon(c, r, id, symbol, "padrao") {
             return;
         }
         // quadradinho com gradiente leve (mais claro em cima), como os ícones do Ajustes do Mac
@@ -795,15 +830,21 @@ pub fn tile(c: &Ctx, r: RectF, glyph: u16, color: u32, symbol: &str, id: &str) {
         }
     }
 }
-/// Tahoe, estilo "transparente": na barra lateral só o símbolo; no conteúdo um quadradinho cinza translúcido
+/// Tahoe, estilo Transparente (Clear), como nas capturas do macOS 26: quadradinho de vidro acinzentado com o
+/// símbolo branco em todas as categorias — cinza no claro (#A9A9AE → #7E7E84) e grafite no escuro (#3C3C3F → #242427)
 fn tile_clear(c: &Ctx, r: RectF, glyph: u16, symbol: &str) {
     let w_ = r.right - r.left;
     unsafe {
-        if !a().tile_bare {
-            fill_rr(c, r, w_ * 0.24, if c.dark { col(1.0, 1.0, 1.0, 0.1) } else { col(0.0, 0.0, 0.0, 0.06) });
+        let rad = w_ * 0.24;
+        let (top, bot) = if c.dark { (0x3C3C3Fu32, 0x242427u32) } else { (0xA9A9AE, 0x7E7E84) };
+        if let Some(lb) = gradient(c, &[(0.0, gg_rgb(top)), (1.0, gg_rgb(bot))], pt(0.0, r.top), pt(0.0, r.bottom)) {
+            c.rt.FillRoundedRectangle(&rr(r, rad, rad), &lb);
+        } else {
+            fill_rr(c, r, rad, gg_rgb(bot));
         }
-        let ink = if c.dark { col(1.0, 1.0, 1.0, 0.85) } else { col(0.0, 0.0, 0.0, 0.72) };
-        let m = w_ * if a().tile_bare { 0.14 } else { 0.19 };
+        glass_rim(c, r, rad, 0.8);
+        let ink = col(1.0, 1.0, 1.0, 1.0);
+        let m = w_ * 0.19;
         if !symbol.is_empty() {
             c.br.SetColor(&ink);
             if simbolo::draw(&c.rt, symbol, rf(r.left + m, r.top + m, r.right - m, r.bottom - m), &brush(c)) {
