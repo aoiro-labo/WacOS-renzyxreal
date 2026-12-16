@@ -428,6 +428,99 @@ pub fn ir_para(texto: &str) {
     invalidar();
 }
 
+static ESCUDO: comum::Global<Option<HWND>> = comum::Global::new(None);
+static ESCUDO_VISIVEL: comum::Global<bool> = comum::Global::new(false);
+/// janela-filha invisível sobre a área da barra (Tahoe): a página viva do WebView2 cobre y=0 até embaixo,
+/// então sem este escudo os cliques na barra de ferramentas caem no WebView2 e os botões não respondem
+unsafe extern "system" fn escudo_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
+    match m {
+        WM_ERASEBKGND => LRESULT(1),
+        WM_PAINT => {
+            let mut ps = PAINTSTRUCT::default();
+            let _ = BeginPaint(h, &mut ps);
+            let _ = EndPaint(h, &ps);
+            LRESULT(0)
+        }
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEMOVE => {
+            let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
+            let _ = TrackMouseEvent(&mut tme);
+            let p = GetParent(h).unwrap_or_default();
+            if !p.0.is_null() {
+                let _ = SendMessageW(p, m, w_, l);
+            }
+            LRESULT(0)
+        }
+        0x02A3 => {
+            // WM_MOUSELEAVE: o cursor saiu do escudo para a página
+            let p = GetParent(h).unwrap_or_default();
+            if !p.0.is_null() {
+                let _ = SendMessageW(p, 0x02A3, WPARAM(0), LPARAM(0));
+            }
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_RBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_MBUTTONDBLCLK | WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
+            let p = GetParent(h).unwrap_or_default();
+            if !p.0.is_null() {
+                let _ = SendMessageW(p, m, w_, l);
+            }
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(h, m, w_, l),
+    }
+}
+fn escudo() -> Option<HWND> {
+    if let Some(h) = *ESCUDO.get() {
+        return Some(h);
+    }
+    unsafe {
+        let inst: HINSTANCE = GetModuleHandleW(None).ok()?.into();
+        let cls = wz("SafariEscudo");
+        let _ = RegisterClassExW(&WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(escudo_proc),
+            hInstance: inst,
+            lpszClassName: pc(&cls),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            ..Default::default()
+        });
+        let h = CreateWindowExW(WINDOW_EX_STYLE(0), pc(&cls), pc(&wz("")), WS_CHILD, 0, 0, 0, 0, a().hwnd, None, inst, None).ok()?;
+        *ESCUDO.get() = Some(h);
+        Some(h)
+    }
+}
+/// Posiciona o escudo de entrada sobre a faixa de cima (barra/abas/favoritos/busca/loja) quando a página viva
+/// está visível no Tahoe; nos demais temas ou sem página o WebView2 não cobre a barra.
+fn atualizar_escudo(l: &ui::Layout, s_: f32, web_visivel: bool) {
+    unsafe {
+        if a().ajustes_janela || app2d::modo_foto() {
+            if *ESCUDO_VISIVEL.get() {
+                if let Some(h) = *ESCUDO.get() {
+                    let _ = SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_HIDEWINDOW);
+                }
+                *ESCUDO_VISIVEL.get() = false;
+            }
+            return;
+        }
+        let mostrar = web_visivel && a().tema == Tema::Tahoe && l.pagina.top > 0.5;
+        if !mostrar {
+            if *ESCUDO_VISIVEL.get() {
+                if let Some(h) = *ESCUDO.get() {
+                    let _ = SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_HIDEWINDOW);
+                }
+                *ESCUDO_VISIVEL.get() = false;
+            }
+            return;
+        }
+        let Some(h) = escudo() else { return };
+        let wpx = (l.w * s_).round() as i32;
+        let hpx = (l.pagina.top * s_).round().max(1.0) as i32;
+        // HWND_TOP entre as janelas-filhas: fica acima dos WebViews mesmo quando um controlador acabou de ser criado
+        let _ = SetWindowPos(h, HWND_TOP, 0, 0, wpx, hpx, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        *ESCUDO_VISIVEL.get() = true;
+    }
+}
 /// o retângulo da página (DIP) e as bordas da janela-filha do WebView2
 pub fn posicionar() {
     aplicar_paginas(&ui::layout());
@@ -440,9 +533,13 @@ pub(crate) fn aplicar_paginas(l: &ui::Layout) {
     // página (a imagem vem do DevTools e é pintada no lugar da janela-filha)
     let mostra_web = a().vista == Vista::Pagina && a().sugestoes.is_empty();
     let atual = a().atual;
+    let mut web_visivel = false;
     for (i, t) in a().abas.iter().enumerate() {
         let Some(c) = &t.ctl else { continue };
         let vis = (mostra_web && i == atual && !t.inicio) || (app2d::modo_foto() && !t.inicio);
+        if vis && mostra_web && i == atual && !t.inicio {
+            web_visivel = true;
+        }
         unsafe {
             if vis {
                 // com cantos: a página fica 1 px (2 no escuro) para dentro, deixando o fio da borda da janela à vista
@@ -464,6 +561,7 @@ pub(crate) fn aplicar_paginas(l: &ui::Layout) {
         }
     }
     recortar_paginas();
+    atualizar_escudo(l, s_, web_visivel);
 }
 
 /// quantos px a página fica para dentro da borda da janela (0 ampliada/tela cheia)

@@ -1058,6 +1058,9 @@ fn progresso_dl(r: RectF, c: Cor) {
     fill(rf(x0, y, x0 + (x1 - x0) * p, y + 2.0), azul(), 1.0);
 }
 
+static PROG_TAB: Global<u32> = Global::new(0);
+static PROG_T0: Global<u32> = Global::new(0);
+static PROG_ATIVO: Global<bool> = Global::new(false);
 fn campo_endereco(campo: RectF, fundo: Cor, golden: bool) {
     let e = luminancia(fundo) < 0.5;
     let rad = if liquid() { (campo.bottom - campo.top) / 2.0 } else { 8.0 };
@@ -1155,17 +1158,27 @@ fn campo_endereco(campo: RectF, fundo: Cor, golden: bool) {
         } else {
             text(&txt, f, zona, tc);
         }
-        // progresso do carregamento: a linha azul embaixo do campo
+        // progresso do carregamento: a linha azul embaixo do campo (crescimento suave, sem saltos)
         if tb_carregando {
+            let agora = unsafe { comum::windows::Win32::System::SystemInformation::GetTickCount() };
+            let id = a().cur().id;
+            if !*PROG_ATIVO.get() || *PROG_TAB.get() != id {
+                *PROG_ATIVO.get() = true;
+                *PROG_TAB.get() = id;
+                *PROG_T0.get() = agora;
+            }
+            let t = agora.wrapping_sub(*PROG_T0.get()) as f32 / 1000.0;
+            let frac = 0.06 + 0.90 * (1.0 - (-t / 0.65).exp());
             let y = campo.bottom - 2.0;
             push_clip(rf(campo.left + rad / 2.0, y, campo.right - rad / 2.0, campo.bottom));
-            let fase = (unsafe { comum::windows::Win32::System::SystemInformation::GetTickCount() } % 1600) as f32 / 1600.0;
-            let w_ = campo.right - campo.left;
-            fill(rf(campo.left, y, campo.left + w_ * (0.3 + 0.6 * fase), campo.bottom), azul(), 0.0);
+            let x1 = campo.left + (campo.right - campo.left) * frac;
+            fill(rf(campo.left, y, x1, campo.bottom), azul(), 0.0);
             pop_clip();
             unsafe {
-                let _ = comum::windows::Win32::UI::WindowsAndMessaging::SetTimer(a().hwnd, 3, 120, None);
+                let _ = comum::windows::Win32::UI::WindowsAndMessaging::SetTimer(a().hwnd, 3, 16, None);
             }
+        } else {
+            *PROG_ATIVO.get() = false;
         }
     }
 }

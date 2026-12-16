@@ -1030,6 +1030,13 @@ pub mod rg {
                 if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || cloaked(h) {
                     return TRUE;
                 }
+                // menus de contexto (MenuTahoePopup/MenuTestePopup) e o vidro deles não entram na captura de fundo:
+                // depois que o menu aparece, a captura seguinte os incluía e o vidro atrás do menu passava a mostrar o
+                // próprio menu (reflexo/refração preta surgindo com atraso, ~400 ms depois de abrir)
+                let cl = class_of(h);
+                if cl == "MenuTahoePopup" || cl == "MenuTestePopup" || cl == "ShellMenuVidro" {
+                    return TRUE;
+                }
                 let mut pid = 0u32;
                 GetWindowThreadProcessId(h, Some(&mut pid));
                 // papel de parede animado (Lively...): a nossa mesa fica transparente e o papel é uma janela dentro da
