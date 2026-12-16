@@ -1697,18 +1697,23 @@ fn lateral(l: &Layout) {
     let nome_abas = if !a().grupo.is_empty() { a().grupo.clone() } else if a().abas.len() == 1 { t("1 Tab") } else { format!("{} {}", a().abas.len(), t("Tabs")) };
     let secoes = [(Secao::Abas, nome_abas, "\u{E8A5}"), (Secao::Grupos, t("Tab Groups"), "\u{F168}"), (Secao::Favoritos, t("Bookmarks"), "\u{E8A4}"), (Secao::Leitura, t("Reading List"), "\u{E7BC}"), (Secao::Historico, t("History"), "\u{E81C}")];
     for (s, nome, g) in secoes {
-        let rr_ = rf(x0, y, x1, y + linha_h);
-        let ativa = a().secao == s && a().secao_aberta;
-        if quente(&rr_) && !ativa {
-            sel(rr_);
-        }
-        chevron(rf(rr_.left, rr_.top, rr_.left + 14.0, rr_.bottom), cinza_c(), if ativa { 2 } else { 1 }, 0.6);
-        glifo(g, "i14", rf(rr_.left + 14.0, rr_.top, rr_.left + 36.0, rr_.bottom), azul());
-        text(&nome, tf("lat"), rf(rr_.left + 42.0, rr_.top, rr_.right - 6.0, rr_.bottom), tc);
-        hit(rr_, Acao::Secao(s));
-        y += linha_h;
-        if !ativa {
-            continue;
+        // abas independentes (fora de um grupo): ficam sempre visíveis logo abaixo do perfil,
+        // sem a linha "1 Tab"/"N Tabs", como na barra lateral do Safari do Tahoe
+        let abas_soltas = s == Secao::Abas && a().grupo.is_empty();
+        if !abas_soltas {
+            let rr_ = rf(x0, y, x1, y + linha_h);
+            let ativa = a().secao == s && a().secao_aberta;
+            if quente(&rr_) && !ativa {
+                sel(rr_);
+            }
+            chevron(rf(rr_.left, rr_.top, rr_.left + 14.0, rr_.bottom), cinza_c(), if ativa { 2 } else { 1 }, 0.6);
+            glifo(g, "i14", rf(rr_.left + 14.0, rr_.top, rr_.left + 36.0, rr_.bottom), azul());
+            text(&nome, tf("lat"), rf(rr_.left + 42.0, rr_.top, rr_.right - 6.0, rr_.bottom), tc);
+            hit(rr_, Acao::Secao(s));
+            y += linha_h;
+            if !ativa {
+                continue;
+            }
         }
         // itens da seção
         let itens: Vec<(String, String, Acao, bool)> = match s {
