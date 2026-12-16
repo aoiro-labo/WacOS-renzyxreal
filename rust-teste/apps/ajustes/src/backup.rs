@@ -132,7 +132,7 @@ pub fn group() -> crate::modelo::Group {
             }
         }, ""));
     }
-    g(rows, "Mesa e Dock", "Inclui a aparência e o comportamento do Dock, da mesa e da barra de menus. Não inclui contas, senhas, arquivos ou atalhos.")
+    g(rows, "Gerenciar e restaurar configurações", "Inclui a aparência e o comportamento do Dock, da mesa e da barra de menus. Não inclui contas, senhas, arquivos ou atalhos.")
 }
 
 #[test]

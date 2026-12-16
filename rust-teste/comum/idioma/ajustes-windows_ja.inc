@@ -621,3 +621,4 @@
 { L"Modo do WacOS", L"WacOS のモード" },
 { L"Reiniciar o WacOS", L"WacOS を再起動" },
 { L"Parar de usar o WacOS", L"WacOS の使用をやめる" },
+{ L"Gerenciar e restaurar configurações", L"設定の管理と復元" },

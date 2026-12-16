@@ -461,3 +461,4 @@
 { L"Restaurar as configurações padrão de Mesa e Dock?", L"Restore Desktop & Dock settings to their defaults?" },
 { L"Desfazer a última alteração?", L"Undo the last change?" },
 { L"Substituir as configurações de Mesa e Dock pelo backup selecionado?", L"Replace Desktop & Dock settings with the selected backup?" },
+{ L"Gerenciar e restaurar configurações", L"Manage and Restore Settings" },
