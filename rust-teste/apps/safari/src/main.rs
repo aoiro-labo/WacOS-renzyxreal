@@ -428,7 +428,11 @@ pub fn ir_para(texto: &str) {
 
 /// o retângulo da página (DIP) e as bordas da janela-filha do WebView2
 pub fn posicionar() {
-    let l = ui::layout();
+    aplicar_paginas(&ui::layout());
+}
+/// mantém as janelas-filhas do WebView2 no mesmo layout (DIP) usado no desenho atual; chamado no
+/// desenho para que o furo da página e a janela do motor não fiquem defasados durante a animação
+pub(crate) fn aplicar_paginas(l: &ui::Layout) {
     let s_ = sc();
     // no modo --foto a janela fica escondida, mas o controlador continua "visível" para o Chromium desenhar a
     // página (a imagem vem do DevTools e é pintada no lugar da janela-filha)
@@ -2630,8 +2634,9 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 if w_.0 == 4 {
                     vigiar_tela_cheia();
                 }
-                if w_.0 == 5 && ui::tique_anim() {
-                    posicionar();
+                if w_.0 == 5 {
+                    // o posicionamento das páginas é sincronizado no próprio desenho (ui::corpo)
+                    let _ = ui::tique_anim();
                 }
                 if w_.0 == 6 {
                     ui::vigiar_menu();

@@ -1440,7 +1440,7 @@ fn barra_busca(l: &Layout) {
 /// (D2D). Como o painel desliza, usar só o retângulo atual deixava o furo maior que o vidro durante
 /// o fechamento e aparecia uma faixa da área de trabalho atrás da janela; a união dos últimos
 /// quadros cobre qualquer defasagem entre os dois (o excesso fica escondido pelo desenho opaco).
-const HIST_PAINEL: usize = 6;
+const HIST_PAINEL: usize = 8;
 static HIST_PAINEL_RECTS: Global<Vec<(RectF, f32)>> = Global::new(Vec::new());
 fn uniao_rect(a: RectF, b: RectF) -> RectF {
     rf(a.left.min(b.left), a.top.min(b.top), a.right.max(b.right), a.bottom.max(b.bottom))
@@ -5629,6 +5629,14 @@ fn corpo() {
             borda_janela(&l);
         }
         return;
+    }
+    // a janela do WebView2 usa o MESMO layout deste desenho: o furo da página (abaixo) e a
+    // janela-filha do motor não podem ficar defasados durante a animação da barra lateral
+    crate::aplicar_paginas(&l);
+    // fundo opaco atrás da swap chain: o WebView2 pinta o novo tamanho da página de forma assíncrona;
+    // enquanto isso, a fresta transparente do furo mostra a cor de fundo da janela, nunca a área de trabalho
+    if GFX.get().is_some() {
+        comum::tahoe::set_fundo(a().hwnd, fundo_pagina());
     }
     // Swap chain por cima das janelas-filhas: com a página viva do WebView2 na frente (não é a Página Inicial, não
     // há sugestões/foto/erro), a área dela vira um furo transparente para o motor aparecer por baixo; o fundo

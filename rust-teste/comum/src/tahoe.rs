@@ -273,6 +273,8 @@ struct Win {
     root: ContainerVisual,
     geo: CompositionRoundedRectangleGeometry,
     tint: CompositionColorBrush,
+    /// cor opaca de fundo da janela (atrás da swap chain); alpha 0 = desligada (padrão)
+    fundo: CompositionColorBrush,
 }
 #[derive(Default)]
 struct Est {
@@ -381,6 +383,14 @@ pub fn frame(h: HWND, on: bool) {
         let target = unsafe { interop.CreateDesktopWindowTarget(h, false)? };
         let root = comp.CreateContainerVisual()?;
         root.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        // fundo opaco da janela (atrás da swap chain e do vidro): fica transparente por padrão e só
+        // aparece onde o app pedir com set_fundo; sem ele, qualquer fresta transparente da swap chain
+        // (página viva/redimensionando) mostrava a área de trabalho atrás da janela
+        let fundo_v = comp.CreateSpriteVisual()?;
+        fundo_v.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
+        let fundo = comp.CreateColorBrush()?;
+        fundo.SetColor(Color { A: 0, R: 0, G: 0, B: 0 })?;
+        fundo_v.SetBrush(&fundo)?;
         let blur = comp.CreateSpriteVisual()?;
         blur.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
         blur.SetBrush(&frost(&comp)?)?;
@@ -388,12 +398,15 @@ pub fn frame(h: HWND, on: bool) {
         tint_v.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
         let tint = comp.CreateColorBrush()?;
         tint_v.SetBrush(&tint)?;
+        let geo = comp.CreateRoundedRectangleGeometry()?;
+        // o clipe do painel vale só para o vidro (blur + tint), não para o fundo opaco
+        blur.SetClip(&comp.CreateGeometricClipWithGeometry(&geo)?)?;
+        tint_v.SetClip(&comp.CreateGeometricClipWithGeometry(&geo)?)?;
+        root.Children()?.InsertAtTop(&fundo_v)?;
         root.Children()?.InsertAtTop(&blur)?;
         root.Children()?.InsertAtTop(&tint_v)?;
-        let geo = comp.CreateRoundedRectangleGeometry()?;
-        root.SetClip(&comp.CreateGeometricClipWithGeometry(&geo)?)?;
         target.SetRoot(&root)?;
-        Ok(Win { target, root, geo, tint })
+        Ok(Win { target, root, geo, tint, fundo })
     })();
     match r {
         Ok(w) => {
@@ -437,6 +450,14 @@ pub fn size_estilo(h: HWND, dark: bool, reduce: bool, sequoia: bool) {
         col(0.95, 0.95, 0.955, a)
     };
     let _ = w.tint.SetColor(ucol(cor));
+}
+/// Cor opaca de fundo da janela, atrás da swap chain e do vidro (alfa 0 desliga). Serve para que
+/// frestas transparentes da swap chain (página do WebView2 durante a animação) não mostrem a área de
+/// trabalho atrás da janela; a região arredondada da janela já é recortada pelo próprio Windows.
+pub fn set_fundo(h: HWND, c: Cor) {
+    if let Some(w) = est().wins.get(&(h.0 as isize)) {
+        let _ = w.fundo.SetColor(ucol(c));
+    }
 }
 /// Recorte do vidro = o painel flutuante da barra lateral (DIPs). Fora dele a janela é só o desenho D2D.
 pub fn set_panel(h: HWND, r: RectF, radius: f32) {
