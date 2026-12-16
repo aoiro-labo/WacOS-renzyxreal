@@ -1378,6 +1378,19 @@ fn header_height(g: &Group, w_: f32) -> f32 {
 }
 
 // ================= Desenho dos controles
+/// Tema da biblioteca comum de controles (`comum::controls::d2d`) para o tema/aparencia atuais do Ajustes
+/// (Sequoia/Tahoe/Golden Gate + claro/escuro + cor de destaque). O Leopard continua com o desenho Aqua próprio.
+fn ctl_tema(dark: bool) -> comum::controls::ControlTheme {
+    use comum::controls::{Generation, Mode};
+    let ger = if golden() {
+        Generation::GoldenGate
+    } else if a().tahoe {
+        Generation::Tahoe
+    } else {
+        Generation::Sequoia
+    };
+    comum::controls::ControlTheme::wacos(ger, if dark { Mode::Dark } else { Mode::Light }, comum::controls::d2d::acento_sistema())
+}
 fn draw_toggle(c: &Ctx, r: RectF, on: bool, t: f32, enabled: bool) {
     let dark = a().dark;
     unsafe {
@@ -1394,44 +1407,14 @@ fn draw_toggle(c: &Ctx, r: RectF, on: bool, t: f32, enabled: bool) {
             }
             return;
         }
-        if a().tahoe {
-            // Tahoe: switch pequeno de 36 × 16, o pino uma pílula branca
-            let (tw, th) = (36.0, 16.0);
-            let (x, y) = (r.right - 10.0 - tw, (r.top + r.bottom) / 2.0 - th / 2.0);
-            let pos = if on { t } else { 1.0 - t };
-            let pc_ = pos.clamp(0.0, 1.0);
-            let off = if dark { col(1.0, 1.0, 1.0, 0.18) } else { col(0.0, 0.0, 0.0, 0.1) };
-            let onc = c.accent;
-            let mut cl = col(off.r + (onc.r - off.r) * pc_, off.g + (onc.g - off.g) * pc_, off.b + (onc.b - off.b) * pc_, off.a + (onc.a - off.a) * pc_);
-            if !enabled {
-                cl.a *= 0.5;
-            }
-            fill_rr(c, rf(x, y, x + tw, y + th), th / 2.0, cl);
-            let kw = 20.0;
-            let kx = x + 2.0 + pos * (tw - 4.0 - kw);
-            let k = rf(kx, y + 2.0, kx + kw, y + th - 2.0);
-            let kr = (th - 4.0) / 2.0;
-            fill_rr(c, rf(k.left, k.top + 0.6, k.right, k.bottom + 0.6), kr, col(0.0, 0.0, 0.0, 0.16));
-            fill_rr(c, k, kr, col(1.0, 1.0, 1.0, if enabled { 1.0 } else { 0.7 }));
-            return;
-        }
-        // chave "mini" do Ajustes do Sequoia: 26 x 15
-        let (x, y) = (r.right - 10.0 - 26.0, (r.top + r.bottom) / 2.0 - 7.5);
+        // Tahoe/Golden Gate e Sequoia: chave da biblioteca comum de controles (36×16 ou 38×21), com a
+        // animação de mola do Ajustes (posição do pino + transição de cor do trilho)
+        let tema = ctl_tema(dark);
+        let (tw, th) = comum::controls::d2d::switch_size(&tema);
+        let (x, y) = (r.right - 10.0 - tw, (r.top + r.bottom) / 2.0 - th / 2.0);
         let pos = if on { t } else { 1.0 - t };
-        let off = if dark { col(1.0, 1.0, 1.0, 0.16) } else { col(0.0, 0.0, 0.0, 0.09) };
-        let onc = c.accent;
-        let mut cl = col(off.r + (onc.r - off.r) * pos, off.g + (onc.g - off.g) * pos, off.b + (onc.b - off.b) * pos, off.a + (onc.a - off.a) * pos);
-        if !enabled {
-            cl.a *= 0.5;
-        }
-        let track = rf(x, y, x + 26.0, y + 15.0);
-        fill_rr(c, track, 7.5, cl);
-        if !dark && pos < 0.5 {
-            stroke_rr(c, track, 7.5, col(0.0, 0.0, 0.0, 0.06), 0.6);
-        }
-        let kx = x + 7.5 + pos * 11.0;
-        fill_ellipse(c, pt(kx, y + 7.9), 6.8, col(0.0, 0.0, 0.0, 0.18));
-        fill_ellipse(c, pt(kx, y + 7.5), 6.5, col(1.0, 1.0, 1.0, if enabled { 1.0 } else { 0.7 }));
+        let estado = if enabled { comum::controls::ControlState::Normal } else { comum::controls::ControlState::Disabled };
+        comum::controls::d2d::switch_pos(&c.rt, &tema, x, y, on, pos, estado);
     }
 }
 fn draw_up_down(c: &Ctx, cx: f32, cy: f32, cl: Cor) {
@@ -1462,42 +1445,20 @@ fn draw_button(c: &Ctx, b: RectF, label: &str, enabled: bool, primary: bool) {
             text(c, label, b, &cf_, col(0.0, 0.0, 0.0, if enabled { 0.9 } else { 0.35 }));
             return;
         }
-        if a().tahoe {
-            let rad = (b.bottom - b.top) / 2.0;
-            if primary {
-                // Tahoe: o botão padrão também é cápsula, na cor de destaque
-                fill_rr(c, b, rad, c.accent);
-                text(c, label, b, &cf_, col(1.0, 1.0, 1.0, if enabled { 1.0 } else { 0.5 }));
-            } else {
-                // cápsula cinza translúcida, sem sombra nem borda
-                fill_rr(c, b, rad, if dark { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.07) });
-                let mut t = c.text;
-                if !enabled {
-                    t.a *= 0.45;
-                }
-                text(c, label, b, &cf_, t);
-            }
-            return;
-        }
-        if primary {
-            fill_rr(c, b, 5.5, c.accent);
-            text(c, label, b, &cf_, col(1.0, 1.0, 1.0, if enabled { 1.0 } else { 0.5 }));
-            return;
-        }
-        if !dark {
-            // botão branco com sombra fina embaixo
-            fill_rr(c, rf(b.left, b.top + 0.5, b.right, b.bottom + 0.8), 5.5, col(0.0, 0.0, 0.0, 0.1));
-            fill_rr(c, b, 5.5, col(1.0, 1.0, 1.0, 1.0));
-            stroke_rr(c, b, 5.5, col(0.0, 0.0, 0.0, 0.08), 0.6);
+        // Sequoia / Tahoe / Golden Gate: corpo do botão da biblioteca comum de controles; o texto
+        // continua com a fonte do Ajustes
+        let tema = ctl_tema(dark);
+        let estado = if enabled { comum::controls::ControlState::Normal } else { comum::controls::ControlState::Disabled };
+        comum::controls::d2d::button(&c.rt, &tema, b, primary, estado);
+        let t = if primary && enabled {
+            col(1.0, 1.0, 1.0, 1.0)
         } else {
-            fill_rr(c, b, 5.5, col(1.0, 1.0, 1.0, 0.17));
-            c.br.SetColor(&col(1.0, 1.0, 1.0, 0.06));
-            c.rt.DrawLine(pt(b.left + 4.0, b.top + 0.5), pt(b.right - 4.0, b.top + 0.5), &c.br, 0.8, None);
-        }
-        let mut t = c.text;
-        if !enabled {
-            t.a *= 0.45;
-        }
+            let mut t = c.text;
+            if !enabled {
+                t.a *= if primary { 0.5 } else { 0.45 };
+            }
+            t
+        };
         text(c, label, b, &cf_, t);
     }
 }
@@ -1594,9 +1555,11 @@ fn draw_slider(c: &Ctx, r: &Row, row: RectF, arrastando: bool) {
             return;
         }
         let cy = (t.top + t.bottom) / 2.0;
-        fill_rr(c, t, 2.0, if dark { col(1.0, 1.0, 1.0, 0.14) } else { col(0.0, 0.0, 0.0, 0.1) });
-        let kx = t.left + v * (t.right - t.left);
-        fill_rr(c, rf(t.left, t.top, kx, t.bottom), 2.0, c.accent);
+        // trilho e botão do slider da biblioteca comum de controles (trilho 4 pt no Sequoia / 6 pt no Tahoe
+        // e Golden Gate, botão de 20 pt); as pontas e a marca de "Padrão" continuam aqui
+        let tema = ctl_tema(dark);
+        let th = if tema.generation == comum::controls::Generation::Sequoia { 4.0 } else { 6.0 };
+        comum::controls::d2d::slider(&c.rt, &tema, t.left, cy - th / 2.0, t.right - t.left, v);
         let small = a().f.small.clone();
         if r.has_def {
             // marca do padrão: tracinho embaixo do trilho e "Padrão" centralizado nele, como no Mac
@@ -1607,9 +1570,6 @@ fn draw_slider(c: &Ctx, r: &Row, row: RectF, arrastando: bool) {
             text(c, "Padrão", rf(dx - 40.0, t.bottom + 10.0, dx + 40.0, t.bottom + 24.0), &small, c.text2);
             let _ = comum::cjk::alinhar(&small, DWRITE_TEXT_ALIGNMENT_LEADING);
         }
-        // botão: círculo branco com sombra, como no Mac
-        fill_ellipse(c, pt(kx, cy + 0.6), 9.6, col(0.0, 0.0, 0.0, if dark { 0.45 } else { 0.18 }));
-        fill_ellipse(c, pt(kx, cy), 9.0, if dark { col(0.85, 0.85, 0.86, 1.0) } else { col(1.0, 1.0, 1.0, 1.0) });
         let end = |s: &str, left: bool| {
             if s.is_empty() {
                 return;
@@ -1723,7 +1683,7 @@ fn draw_row(c: &Ctx, r: &Row, rr_: RectF, gi: usize, ri: usize) {
                 }
                 draw_toggle(c, rr_, on, t, r.enabled);
                 a().hits.push(hit(H::Toggle, rr_, gi_, ri_));
-                right -= if a().tahoe { 50.0 } else { 40.0 };
+                right -= 50.0; // 36/38 do switch + 12/14 de respiro
             }
             Kind::Popup => {
                 let v = r.value.as_ref().map(|f| f()).unwrap_or_else(|| {
