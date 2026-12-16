@@ -1203,8 +1203,19 @@ fn inr(r: &RectF, p: Ponto) -> bool {
 fn rolo_px() -> f32 {
     a().scroll_s.pos
 }
+/// Posição da rolagem para DESENHAR, alinhada ao pixel físico: o DirectWrite encaixa a linha de base do texto na
+/// grade de pixels, então rolar em subpixel fazia os rótulos (botões, linhas) oscilarem ~1 px em relação às faces
+/// durante a mola. A mola continua contínua; só o desenho anda em passos de pixel do dispositivo.
+fn rolo_desenho() -> f32 {
+    let s = a().scale.max(1.0);
+    (a().scroll_s.pos * s).round() / s
+}
 fn side_rolo_px() -> f32 {
     a().side_s.pos
+}
+fn side_rolo_desenho() -> f32 {
+    let s = a().scale.max(1.0);
+    (a().side_s.pos * s).round() / s
 }
 
 /// Descrição da categoria exibida no cartão de destaque no topo da página (Tahoe/Golden Gate).
@@ -2009,7 +2020,7 @@ fn draw_sidebar(c0: &Ctx, pal: &Pal, hh: f32) {
     unsafe {
         c.rt.PushAxisAlignedClip(&rf(0.0, if sdc.is_some() { panel.top } else { m.search_y + SEARCH_H + 6.0 }, m.side_w, hh - if tahoe && !golden() { 9.0 } else { 0.0 }), D2D1_ANTIALIAS_MODE_ALIASED);
     }
-    let side_scroll = side_rolo_px();
+    let side_scroll = side_rolo_desenho();
     let mut y = m.account_y - side_scroll;
     let items = sidebar_items();
     // conta (no topo, como "Iniciar sessão com sua Conta Apple")
@@ -2334,7 +2345,7 @@ fn leo_row(c: &Ctx, r: &Row, rr_: RectF, x0: f32, col_x: f32, gi: usize, ri: usi
 fn leo_show_all(c: &Ctx, sw: f32, top: f32) {
     let items = sidebar_items();
     let q = !a().search.is_empty();
-    let mut y = top - rolo_px();
+    let mut y = top - rolo_desenho();
     let lf_b = a().f.lf_b.clone();
     let lf_sc = a().f.lf_sc.clone();
     for (band, (name, ids)) in LEO_CATS.iter().filter_map(|(n, ids)| {
@@ -2384,7 +2395,7 @@ fn leo_page(c: &Ctx, sw: f32, sh: f32, top: f32) {
     let (x0, x1) = (20.0, sw - 20.0);
     let wd = x1 - x0;
     let col_x = x0 + 170f32.max(wd * 0.38);
-    let mut y = top + 18.0 - rolo_px();
+    let mut y = top + 18.0 - rolo_desenho();
     let page = Rc::clone(&a().page);
     let (lf_b, lf_s) = (a().f.lf_b.clone(), a().f.lf_s.clone());
     for (gi, g) in page.groups.iter().enumerate() {
@@ -2678,7 +2689,7 @@ fn render_pagina(rt: &ID2D1RenderTarget) {
         let cc = make_ctx(&rt_c, &br, &pal);
         let clip_top = if cdc.is_some() { 0.0 } else { m.tool_h };
         rt_c.PushAxisAlignedClip(&rf(m.side_w + 0.5, clip_top, sw, sh), D2D1_ANTIALIAS_MODE_ALIASED);
-        let mut y = (if golden() { 64.5 } else { m.tool_h + 6.0 }) - rolo_px();
+        let mut y = (if golden() { 64.5 } else { m.tool_h + 6.0 }) - rolo_desenho();
         let page = Rc::clone(&a().page);
         let (bold_f, small_f) = (a().f.bold.clone(), a().f.small.clone());
         // cartão de destaque da categoria (Tahoe/Golden Gate): ícone, título grande e descrição centralizados
