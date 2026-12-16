@@ -200,21 +200,23 @@ pub fn switch_size(theme: &ControlTheme) -> (f32, f32) {
 }
 
 pub fn switch_state(c: &mut Canvas, x: f32, y: f32, on: bool, state: ControlState, theme: &ControlTheme) {
+    switch_pos_state(c, x, y, on, if on { 1.0 } else { 0.0 }, state, theme);
+}
+
+/// Switch with an animation position `pos` (0 = off side, 1 = on side). The knob slides between the
+/// two rest positions and the track cross-fades from the off color to the on color (so apps that
+/// animate toggles can keep the spring timing and still use the library drawing).
+pub fn switch_pos_state(c: &mut Canvas, x: f32, y: f32, on: bool, pos: f32, state: ControlState, theme: &ControlTheme) {
     if theme.style == Style::Wacos {
         let e = theme.dark();
         let seq = theme.generation == Generation::Sequoia;
         let (w, h, knob_d) = if seq { (38.0, 21.0, 20.0) } else { (36.0, 16.0, 13.0) };
         let r = if seq { 11.0 } else { h / 2.0 };
+        let pos = if on { pos } else { 1.0 - pos }.clamp(0.0, 1.0);
         let desab = state == ControlState::Disabled;
         let m = mask_rounded(c.ss, x, y, w, h, r);
-        if on && !desab {
-            if seq {
-                let (top, bot) = theme.wacos_switch_grad();
-                c.grad_mask_rgba(&m, Rgba::opaque(top), Rgba::opaque(bot));
-            } else {
-                c.fill_mask_rgba(&m, Rgba::opaque(theme.wacos_flat()));
-            }
-        } else if desab {
+        // track: off color first
+        if desab {
             let g = if e { gray(92) } else { gray(205) };
             c.fill_mask_rgba(&m, Rgba::opaque(g));
         } else if e {
@@ -222,12 +224,25 @@ pub fn switch_state(c: &mut Canvas, x: f32, y: f32, on: bool, state: ControlStat
         } else {
             c.grad_mask(&m, gray(207), gray(211));
         }
-        if e && seq && on && !desab {
-            // inner rim: left/right/bottom 1px, white alpha ~40, no top edge
-            let inner = mask_rounded(c.ss, x + 1.0, y, w - 2.0, h - 1.0, (r - 1.0).max(1.0));
-            c.paste_ring_rgba(&m, &inner, Rgba::new(255, 255, 255, 40));
+        // on color cross-faded by pos
+        if !desab && pos > 0.0 {
+            let a = (pos * 255.0).round().clamp(0.0, 255.0) as u8;
+            if seq {
+                let (top, bot) = theme.wacos_switch_grad();
+                let (t, b) = (Rgba::opaque(top).with_alpha(a), Rgba::opaque(bot).with_alpha(a));
+                c.grad_mask_rgba(&m, t, b);
+            } else {
+                let flat = theme.wacos_flat();
+                c.fill_mask_rgba(&m, Rgba::opaque(flat).with_alpha(a));
+            }
+            if e && seq {
+                // inner rim: left/right/bottom 1px, white alpha ~40, no top edge
+                let inner = mask_rounded(c.ss, x + 1.0, y, w - 2.0, h - 1.0, (r - 1.0).max(1.0));
+                let ra = ((40.0 * pos).round() as u8).clamp(0, 255);
+                c.paste_ring_rgba(&m, &inner, Rgba::new(255, 255, 255, ra));
+            }
         }
-        let kx = if on { x + w - knob_d - 1.0 } else { x + 1.0 };
+        let kx = x + 1.0 + pos * (w - knob_d - 2.0);
         let ky = if seq { y } else { y + (h - knob_d) / 2.0 };
         let km = mask_ellipse(c.ss, kx, ky, knob_d, knob_d);
         if seq {

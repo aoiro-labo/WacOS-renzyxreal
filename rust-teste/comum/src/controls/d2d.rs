@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use super::canvas::Canvas;
 use super::parts::{
     button_face, checkbox_state, popup_face, progress as canvas_progress, radio_state,
-    slider as canvas_slider, switch_state, switch_size as canvas_switch_size,
+    slider as canvas_slider, switch_pos_state, switch_size as canvas_switch_size,
 };
 use super::theme::{Accent, ControlState, ControlTheme, Generation, Mode};
 use crate::windows::core::Interface;
@@ -46,6 +46,7 @@ struct Chave {
     acento: (u8, u8, u8),
     estado: u8,
     flags: u8,
+    pos: u8,
     ss: u8,
     w: u32,
     h: u32,
@@ -129,6 +130,7 @@ fn chave(tipo: u8, tema: &ControlTheme, estado: ControlState, flags: u8, w: f32,
             ControlState::Inactive => 3,
         },
         flags,
+        pos: 0,
         ss: 0,
         w: quant(w),
         h: quant(h),
@@ -242,10 +244,18 @@ pub fn popup(rt: &ID2D1RenderTarget, tema: &ControlTheme, r: RectF, estado: Cont
 
 /// Switch at (x, y) with the size returned by `switch_size(tema)`.
 pub fn switch(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, ligado: bool, estado: ControlState) {
+    switch_pos(rt, tema, x, y, ligado, if ligado { 1.0 } else { 0.0 }, estado);
+}
+
+/// Animated switch: `pos` is the knob position 0 (off side) ..= 1 (on side), as produced by the
+/// app's toggle animation (e.g. `if on { t } else { 1.0 - t }`). Track color cross-fades with `pos`.
+pub fn switch_pos(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, ligado: bool, pos: f32, estado: ControlState) {
     let (w, h) = switch_size(tema);
-    let k = chave(5, tema, estado, ligado as u8, w, h);
+    let pos = pos.clamp(0.0, 1.0);
+    let mut k = chave(5, tema, estado, ligado as u8, w, h);
+    k.pos = (pos * 127.0).round() as u8;
     desenhar(rt, k, x, y, w, h, MARGEM, |c, o| {
-        switch_state(c, o, o, ligado, estado, tema)
+        switch_pos_state(c, o, o, ligado, pos, estado, tema)
     });
 }
 
