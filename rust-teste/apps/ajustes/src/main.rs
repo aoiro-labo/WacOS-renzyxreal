@@ -314,7 +314,8 @@ struct App {
     hits: Vec<Hit>,
     drag: (i32, i32, RectF),
     slider_preview: Option<f32>,
-    toggle_anim: HashMap<String, (std::time::Instant, bool)>,
+    /// animações das chaves (posição do pino 0..1 dirigida por mola analítica) e o instante do último passo
+    toggle_anim: HashMap<String, (comum::movimento::Animado, std::time::Instant)>,
     side_visible: Vec<usize>,
     barra_ate: u32,
     barra_hover: bool,
@@ -1673,29 +1674,14 @@ fn draw_row(c: &Ctx, r: &Row, rr_: RectF, gi: usize, ri: usize) {
         match r.kind {
             Kind::Toggle => {
                 let on = r.get.as_ref().map(|g| g()).unwrap_or(false);
-                let mut t = 1.0;
                 let key = row_key(gi, ri);
-                if let Some(&(t0, _)) = a().toggle_anim.get(&key) {
-                    let ms = t0.elapsed().as_secs_f32() * 1000.0;
-                    if a().tahoe {
-                        // mola medida no switch do macOS 26: resposta 0,44 s, amortecimento 0,74
-                        let s = ms / 1000.0;
-                        let w0 = 2.0 * std::f32::consts::PI / 0.44;
-                        let z: f32 = 0.74;
-                        let wd = w0 * (1.0 - z * z).sqrt();
-                        t = 1.0 - (-z * w0 * s).exp() * ((wd * s).cos() + z * w0 / wd * (wd * s).sin());
-                        if ms >= 450.0 {
-                            t = 1.0;
-                            a().toggle_anim.remove(&key);
-                        }
-                    } else {
-                        t = (ms / 150.0).min(1.0);
-                        t = 1.0 - (1.0 - t) * (1.0 - t);
-                        if t >= 1.0 {
-                            a().toggle_anim.remove(&key);
-                        }
-                    }
-                }
+                // progresso 0..1 da animação (0 = pino no lado oposto, 1 = pino no lado de `on`); a mola
+                // analítica é avançada em step_anims e vive em termos da posição do pino (0..1)
+                let t = if let Some((an, _)) = a().toggle_anim.get(&key) {
+                    if on { an.valor } else { 1.0 - an.valor }.clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
                 draw_toggle(c, rr_, on, t, r.enabled, r.switch_large);
                 a().hits.push(hit(H::Toggle, rr_, gi_, ri_));
                 // 38 (regular) / 36 (Tahoe/Golden) + 12 de respiro, ou 26 (mini Sequoia) + 14
@@ -2985,7 +2971,20 @@ fn click(p: Ponto) {
             set(nv);
             if !leo() && setting("reduzir_movimento", "0") != "1" {
                 let key = row_key(h.a as usize, h.b as usize);
-                a().toggle_anim.insert(key, (std::time::Instant::now(), nv));
+                let now = std::time::Instant::now();
+                // molas no modelo duration/bounce do liquid-rust/SwiftUI: no Tahoe a mola medida no switch
+                // do macOS 26 (resposta 0,44 s, amortecimento 0,74 → bounce 0,26); no Sequoia, curva seca curta
+                let mola = if a().tahoe { comum::movimento::Mola::new(0.44, 0.26) } else { comum::movimento::Mola::new(0.22, 0.0) };
+                let alvo = if nv { 1.0 } else { 0.0 };
+                if let Some((an, ultimo)) = a().toggle_anim.get_mut(&key) {
+                    // interrompido no meio do voo: mantém a velocidade e reaponta
+                    an.animar_para(alvo, mola);
+                    *ultimo = now;
+                } else {
+                    let mut an = comum::movimento::Animado::new(1.0 - alvo, mola);
+                    an.animar_para(alvo, mola);
+                    a().toggle_anim.insert(key, (an, now));
+                }
             } else {
                 a().toggle_anim.clear();
             }
@@ -3086,9 +3085,19 @@ fn step_anims() -> bool {
         }
     }
     more |= a().side_s.step(now, side_max_scroll(), sc);
-    let duration = if a().tahoe { 0.45 } else { 0.15 };
-    a().toggle_anim.retain(|_, (start, _)| now.duration_since(*start).as_secs_f32() < duration);
-    more |= !a().toggle_anim.is_empty();
+    // chaves: cada linha tem a própria mola analítica; avança pelo tempo real desde o último passo
+    let mut mais_chaves = false;
+    {
+        let mapa = &mut a().toggle_anim;
+        mapa.retain(|_, (an, ultimo)| {
+            let dt = now.duration_since(*ultimo).as_secs_f32().clamp(0.0, 0.1);
+            *ultimo = now;
+            let mexendo = an.step(dt);
+            mais_chaves |= mexendo;
+            mexendo
+        });
+    }
+    more |= mais_chaves;
     more
 }
 fn snap_anims() {
