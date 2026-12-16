@@ -74,3 +74,4 @@ macro_rules! cf {
         $crate::cfmt::format(&$f, &[$($crate::cfmt::Arg::from($a)),*])
     };
 }
+pub mod controls;
