@@ -96,6 +96,9 @@ pub struct Row {
     pub no_line: bool,
     /// Slider/Popup no desenho do macOS 27 (Aparência)
     pub gg: bool,
+    /// A própria linha já é um cartão de cabeçalho grande (ícone + título + descrição): o `hero()` das
+    /// páginas de fallback e o cartão da Geral do Golden Gate. O `show_page` não põe outro cartão por cima.
+    pub hero_custom: bool,
     /// Toggle grande (chave regular) em vez da chave mini das linhas. Marcado automaticamente pelo `show_page`
     /// quando a linha é o cartão de destaque do topo (primeiro grupo, primeira linha, com ícone e descrição);
     /// também pode ser ligado à mão em páginas que precisem da chave grande fora desse formato.
@@ -139,6 +142,7 @@ impl Default for Row {
             no_line: false,
             gg: false,
             switch_large: false,
+            hero_custom: false,
             dot: None,
             draw: None,
             click_at: None,
@@ -159,12 +163,23 @@ impl Default for Group {
         Group { title: String::new(), subtitle: String::new(), rows: Vec::new(), boxed: true }
     }
 }
+/// Cartão de destaque no topo de uma categoria (Tahoe/Golden Gate): ícone, título e descrição centralizados
+#[derive(Clone)]
+pub struct Hero {
+    pub glyph: u16,
+    pub color: u32,
+    pub symbol: String,
+    pub texto: String,
+}
+
 #[derive(Clone, Default)]
 pub struct Page {
     pub title: String,
     pub groups: Vec<Group>,
     /// When present, only rebuild on the existing refresh tick if state changed.
     pub refresh_when_idle: Option<FBool>,
+    /// Descrição da categoria (só nas páginas de primeiro nível; subpáginas ficam sem cartão)
+    pub hero: Option<Hero>,
 }
 pub struct SideItem {
     pub name: String,

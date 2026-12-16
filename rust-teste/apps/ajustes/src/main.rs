@@ -264,6 +264,10 @@ struct Fonts {
     small: IDWriteTextFormat,
     bold: IDWriteTextFormat,
     title: IDWriteTextFormat,
+    /// título grande do cartão de destaque da categoria (Tahoe/Golden Gate)
+    hero_title: IDWriteTextFormat,
+    /// descrição do cartão de destaque (centralizada, com quebra)
+    hero_desc: IDWriteTextFormat,
     glyph: IDWriteTextFormat,
     glyph_small: IDWriteTextFormat,
     center: IDWriteTextFormat,
@@ -1058,6 +1062,8 @@ fn create_formats() -> Fonts {
         small: format(&ui, 11.0, body, l, true),
         bold: format(&ui, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, l, false),
         title: format(&disp, 15.0, DWRITE_FONT_WEIGHT_BOLD, l, false),
+        hero_title: format(&disp, 21.0, DWRITE_FONT_WEIGHT_BOLD, c, false),
+        hero_desc: format(&ui, 12.0, DWRITE_FONT_WEIGHT_NORMAL, c, true),
         glyph: format(&icons, 14.0, DWRITE_FONT_WEIGHT_NORMAL, c, false),
         glyph_small: format(&icons, 11.5, DWRITE_FONT_WEIGHT_NORMAL, c, false),
         center: format(&ui, 13.0, body, c, false),
@@ -1201,6 +1207,46 @@ fn side_rolo_px() -> f32 {
     a().side_s.pos
 }
 
+/// Descrição da categoria exibida no cartão de destaque no topo da página (Tahoe/Golden Gate).
+/// As chaves são o `id` do item da barra lateral (`SideItem`); o texto em português é traduzido por `tr`.
+fn descricao_categoria(id: &str) -> Option<&'static str> {
+    Some(match id {
+        "wifi" => "Configure o Wi\u{2011}Fi para conectar este computador à internet sem fio. Ligue o Wi\u{2011}Fi e escolha uma rede.",
+        "bluetooth" => "Conecte acessórios para ouvir música, digitar e jogar.",
+        "rede" => "Gerencie suas conexões de rede, como Ethernet, VPN, firewall e proxies.",
+        "energia" => "Acompanhe o uso da bateria e escolha as opções de energia e repouso.",
+        "geral" => "Gerencie as configurações gerais do computador, como atualizações de software, idioma, armazenamento e AirDrop.",
+        "acessibilidade" => "Configure os recursos de acessibilidade, como Narrador, Lupa, legendas e controle por voz.",
+        "aparencia" => "Escolha o tema, o modo claro ou escuro e a cor de destaque.",
+        "dock" => "Ajuste o tamanho do Dock, a ampliação e as opções de janelas.",
+        "telas" => "Ajuste o brilho, a resolução, a escala e a orientação das telas.",
+        "central" => "Escolha quais módulos aparecem na Central de Controle e na barra de menus.",
+        "ilha" => "Personalize a Ilha Dinâmica e o que aparece ao redor dela.",
+        "inteligencia" => "Configure o assistente, a fala e os recursos de inteligência do WacOS.",
+        "spotlight" => "Escolha o que aparece nos resultados de pesquisa e nos atalhos do Spotlight.",
+        "fundo" => "Escolha o papel de parede da área de trabalho.",
+        "protetor" => "Escolha o protetor de tela e quando ele começa.",
+        "notificacoes" => "Escolha como e quando os apps e o sistema mostram notificações.",
+        "som" => "Ajuste o volume, os dispositivos de saída e entrada e os alertas sonoros.",
+        "foco" => "Silencie notificações e chamadas quando você precisa de concentração.",
+        "tempo" => "Acompanhe o uso dos apps e defina limites de tempo.",
+        "bloqueio" => "Escolha o que aparece na tela bloqueada e como o computador é desbloqueado.",
+        "privacidade" => "Controle quais apps e serviços podem acessar sua localização, câmera, microfone, arquivos e outros dados.",
+        "senha" => "Configure o Windows Hello, a senha de login e as opções de segurança.",
+        "usuarios" => "Gerencie as contas de usuário e os grupos deste computador.",
+        "jogos" => "Configure o Game Center e os recursos de jogos.",
+        "nuvem" => "Gerencie o backup e a sincronização em nuvem.",
+        "contas" => "Adicione e gerencie suas contas de e-mail e outros serviços de internet.",
+        "teclado" => "Ajuste a repetição de teclas, o layout, a correção ortográfica e as fontes de entrada.",
+        "mouse" => "Ajuste o rastreamento, a velocidade do clique e a rolagem do mouse.",
+        "trackpad" => "Ajuste os gestos e as opções do trackpad.",
+        "impressoras" => "Gerencie impressoras e scanners conectados a este computador.",
+        "experimental" => "Ative recursos experimentais e testes do WacOS.",
+        "conta" => "Gerencie sua conta de usuário e o perfil exibido nos apps.",
+        _ => return None,
+    })
+}
+
 // ================= Navegação
 fn show_page() {
     if a().hist_at < 0 {
@@ -1221,6 +1267,18 @@ fn show_page() {
     };
     let mut p = b();
     p.title = t;
+    // cartão de destaque da categoria (Tahoe/Golden Gate): ícone, título e descrição no topo da página.
+    // Páginas que já abrem com um cartão próprio (hero() de fallback, Geral do Golden Gate ou o toggle
+    // de cabeçalho do Wi-Fi/Bluetooth) não ganham outro por cima.
+    let ja_tem_cartao = p.groups.first().and_then(|g| g.rows.first()).is_some_and(|r| {
+        r.hero_custom || (r.kind == Kind::Toggle && r.icon != 0 && !r.detail.is_empty())
+    });
+    if e.stack.is_empty() && !ja_tem_cartao {
+        let it = &items[e.side as usize];
+        if let Some(txt) = descricao_categoria(&it.id) {
+            p.hero = Some(Hero { glyph: it.glyph, color: it.color, symbol: symbol_for(&it.name), texto: tr(txt) });
+        }
+    }
     // o cartão de destaque do topo da página (primeiro grupo, primeira linha, com ícone e descrição — como
     // Wi-Fi, Bluetooth e o "Switch Control" do macOS) usa a chave regular (grande); as linhas comuns, a mini
     if let Some(g) = p.groups.first_mut() {
@@ -2606,6 +2664,36 @@ fn render_pagina(rt: &ID2D1RenderTarget) {
         let mut y = (if golden() { 64.5 } else { m.tool_h + 6.0 }) - rolo_px();
         let page = Rc::clone(&a().page);
         let (bold_f, small_f) = (a().f.bold.clone(), a().f.small.clone());
+        // cartão de destaque da categoria (Tahoe/Golden Gate): ícone, título grande e descrição centralizados
+        let hero = if tahoe { page.hero.as_ref() } else { None };
+        if let Some(h) = hero {
+            let cx = (x0 + x1) / 2.0;
+            let desc_w = (wd - 72.0).max(160.0);
+            let hero_desc = a().f.hero_desc.clone();
+            let dh = text_height(&h.texto, &hero_desc, desc_w).max(16.0);
+            let (ih, pad_top, pad_bot, title_h) = (46.0, 18.0, 18.0, 28.0);
+            let ch = pad_top + ih + 8.0 + title_h + 2.0 + dh + pad_bot;
+            let card = rf(x0, y, x1, y + ch);
+            if card.bottom > clip_top - 10.0 && card.top < sh + 10.0 {
+                if golden() {
+                    fill_rr(&cc, card, 16.0, if dark { col(1.0, 1.0, 1.0, 0.06) } else { col(0.0, 0.0, 0.0, 0.028) });
+                } else {
+                    fill_rr(&cc, card, 16.0, if dark { col(1.0, 1.0, 1.0, 0.065) } else { col(1.0, 1.0, 1.0, 0.58) });
+                    stroke_rr(&cc, inflate(card, -0.5), 15.5, if dark { col(1.0, 1.0, 1.0, 0.07) } else { col(0.0, 0.0, 0.0, 0.045) }, 1.0);
+                }
+                // ícone: o mesmo quadradinho do item na barra lateral, em tamanho maior
+                let ic = rf(cx - ih / 2.0, y + pad_top, cx + ih / 2.0, y + pad_top + ih);
+                tile(&cc, ic, h.glyph, h.color, &h.symbol, "");
+                // título grande
+                let ty = y + pad_top + ih + 8.0;
+                text(&cc, &page.title, rf(x0 + 16.0, ty, x1 - 16.0, ty + title_h), &a().f.hero_title, pal.text);
+                // descrição centralizada, com quebra
+                let _ = hero_desc.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+                text(&cc, &h.texto, rf(cx - desc_w / 2.0, ty + title_h + 2.0, cx + desc_w / 2.0, ty + title_h + 2.0 + dh + 2.0), &hero_desc, pal.text2);
+                let _ = hero_desc.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            }
+            y += ch + 16.0;
+        }
         for (gi, g) in page.groups.iter().enumerate() {
             if golden() && !g.title.is_empty() && g.subtitle.is_empty() {
                 // macOS 27: 57,5 entre as caixas, com o título em negrito centrado a 39,5 da caixa de cima
@@ -2705,8 +2793,8 @@ fn render_pagina(rt: &ID2D1RenderTarget) {
         chev(m.side_w + 64.0, false, can_fwd);
         a().hits.push(hit(H::Back, rf(m.side_w + 14.0, 10.0, m.side_w + 44.0, 40.0), -1, -1));
         a().hits.push(hit(H::Fwd, rf(m.side_w + 50.0, 10.0, m.side_w + 80.0, 40.0), -1, -1));
-        if !(golden() && a().page.title == "Geral") {
-            // macOS 27: a Geral não tem título na barra (tem o cartão grande)
+        if hero.is_none() && !(golden() && a().page.title == "Geral") {
+            // com o cartão de destaque (Tahoe/Golden) ou na Geral do macOS 27 o título não se repete na barra
             text(&c, &a().page.title.clone(), rf(m.side_w + if tahoe { 94.0 } else { 88.0 }, 0.0, sw - 20.0, 50.0), &a().f.title.clone(), pal.text);
         }
         if tahoe && !golden() && main_dc.is_some() {

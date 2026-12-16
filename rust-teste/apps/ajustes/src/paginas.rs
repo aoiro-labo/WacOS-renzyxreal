@@ -179,6 +179,7 @@ pub fn hero(glyph: u16, color: u32, title: &str, txt: &str) -> Row {
     Row {
         kind: Kind::Custom,
         height: 112.0,
+        hero_custom: true,
         draw: Some(Rc::new(move |c: &Ctx, rr: RectF| unsafe {
             let cx = (rr.left + rr.right) / 2.0;
             tile(c, rf(cx - 24.0, rr.top + 14.0, cx + 24.0, rr.top + 62.0), glyph, color, &symbol_for(&title), id);
@@ -1045,7 +1046,7 @@ fn general_page(personal: bool) -> Page {
             text(c, "Gerencie a configuração geral e as preferências do computador, como atualizações de software, idioma, compartilhamento e mais.", rf(rr.left + 30.0, rr.top + 106.0, rr.right - 30.0, rr.top + 146.0), &c.note_center, c.text2);
             let _ = comum::cjk::quebrar(&c.note_center, ww);
         });
-        p.groups.push(g0(vec![hero]));
+        p.groups.push(g0(vec![Row { hero_custom: true, ..hero }]));
     }
     let about = link("Sobre", || push_page("Sobre", sobre), 0xE7F4, C_GRAY);
     let update = link("Atualização de Software", || push_page("Atualização de Software", atualizacao), 0xE895, C_GRAY);
