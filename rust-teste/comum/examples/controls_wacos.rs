@@ -9,6 +9,9 @@ fn row(c: &mut Canvas, dy: f32, theme: &ControlTheme) {
     radio(c, 108.0, 26.0 + dy, false, theme);
     switch(c, 140.0, 16.0 + dy, true, theme);
     switch(c, 190.0, 16.0 + dy, false, theme);
+    // Sequoia: chave mini (26×15) ao lado da regular (38×22); no Tahoe/Golden Gate as duas são 36×16
+    switch_mini(c, 240.0, 19.5 + dy, true, theme);
+    switch_mini(c, 274.0, 19.5 + dy, false, theme);
     slider(c, 16.0, 66.0 + dy, 150.0, 0.45, theme);
     progress(c, 190.0, 65.0 + dy, 140.0, 0.6, theme);
     button(c, 16.0, 96.0 + dy, 84.0, "Button", ControlState::Normal, false, theme);

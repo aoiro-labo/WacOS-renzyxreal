@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use super::canvas::Canvas;
 use super::parts::{
     button_face, checkbox_state, popup_face, progress as canvas_progress, radio_state,
-    slider as canvas_slider, switch_pos_state, switch_size as canvas_switch_size,
+    slider as canvas_slider, switch_mini_pos_state, switch_pos_state, switch_size_for,
 };
 use super::theme::{Accent, ControlState, ControlTheme, Generation, Mode};
 use crate::windows::core::Interface;
@@ -104,8 +104,14 @@ pub fn radio_size(tema: &ControlTheme) -> f32 {
     checkbox_size(tema)
 }
 
+/// Regular/large switch size: 38×22 (Sequoia) or 36×16 (Tahoe/Golden Gate).
 pub fn switch_size(tema: &ControlTheme) -> (f32, f32) {
-    canvas_switch_size(tema)
+    switch_size_for(tema, false)
+}
+
+/// Mini/small switch size: 26×15 (Sequoia) or 36×16 (Tahoe/Golden Gate).
+pub fn switch_size_mini(tema: &ControlTheme) -> (f32, f32) {
+    switch_size_for(tema, true)
 }
 
 fn quant(v: f32) -> u32 {
@@ -257,6 +263,23 @@ pub fn switch_pos(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, l
     k.pos = (pos * 127.0).round() as u8;
     desenhar(rt, k, x, y, w, h, MARGEM, |c, o| {
         switch_pos_state(c, o, o, ligado, pos, estado, tema)
+    });
+}
+
+/// Mini switch (26×15 on Sequoia; 36×16 on Tahoe/Golden Gate), for regular Settings rows.
+pub fn switch_mini(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, ligado: bool, estado: ControlState) {
+    switch_mini_pos(rt, tema, x, y, ligado, if ligado { 1.0 } else { 0.0 }, estado);
+}
+
+/// Animated mini switch; `pos` is the knob position 0 (off side) ..= 1 (on side).
+pub fn switch_mini_pos(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, ligado: bool, pos: f32, estado: ControlState) {
+    let (w, h) = switch_size_mini(tema);
+    let pos = pos.clamp(0.0, 1.0);
+    // flag 0x80 distinguishes the mini bitmap from the regular one in the cache
+    let mut k = chave(5, tema, estado, (ligado as u8) | 0x80, w, h);
+    k.pos = (pos * 127.0).round() as u8;
+    desenhar(rt, k, x, y, w, h, MARGEM, |c, o| {
+        switch_mini_pos_state(c, o, o, ligado, pos, estado, tema)
     });
 }
 

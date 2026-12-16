@@ -194,14 +194,36 @@ pub fn switch(c: &mut Canvas, x: f32, y: f32, on: bool, theme: &ControlTheme) {
     switch_state(c, x, y, on, ControlState::Normal, theme);
 }
 
-/// Dimensions of the switch in the WacOS style: 38×22 (Sequoia, 20 pt knob inset 1 pt on every side)
-/// or 36×16 (Tahoe/Golden Gate).
+/// WacOS switch sizes: Sequoia has a regular switch (38×22, 20 pt knob) and a mini switch
+/// (26×15, 13 pt knob); Tahoe/Golden Gate use the 36×16 mini as their standard size.
+pub fn switch_size_for(theme: &ControlTheme, mini: bool) -> (f32, f32) {
+    if theme.generation == Generation::Sequoia {
+        if mini { (26.0, 15.0) } else { (38.0, 22.0) }
+    } else {
+        (36.0, 16.0)
+    }
+}
+/// Regular switch size (WacOS style): 38×22 (Sequoia) or 36×16 (Tahoe/Golden Gate).
 pub fn switch_size(theme: &ControlTheme) -> (f32, f32) {
-    if theme.generation == Generation::Sequoia { (38.0, 22.0) } else { (36.0, 16.0) }
+    switch_size_for(theme, false)
+}
+/// Mini switch size (WacOS style): 26×15 (Sequoia) or 36×16 (Tahoe/Golden Gate).
+pub fn switch_size_mini(theme: &ControlTheme) -> (f32, f32) {
+    switch_size_for(theme, true)
 }
 
 pub fn switch_state(c: &mut Canvas, x: f32, y: f32, on: bool, state: ControlState, theme: &ControlTheme) {
     switch_pos_state(c, x, y, on, if on { 1.0 } else { 0.0 }, state, theme);
+}
+
+/// Mini switch (WacOS style: 26×15 on Sequoia; same as regular on Tahoe/Golden Gate).
+pub fn switch_mini(c: &mut Canvas, x: f32, y: f32, on: bool, theme: &ControlTheme) {
+    switch_mini_pos_state(c, x, y, on, if on { 1.0 } else { 0.0 }, ControlState::Normal, theme);
+}
+
+/// Mini switch with the knob at position `pos` (0 = off side, 1 = on side).
+pub fn switch_mini_pos_state(c: &mut Canvas, x: f32, y: f32, on: bool, pos: f32, state: ControlState, theme: &ControlTheme) {
+    switch_pos_state_sized(c, x, y, on, pos, state, theme, true);
 }
 
 /// Switch with the knob at position `pos` (0 = off side, 1 = on side): the knob slides between the
@@ -209,11 +231,19 @@ pub fn switch_state(c: &mut Canvas, x: f32, y: f32, on: bool, state: ControlStat
 /// animate toggles can pass their animation progress (`if on { t } else { 1.0 - t }`) and still use
 /// the library drawing. Static on/off are `pos = 1.0` / `pos = 0.0`.
 pub fn switch_pos_state(c: &mut Canvas, x: f32, y: f32, on: bool, pos: f32, state: ControlState, theme: &ControlTheme) {
+    switch_pos_state_sized(c, x, y, on, pos, state, theme, false);
+}
+
+fn switch_pos_state_sized(c: &mut Canvas, x: f32, y: f32, on: bool, pos: f32, state: ControlState, theme: &ControlTheme, mini: bool) {
     if theme.style == Style::Wacos {
         let e = theme.dark();
         let seq = theme.generation == Generation::Sequoia;
-        let (w, h, knob_d) = if seq { (38.0, 22.0, 20.0) } else { (36.0, 16.0, 13.0) };
-        let r = if seq { 11.0 } else { h / 2.0 };
+        let (w, h, knob_d) = if seq {
+            if mini { (26.0, 15.0, 13.0) } else { (38.0, 22.0, 20.0) }
+        } else {
+            (36.0, 16.0, 13.0)
+        };
+        let r = h / 2.0;
         let pos = pos.clamp(0.0, 1.0);
         let desab = state == ControlState::Disabled;
         let m = mask_rounded(c.ss, x, y, w, h, r);
@@ -245,8 +275,8 @@ pub fn switch_pos_state(c: &mut Canvas, x: f32, y: f32, on: bool, pos: f32, stat
             }
         }
         let kx = x + 1.0 + pos * (w - knob_d - 2.0);
-        // pino centrado na altura do trilho: no Sequoia 20 pt em 22 pt = 1 pt de folga em cima e embaixo
-        // (antes o pino encostava na borda de cima e o topo parecia cortado)
+        // pino centrado na altura do trilho: no Sequoia 20 pt em 22 pt (regular) ou 13 pt em 15 pt (mini)
+        // = 1 pt de folga em cima e embaixo
         let ky = y + (h - knob_d) / 2.0;
         let km = mask_ellipse(c.ss, kx, ky, knob_d, knob_d);
         if seq {
