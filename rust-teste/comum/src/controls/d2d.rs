@@ -47,6 +47,8 @@ struct Chave {
     estado: u8,
     flags: u8,
     pos: u8,
+    /// Quantized value (0..=65535) of sliders/progress bars; part of the key so the bitmap follows changes.
+    valor: u16,
     ss: u8,
     w: u32,
     h: u32,
@@ -137,6 +139,7 @@ fn chave(tipo: u8, tema: &ControlTheme, estado: ControlState, flags: u8, w: f32,
         },
         flags,
         pos: 0,
+        valor: 0,
         ss: 0,
         w: quant(w),
         h: quant(h),
@@ -287,18 +290,24 @@ pub fn switch_mini_pos(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f
 /// x + w*value on the track center (so the knob spills left/right of x..x+w).
 pub fn slider(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, w: f32, valor: f32) {
     let th = if tema.generation == Generation::Sequoia { 4.0 } else { 6.0 };
-    let k = chave(6, tema, ControlState::Normal, 0, w, th);
+    let v = valor.clamp(0.0, 1.0);
+    let mut k = chave(6, tema, ControlState::Normal, 0, w, th);
+    // o valor faz parte da chave de cache: sem isso o bitmap do primeiro valor (ex.: 100%) ficava preso e o
+    // botão não acompanhava o arrasto nem mudanças externas
+    k.valor = (v * 65535.0).round() as u16;
     // knob radius 10 + shadow needs room on every side
     desenhar(rt, k, x, y, w, th, 12.0, |c, o| {
-        canvas_slider(c, o, o, w, valor, tema)
+        canvas_slider(c, o, o, w, v, tema)
     });
 }
 
 /// Progress bar at (x, y) with width w and value 0..=1; height is 6 pt (10 on Golden Gate).
 pub fn progress(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, w: f32, valor: f32) {
     let h = if tema.generation == Generation::GoldenGate { 10.0 } else { 6.0 };
-    let k = chave(7, tema, ControlState::Normal, 0, w, h);
+    let v = valor.clamp(0.0, 1.0);
+    let mut k = chave(7, tema, ControlState::Normal, 0, w, h);
+    k.valor = (v * 65535.0).round() as u16;
     desenhar(rt, k, x, y, w, h, MARGEM, |c, o| {
-        canvas_progress(c, o, o, w, valor, tema)
+        canvas_progress(c, o, o, w, v, tema)
     });
 }
