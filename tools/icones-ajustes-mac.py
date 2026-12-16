@@ -246,7 +246,24 @@ def bluetooth_glyph_png():
     return g
 
 
-def render_synthetic(symbol, color, dark=False, size=256, scale=0.56):
+# Glyph size relative to the icon tile, measured on the macOS 26 Tahoe System Settings sidebar
+# (512 Pixels full-resolution captures, 40 px tile): SF Symbols are optically sized per symbol.
+SYMBOL_SCALE = {
+    "wifi": 0.70, "bluetooth": 0.65, "globe": 0.70, "bolt.fill": 0.68, "gearshape.fill": 0.70,
+    "accessibility": 0.70, "circle.lefthalf.filled": 0.70, "dock.rectangle": 0.65, "sun.max.fill": 0.65,
+    "switch.2": 0.80, "menubar.dock.rectangle": 0.66, "apple.intelligence": 0.78, "magnifyingglass": 0.65,
+    "camera.macro": 0.70, "photo.on.rectangle.angled": 0.68, "bell.badge.fill": 0.68,
+    "speaker.wave.3.fill": 0.75, "moon.fill": 0.57, "hourglass": 0.62, "lock.fill": 0.62,
+    "hand.raised.fill": 0.66, "touchid": 0.68, "person.2.fill": 0.70, "gamecontroller.fill": 0.72,
+    "icloud.fill": 0.68, "at": 0.66, "keyboard.fill": 0.72, "computermouse.fill": 0.64,
+    "rectangle.and.hand.point.up.left.fill": 0.68, "printer.fill": 0.68, "sparkles": 0.68,
+    "person.fill": 0.65,
+}
+DEFAULT_SCALE = 0.68
+
+
+def render_synthetic(symbol, color, dark=False, size=256):
+    scale = SYMBOL_SCALE.get(symbol or "", DEFAULT_SCALE)
     N = 1024
     mask = squircle_mask(N, 4.6)
     if dark:
@@ -381,4 +398,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
