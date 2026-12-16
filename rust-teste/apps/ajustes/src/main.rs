@@ -1615,9 +1615,9 @@ fn draw_toggle(c: &Ctx, r: RectF, on: bool, t: f32, enabled: bool, grande: bool)
             return;
         }
         // Tahoe/Golden Gate e Sequoia: chave da biblioteca comum de controles, com a animação de mola do
-        // Ajustes (posição do pino + transição de cor do trilho). No Sequoia há dois tamanhos: a chave
-        // regular (38×22, cabeçalhos como Wi-Fi/Bluetooth) e a mini (26×15, linhas comuns); Tahoe/Golden
-        // Gate usam 36×16 nos dois casos.
+        // Ajustes (posição do pino + transição de cor do trilho). Tamanhos regulares: Sequoia 38×21
+        // (cabeçalhos como Wi-Fi/Bluetooth), Tahoe 44×20, Golden Gate 54×24; mini: 26×15 no Sequoia e
+        // 36×16 no Tahoe/Golden Gate.
         let tema = ctl_tema(dark);
         let (tw, th) = if grande { comum::controls::d2d::switch_size(&tema) } else { comum::controls::d2d::switch_size_mini(&tema) };
         let (x, y) = (r.right - 10.0 - tw, (r.top + r.bottom) / 2.0 - th / 2.0);
@@ -1774,11 +1774,17 @@ fn draw_slider(c: &Ctx, r: &Row, row: RectF, arrastando: bool) {
             return;
         }
         let cy = (t.top + t.bottom) / 2.0;
-        // trilho e botão do slider da biblioteca comum de controles (trilho 4 pt no Sequoia / 6 pt no Tahoe
-        // e Golden Gate, botão de 20 pt); as pontas e a marca de "Padrão" continuam aqui
+        // slider track: call with state for pressed/disabled look
         let tema = ctl_tema(dark);
         let th = if tema.generation == comum::controls::Generation::Sequoia { 4.0 } else { 6.0 };
-        comum::controls::d2d::slider(&c.rt, &tema, t.left, cy - th / 2.0, t.right - t.left, v);
+        let estado = if !r.enabled {
+            comum::controls::ControlState::Disabled
+        } else if arrastando {
+            comum::controls::ControlState::Pressed
+        } else {
+            comum::controls::ControlState::Normal
+        };
+        comum::controls::d2d::slider_state(&c.rt, &tema, t.left, cy - th / 2.0, t.right - t.left, v, estado);
         let small = a().f.small.clone();
         if r.has_def {
             // marca do padrão: tracinho embaixo do trilho e "Padrão" centralizado nele, como no Mac
@@ -1898,8 +1904,14 @@ fn draw_row(c: &Ctx, r: &Row, rr_: RectF, gi: usize, ri: usize) {
                 };
                 draw_toggle(c, rr_, on, t, r.enabled, r.switch_large);
                 a().hits.push(hit(H::Toggle, rr_, gi_, ri_));
-                // 38 (regular) / 36 (Tahoe/Golden) + 12 de respiro, ou 26 (mini Sequoia) + 14
-                right -= if a().tahoe || r.switch_large { 50.0 } else { 40.0 };
+                // regular: Sequoia 38 / Tahoe 44 / Golden Gate 54 + 12 de respiro; mini: 26/36 + 14
+                right -= if golden() && r.switch_large {
+                    64.0
+                } else if a().tahoe || r.switch_large {
+                    50.0
+                } else {
+                    40.0
+                };
             }
             Kind::Popup => {
                 let v = r.value.as_ref().map(|f| f()).unwrap_or_else(|| {

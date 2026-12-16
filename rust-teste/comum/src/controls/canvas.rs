@@ -464,6 +464,16 @@ impl Canvas {
 
     /// Polyline stroke with round caps/joins (glyphs).
     pub fn stroke_polyline_rgba(&mut self, pts: &[(f32, f32)], width: f32, color: Rgba) {
+        self.stroke_polyline_rgba_alpha(pts, width, color, 255);
+    }
+
+    /// Polyline stroke at a fixed alpha (glyphs with asset/kit opacity,
+    /// e.g. Sequoia disabled checkbox glyph #999 at alpha 160).
+    pub fn stroke_polyline_alpha(&mut self, pts: &[(f32, f32)], width: f32, color: Rgb, alpha: u8) {
+        self.stroke_polyline_rgba_alpha(pts, width, Rgba::opaque(color), alpha);
+    }
+
+    fn stroke_polyline_rgba_alpha(&mut self, pts: &[(f32, f32)], width: f32, color: Rgba, alpha: u8) {
         let ss = self.ss as f32;
         let rad = width / 2.0;
         let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
@@ -486,7 +496,7 @@ impl Canvas {
                 let px = x0 + (i as f32 + 0.5) / ss;
                 let d = pts.windows(2).map(|s| dist_seg(px, py, s[0], s[1])).fold(f32::MAX, f32::min);
                 if d <= rad {
-                    data[j * pw + i] = 255;
+                    data[j * pw + i] = alpha;
                 }
             }
         }
@@ -495,6 +505,6 @@ impl Canvas {
 
     /// Polyline stroke with round caps/joins (opaque glyphs).
     pub fn stroke_polyline(&mut self, pts: &[(f32, f32)], width: f32, color: Rgb) {
-        self.stroke_polyline_rgba(pts, width, Rgba::opaque(color));
+        self.stroke_polyline_alpha(pts, width, color, 255);
     }
 }

@@ -862,13 +862,53 @@ pub mod rg {
         missing: bool,
         has_base: bool,
         ready: bool,
+        /// Foto da tela atrás do menu, tirada antes de ele aparecer. As janelas do
+        /// próprio Shell (Spotlight, Central, Launchpad, Dock...) ficam de fora da
+        /// montagem para o vidro não ver a si mesmo, então sem esta foto um menu
+        /// aberto por cima delas mostrava o papel de parede em vez delas.
+        snap: Option<(Vec<u8>, u32, u32)>,
+    }
+    /// A tela composta agora em `area` (coordenadas do monitor, relativas à tela toda)
+    unsafe fn foto_da_tela(r: RECT, mon: RECT) -> Option<(Vec<u8>, u32, u32)> {
+        let (x, y) = (r.left + mon.left, r.top + mon.top);
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        if !(2..=16384).contains(&w) || !(2..=16384).contains(&h) {
+            return None;
+        }
+        let bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h,
+                biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default()
+            },
+            ..Default::default()
+        };
+        let sdc = GetDC(None);
+        if sdc.0.is_null() { return None; }
+        let mdc = CreateCompatibleDC(sdc);
+        let mut bits = std::ptr::null_mut();
+        let mut px = None;
+        if let Ok(bm) = CreateDIBSection(sdc, &bi, DIB_RGB_COLORS, &mut bits, None, 0) {
+            let old = SelectObject(mdc, bm);
+            let ok = BitBlt(mdc, 0, 0, w, h, sdc, x, y, SRCCOPY | CAPTUREBLT).is_ok();
+            let _ = GdiFlush();
+            SelectObject(mdc, old);
+            if ok && !bits.is_null() {
+                let mut v = std::slice::from_raw_parts(bits as *const u8, w as usize * h as usize * 4).to_vec();
+                v.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+                px = Some((v, w as u32, h as u32));
+            }
+            let _ = DeleteObject(bm);
+        }
+        let _ = DeleteDC(mdc);
+        ReleaseDC(None, sdc);
+        px
     }
     impl MenuFrame {
         fn new(wr: RECT, screen: RECT) -> Option<Self> {
             // A peça ainda não existe: reserva também a margem máxima do desfoque e da refração.
             let m = COMPOSE_MARGIN;
             let padded = RECT { left: wr.left - m, top: wr.top - m, right: wr.right + m, bottom: wr.bottom + m };
-            Some(Self { area: inter(&padded, &screen)?, missing: false, has_base: false, ready: false })
+            Some(Self { area: inter(&padded, &screen)?, missing: false, has_base: false, ready: false, snap: None })
         }
         fn missing_layer(&mut self, rect: RECT) {
             self.missing |= inter(&self.area, &rect).is_some();
@@ -897,6 +937,11 @@ pub mod rg {
         let wr = offset(win_rect(h), -r.mon.left, -r.mon.top);
         let all = RECT { left: 0, top: 0, right: r.tex_w as i32, bottom: r.tex_h as i32 };
         let Some(mut menu) = MenuFrame::new(wr, all) else { return false };
+        // Janela do menu ainda escondida (quem chama mostra depois de set_menu): a tela atrás dele é exatamente o que o
+        // vidro precisa mostrar, inclusive as janelas do próprio Shell que a captura por janela não monta.
+        if unsafe { !IsWindowVisible(h).as_bool() } {
+            menu.snap = unsafe { foto_da_tela(menu.area, r.mon) };
+        }
         // Mesmo retângulo de um menu anterior não garante que a textura ainda esteja atual.
         poll_with_menu(true, Some(&mut menu));
         menu.ready
@@ -1413,6 +1458,42 @@ pub mod rg {
                     if res.is_err() {
                         if let Some(m) = &mut frame_check {
                             m.missing_layer(offset(bounds(c.hwnd()), -mon.left, -mon.top));
+                        }
+                    }
+                }
+                if let Some(m) = &mut frame_check {
+                    // A foto da tela cobre a área inteira do menu (papel de parede + janelas, inclusive as do Shell):
+                    // desenhada por cima das camadas capturadas, é o fundo exato que estava atrás do menu.
+                    if let Some((data, sw, sh)) = &m.snap {
+                        let bp = D2D1_BITMAP_PROPERTIES1 {
+                            pixelFormat: D2D1_PIXEL_FORMAT {
+                                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                            },
+                            dpiX: 96.0,
+                            dpiY: 96.0,
+                            bitmapOptions: D2D1_BITMAP_OPTIONS_NONE,
+                            ..Default::default()
+                        };
+                        if let Ok(bmp) = util.CreateBitmap(
+                            D2D_SIZE_U { width: *sw, height: *sh },
+                            Some(data.as_ptr() as *const _),
+                            sw * 4,
+                            &bp,
+                        ) {
+                            // `area` pode ser a união com peças de vidro vizinhas (ex.: o Spotlight atrás do menu): a
+                            // foto corresponde ao retângulo do próprio menu (m.area), dentro do recorte da área.
+                            let (x0, y0) = (m.area.left as f32, m.area.top as f32);
+                            util.DrawBitmap(
+                                &bmp,
+                                Some(&rf(x0, y0, x0 + *sw as f32, y0 + *sh as f32)),
+                                1.0,
+                                D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                                None,
+                                None,
+                            );
+                            m.has_base = true;
+                            m.missing = false;
                         }
                     }
                 }

@@ -22,8 +22,12 @@ use std::collections::HashMap;
 
 use super::canvas::Canvas;
 use super::parts::{
-    button_face, checkbox_state, popup_face, progress as canvas_progress, radio_state,
-    slider as canvas_slider, switch_mini_pos_state, switch_pos_state, switch_size_for,
+    button_face, button_rounded as canvas_button_rounded, button_textured as canvas_button_textured,
+    checkbox_value_state, combo_box as canvas_combo_box, date_field as canvas_date_field,
+    help_button as canvas_help_button, popup_face, progress as canvas_progress,
+    radio_value_state, search_field as canvas_search_field, slider_state as canvas_slider_state,
+    stepper_state, switch_mini_pos_state, switch_pos_state, switch_size_for,
+    text_field as canvas_text_field, ToggleState, StepperPress,
 };
 use super::theme::{Accent, ControlState, ControlTheme, Generation, Mode};
 use crate::windows::core::Interface;
@@ -52,6 +56,8 @@ struct Chave {
     ss: u8,
     w: u32,
     h: u32,
+    /// Hash of any text drawn inside the part (fields, rounded/textured labels).
+    texto: u64,
 }
 
 thread_local! {
@@ -106,12 +112,12 @@ pub fn radio_size(tema: &ControlTheme) -> f32 {
     checkbox_size(tema)
 }
 
-/// Regular/large switch size: 38×22 (Sequoia) or 36×16 (Tahoe/Golden Gate).
+/// Regular/large switch size: Sequoia 38×21, Tahoe 44×20, Golden Gate 54×24.
 pub fn switch_size(tema: &ControlTheme) -> (f32, f32) {
     switch_size_for(tema, false)
 }
 
-/// Mini/small switch size: 26×15 (Sequoia) or 36×16 (Tahoe/Golden Gate).
+/// Mini/small switch size: Sequoia 26×15, Tahoe/Golden Gate 36×16.
 pub fn switch_size_mini(tema: &ControlTheme) -> (f32, f32) {
     switch_size_for(tema, true)
 }
@@ -143,7 +149,18 @@ fn chave(tipo: u8, tema: &ControlTheme, estado: ControlState, flags: u8, w: f32,
         ss: 0,
         w: quant(w),
         h: quant(h),
+        texto: 0,
     }
+}
+
+fn hash_texto(partes: &[&str]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for p in partes {
+        p.hash(&mut h);
+        0u8.hash(&mut h);
+    }
+    h.finish()
 }
 
 fn blit(rt: &ID2D1RenderTarget, b: &ID2D1Bitmap, x: f32, y: f32, w: f32, h: f32, margem: f32) {
@@ -221,15 +238,19 @@ fn desenhar(
 pub fn checkbox(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, marcada: bool, estado: ControlState) {
     let tam = checkbox_size(tema);
     let k = chave(1, tema, estado, marcada as u8, tam, tam);
-    desenhar(rt, k, x, y, tam, tam, MARGEM, |c, o| checkbox_state(c, o, o, marcada, estado, tema));
+    let valor = if marcada { ToggleState::On } else { ToggleState::Off };
+    desenhar(rt, k, x, y, tam, tam, MARGEM, |c, o| {
+        checkbox_value_state(c, o, o, valor, estado, tema)
+    });
 }
 
 /// Radio button centered on (cx, cy); size is `radio_size(tema)`.
 pub fn radio(rt: &ID2D1RenderTarget, tema: &ControlTheme, cx: f32, cy: f32, marcada: bool, estado: ControlState) {
     let tam = radio_size(tema);
     let k = chave(2, tema, estado, marcada as u8, tam, tam);
+    let valor = if marcada { ToggleState::On } else { ToggleState::Off };
     desenhar(rt, k, cx - tam / 2.0, cy - tam / 2.0, tam, tam, MARGEM, |c, o| {
-        radio_state(c, o, o, marcada, estado, tema)
+        radio_value_state(c, o, o, valor, estado, tema)
     });
 }
 
@@ -286,19 +307,26 @@ pub fn switch_mini_pos(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f
     });
 }
 
-/// Slider: track from (x, y) to (x + w, y + track height), value 0..=1; a 20 pt knob is centered at
-/// x + w*value on the track center (so the knob spills left/right of x..x+w).
-pub fn slider(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, w: f32, valor: f32) {
+/// Slider: track from (x, y) to (x + w, y + track height), value 0..=1.
+/// State-aware variant (pressed expands the Tahoe/Golden Gate glass knob,
+/// disabled/inactive attenuate it).
+pub fn slider_state(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, w: f32, valor: f32,
+                   estado: ControlState) {
     let th = if tema.generation == Generation::Sequoia { 4.0 } else { 6.0 };
     let v = valor.clamp(0.0, 1.0);
-    let mut k = chave(6, tema, ControlState::Normal, 0, w, th);
+    let mut k = chave(6, tema, estado, 0, w, th);
     // o valor faz parte da chave de cache: sem isso o bitmap do primeiro valor (ex.: 100%) ficava preso e o
     // botão não acompanhava o arrasto nem mudanças externas
     k.valor = (v * 65535.0).round() as u16;
-    // knob radius 10 + shadow needs room on every side
+    // knob radius 10 + shadow needs room on every side (pressed 29x23 also fits)
     desenhar(rt, k, x, y, w, th, 12.0, |c, o| {
-        canvas_slider(c, o, o, w, v, tema)
+        canvas_slider_state(c, o, o, w, v, estado, 0, tema)
     });
+}
+
+/// Slider (idle state), 0..=1.
+pub fn slider(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, w: f32, valor: f32) {
+    slider_state(rt, tema, x, y, w, valor, ControlState::Normal);
 }
 
 /// Progress bar at (x, y) with width w and value 0..=1; height is 6 pt (10 on Golden Gate).
@@ -309,5 +337,126 @@ pub fn progress(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, w: 
     k.valor = (v * 65535.0).round() as u16;
     desenhar(rt, k, x, y, w, h, MARGEM, |c, o| {
         canvas_progress(c, o, o, w, v, tema)
+    });
+}
+
+// ---- Catalog parts (fields, stepper, help, rounded/textured buttons, tab view) ----
+
+fn tamanho(parte: &str, tema: &ControlTheme) -> (f32, f32) {
+    super::parts::intrinsic_size(parte, tema)
+}
+
+/// Text field at (x, y) with width w; height comes from the generation (21.5 Sequoia, 24 Tahoe/GG).
+pub fn text_field(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, w: f32,
+                  texto: &str, placeholder: &str, estado: ControlState) {
+    let (_, h) = tamanho("text_field", tema);
+    let mut k = chave(8, tema, estado, 0, w, h);
+    k.texto = hash_texto(&[texto, placeholder]);
+    desenhar(rt, k, x, y, w, h, 1.0, |c, o| {
+        canvas_text_field(c, o, o, w, texto, placeholder, estado, tema)
+    });
+}
+
+/// Search field at (x, y) with width w; height 21.5 Sequoia, 26 Tahoe, 24 Golden Gate.
+pub fn search_field(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, w: f32,
+                    texto: &str, placeholder: &str, estado: ControlState) {
+    let (_, h) = tamanho("search_field", tema);
+    let mut k = chave(9, tema, estado, 0, w, h);
+    k.texto = hash_texto(&[texto, placeholder]);
+    desenhar(rt, k, x, y, w, h, 1.0, |c, o| {
+        canvas_search_field(c, o, o, w, texto, placeholder, estado, tema)
+    });
+}
+
+/// Combo box at (x, y) with width w; height 21.5 on every generation.
+pub fn combo_box(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, w: f32,
+                 texto: &str, estado: ControlState) {
+    let (_, h) = tamanho("combo_box", tema);
+    let mut k = chave(10, tema, estado, 0, w, h);
+    k.texto = hash_texto(&[texto]);
+    desenhar(rt, k, x, y, w, h, 1.0, |c, o| {
+        canvas_combo_box(c, o, o, w, texto, estado, tema)
+    });
+}
+
+/// Date field at (x, y) with width w; height 23 Sequoia, 20 Tahoe/GG.
+pub fn date_field(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, w: f32,
+                  texto: &str, estado: ControlState) {
+    let (_, h) = tamanho("date_field", tema);
+    let mut k = chave(11, tema, estado, 0, w, h);
+    k.texto = hash_texto(&[texto]);
+    desenhar(rt, k, x, y, w, h, 1.0, |c, o| {
+        canvas_date_field(c, o, o, w, texto, estado, tema)
+    });
+}
+
+/// Stepper at top-left (x, y): 15x21.5 Sequoia, 20x24 Tahoe/GG.
+pub fn stepper(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32,
+               press: StepperPress, estado: ControlState) {
+    let (w, h) = tamanho("stepper", tema);
+    let flag = match press { StepperPress::None => 0, StepperPress::Up => 1, StepperPress::Down => 2 };
+    let mut k = chave(12, tema, estado, flag, w, h);
+    k.pos = flag;
+    desenhar(rt, k, x, y, w, h, 1.0, |c, o| stepper_state(c, o, o, press, estado, tema));
+}
+
+/// Help button ("?") at top-left (x, y): 21x21 Sequoia, 24x24 Tahoe/GG.
+pub fn help_button(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, estado: ControlState) {
+    let (w, h) = tamanho("help_button", tema);
+    let k = chave(13, tema, estado, 0, w, h);
+    desenhar(rt, k, x, y, w, h, 1.0, |c, o| canvas_help_button(c, o, o, estado, tema));
+}
+
+/// Rounded bezel button with label; height 18 Sequoia, 24 Tahoe/GG.
+pub fn button_rounded(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, w: f32,
+                      label: &str, estado: ControlState) {
+    let (_, h) = tamanho("button_rounded", tema);
+    let mut k = chave(14, tema, estado, 0, w, h);
+    k.texto = hash_texto(&[label]);
+    desenhar(rt, k, x, y, w, h, 1.0, |c, o| {
+        canvas_button_rounded(c, o, o, w, label, estado, tema)
+    });
+}
+
+/// Textured button with label; height 20 on every generation.
+pub fn button_textured(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, w: f32,
+                       label: &str, estado: ControlState) {
+    let (_, h) = tamanho("button_textured", tema);
+    let mut k = chave(15, tema, estado, 0, w, h);
+    k.texto = hash_texto(&[label]);
+    desenhar(rt, k, x, y, w, h, 1.0, |c, o| {
+        canvas_button_textured(c, o, o, w, label, estado, tema)
+    });
+}
+
+/// Tab view frame + tab strip centered on its top edge.
+pub fn tab_view(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, w: f32, h: f32,
+                labels: &[&str], selected: usize) {
+    let mut k = chave(16, tema, ControlState::Normal, 0, w, h);
+    k.pos = selected.min(255) as u8;
+    k.texto = hash_texto(labels);
+    let sel = selected;
+    let labs: Vec<String> = labels.iter().map(|s| s.to_string()).collect();
+    desenhar(rt, k, x, y, w, h, 1.0, move |c, o| {
+        let refs: Vec<&str> = labs.iter().map(|s| s.as_str()).collect();
+        super::parts::tab_view(c, o, o, w, h, &refs, sel, tema)
+    });
+}
+
+/// Segmented control (content style) with explicit segment width.
+pub fn segmented(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, seg_w: f32,
+                 labels: &[&str], selected: usize, estado: ControlState) {
+    if labels.is_empty() {
+        return;
+    }
+    let (_, h) = tamanho("segmented", tema);
+    let w = seg_w * labels.len() as f32;
+    let mut k = chave(17, tema, estado, 0, w, h);
+    k.pos = selected.min(255) as u8;
+    k.texto = hash_texto(labels);
+    let labs: Vec<String> = labels.iter().map(|s| s.to_string()).collect();
+    desenhar(rt, k, x, y, w, h, 1.0, move |c, o| {
+        let refs: Vec<&str> = labs.iter().map(|s| s.as_str()).collect();
+        super::parts::segmented_state(c, o, o, seg_w, &refs, selected, super::parts::SegmentedStyle::Content, estado, tema)
     });
 }

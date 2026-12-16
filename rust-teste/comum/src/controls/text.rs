@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL,
-    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_NORMAL,
+    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_WEIGHT_NORMAL,
     DWRITE_TEXT_ALIGNMENT_LEADING,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -29,7 +29,7 @@ struct TextMask {
     h: usize,
 }
 
-fn rasterize(text: &str, size_px: f32) -> Option<(TextMask, f32, f32)> {
+fn rasterize(text: &str, size_px: f32, bold: bool) -> Option<(TextMask, f32, f32)> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).ok()?;
@@ -37,7 +37,7 @@ fn rasterize(text: &str, size_px: f32) -> Option<(TextMask, f32, f32)> {
             .CreateTextFormat(
                 w!("SF Pro Text"),
                 None,
-                DWRITE_FONT_WEIGHT_NORMAL,
+                if bold { DWRITE_FONT_WEIGHT_SEMI_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL },
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
                 size_px,
@@ -143,17 +143,22 @@ fn dilate(m: &TextMask, radius_px: i32) -> TextMask {
 
 /// Draw text centered at (cx, cy) pt. `pt` is font size in pt.
 pub fn text_center(canvas: &mut Canvas, cx: f32, cy: f32, s: &str, color: Rgb, pt: f32) {
-    draw(canvas, cx, cy, s, color, pt, true);
+    draw(canvas, cx, cy, s, color, pt, true, false);
+}
+
+/// Draw bold text centered at (cx, cy) pt (rounded bezel label).
+pub fn text_center_bold(canvas: &mut Canvas, cx: f32, cy: f32, s: &str, color: Rgb, pt: f32) {
+    draw(canvas, cx, cy, s, color, pt, true, true);
 }
 
 /// Draw text left-aligned starting at x, vertically centered at cy.
 pub fn text_left(canvas: &mut Canvas, x: f32, cy: f32, s: &str, color: Rgb, pt: f32) {
-    draw(canvas, x, cy, s, color, pt, false);
+    draw(canvas, x, cy, s, color, pt, false, false);
 }
 
-fn draw(canvas: &mut Canvas, x: f32, cy: f32, s: &str, color: Rgb, pt: f32, centered: bool) {
+fn draw(canvas: &mut Canvas, x: f32, cy: f32, s: &str, color: Rgb, pt: f32, centered: bool, bold: bool) {
     let ss = canvas.ss as f32;
-    let Some((mask, tw, th)) = rasterize(s, pt * ss) else { return };
+    let Some((mask, tw, th)) = rasterize(s, pt * ss, bold) else { return };
     let mask = dilate(&mask, (0.15 * ss).round() as i32);
     // mask has 4px padding; text box is tw x th px inside it.
     let dy_pt = -0.5;

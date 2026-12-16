@@ -1,5 +1,5 @@
 //! AppKit-style controls (checkbox/radio/switch/slider/progress/button/popup/
-//! segmented) reproduced from measured macOS values. Units are pt; the canvas
+//! segmented, tab view) reproduced from measured macOS values. Units are pt; the canvas
 //! rasterizes at a supersample factor and box-downscales, mirroring the
 //! reference renderer fitted against Ventura captures (MAE 0.88 @1px/pt).
 //!
@@ -14,6 +14,6 @@ pub mod parts;
 pub mod text;
 pub mod theme;
 
-pub use canvas::{Canvas, Rgba};
+pub use canvas::Canvas;
 pub use parts::*;
 pub use theme::{Accent, ControlState, ControlTheme, Generation, Mode, Rgb, Style};
