@@ -1435,11 +1435,32 @@ fn barra_busca(l: &Layout) {
 }
 
 // ------------------------------------------------------------------ barra lateral
+/// Histórico dos últimos retângulos do painel de vidro pedidos ao Compositor. A geometria do vidro
+/// (Composition) pode ser aplicada alguns quadros antes/depois do furo transparente da swap chain
+/// (D2D). Como o painel desliza, usar só o retângulo atual deixava o furo maior que o vidro durante
+/// o fechamento e aparecia uma faixa da área de trabalho atrás da janela; a união dos últimos
+/// quadros cobre qualquer defasagem entre os dois (o excesso fica escondido pelo desenho opaco).
+const HIST_PAINEL: usize = 6;
+static HIST_PAINEL_RECTS: Global<Vec<(RectF, f32)>> = Global::new(Vec::new());
+fn uniao_rect(a: RectF, b: RectF) -> RectF {
+    rf(a.left.min(b.left), a.top.min(b.top), a.right.max(b.right), a.bottom.max(b.bottom))
+}
 fn lateral(l: &Layout) {
     let r = l.lateral;
     if r.right <= r.left {
         if GFX.get().is_some() {
-            comum::tahoe::set_panel(a().hwnd, rf(0.0, 0.0, 0.0, 0.0), 0.0);
+            let hist = HIST_PAINEL_RECTS.get();
+            if let Some(&(primeiro, rad)) = hist.first() {
+                // mantém o vidro dos últimos quadros por mais um desenho antes de zerar
+                let mut geo = primeiro;
+                for &(rc, _) in hist.iter().skip(1) {
+                    geo = uniao_rect(geo, rc);
+                }
+                comum::tahoe::set_panel(a().hwnd, geo, rad);
+                hist.clear();
+            } else {
+                comum::tahoe::set_panel(a().hwnd, rf(0.0, 0.0, 0.0, 0.0), 0.0);
+            }
         }
         return;
     }
@@ -1457,12 +1478,29 @@ fn lateral(l: &Layout) {
     let vidro = vidro_ativo();
     if !vidro && GFX.get().is_some() {
         comum::tahoe::set_panel(a().hwnd, rf(0.0, 0.0, 0.0, 0.0), 0.0);
+        HIST_PAINEL_RECTS.get().clear();
     }
     if vidro {
         // o painel de vidro de baixo (tahoe::frame) aparece pelo furo; reto e de altura inteira no
         // Sequoia (rad 0), arredondado/18 no painel flutuante do Tahoe
         let rad = if a().tema == Tema::Tahoe { 18.0 } else { 0.0 };
-        comum::tahoe::set_panel(a().hwnd, r, rad);
+        let hist = HIST_PAINEL_RECTS.get();
+        if let Some(&(ant, _)) = hist.last() {
+            // painel parado: não precisa manter a união dos quadros da animação
+            if (ant.left - r.left).abs() < 0.01 && (ant.top - r.top).abs() < 0.01 && (ant.right - r.right).abs() < 0.01 && (ant.bottom - r.bottom).abs() < 0.01 {
+                hist.clear();
+            }
+        }
+        hist.push((r, rad));
+        if hist.len() > HIST_PAINEL {
+            let sobram = hist.len() - HIST_PAINEL;
+            hist.drain(0..sobram);
+        }
+        let mut geo = hist[0].0;
+        for &(rc, _) in hist.iter().skip(1) {
+            geo = uniao_rect(geo, rc);
+        }
+        comum::tahoe::set_panel(a().hwnd, geo, rad);
     }
     if a().tema == Tema::Tahoe {
         // Tahoe: painel de vidro menor e flutuante (8 px de margem, canto 18), como o Finder/Ajustes
@@ -5488,6 +5526,7 @@ pub fn vidro_tema() {
         comum::tahoe::size_estilo(h, crate::escuro(), false, a().tema == Tema::Sequoia);
         if !vidro_ativo() {
             comum::tahoe::set_panel(h, rf(0.0, 0.0, 0.0, 0.0), 0.0);
+            HIST_PAINEL_RECTS.get().clear();
         }
     }
 }
