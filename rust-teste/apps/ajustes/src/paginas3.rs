@@ -715,6 +715,7 @@ pub fn protetor() -> Page {
 // ================= Spotlight
 pub fn spotlight() -> Page {
     let mut p = Page::default();
+    p.groups.push(g0(vec![hero_info(0xE721, C_GRAY, "Spotlight", crate::descricao_categoria("spotlight").unwrap_or(""))]));
     // issue #50: o atalho que abre o Spotlight
     let atalho = popup("Atalho do Spotlight", &["Win+Espaço", "Alt+Espaço", "Ctrl+Espaço"], || match setting("atalho_spotlight", "win").as_str() {
         "alt" => 1,
@@ -1158,6 +1159,7 @@ pub fn fundo() -> Page {
 // ================= Notificações
 pub fn notificacoes() -> Page {
     let mut p = Page::default();
+    p.groups.push(g0(vec![hero_info(0xEA8F, C_RED, "Notificações", crate::descricao_categoria("notificacoes").unwrap_or(""))]));
     const KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications";
     p.groups.push(g0(vec![toggle("Permitir notificações", || {
         let (mut v, mut cb) = (1u32, 4u32);
@@ -1248,7 +1250,9 @@ pub fn tela_bloqueada() -> Page {
     crate::w_mac::tela_bloqueada() // o layout da Tela Bloqueada do macOS 27
 }
 pub fn privacidade() -> Page {
-    crate::w_priv::pagina() // cada permissão com a lista de apps, como no Mac
+    let mut p = crate::w_priv::pagina(); // cada permissão com a lista de apps, como no Mac
+    p.groups.insert(0, g0(vec![hero_info(0xE8D7, C_BLUE, "Privacidade e Segurança", crate::descricao_categoria("privacidade").unwrap_or(""))]));
+    p
 }
 pub fn senha() -> Page {
     let mut p = Page::default();

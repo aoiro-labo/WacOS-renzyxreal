@@ -196,6 +196,27 @@ pub fn hero(glyph: u16, color: u32, title: &str, txt: &str) -> Row {
         ..Default::default()
     }
 }
+/// Linha de apresentação compacta no topo de algumas categorias (como no macOS: Acessibilidade, Notificações,
+/// Privacidade e Segurança, Spotlight): ícone à esquerda, título em negrito e a descrição embaixo.
+pub fn hero_info(glyph: u16, color: u32, title_pt: &str, txt_pt: &str) -> Row {
+    let title = tr(title_pt);
+    let txt = tr(txt_pt);
+    let sym = symbol_for(title_pt);
+    Row {
+        kind: Kind::Custom,
+        height: 64.0,
+        hero_custom: true,
+        draw: Some(Rc::new(move |c: &Ctx, rr: RectF| unsafe {
+            let cy = (rr.top + rr.bottom) / 2.0;
+            tile(c, rf(rr.left + 12.0, cy - 15.0, rr.left + 42.0, cy + 15.0), glyph, color, &sym, "");
+            text(c, &title, rf(rr.left + 52.0, rr.top + 9.0, rr.right - 12.0, rr.top + 27.0), &c.bold, c.text);
+            let _ = c.note.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+            text(c, &txt, rf(rr.left + 52.0, rr.top + 27.0, rr.right - 12.0, rr.bottom - 5.0), &c.note, c.text2);
+            let _ = c.note.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        })),
+        ..Default::default()
+    }
+}
 pub fn custom(height: f32, draw: impl Fn(&Ctx, RectF) + 'static) -> Row {
     Row { kind: Kind::Custom, height, draw: Some(Rc::new(draw)), ..Default::default() }
 }
@@ -1155,7 +1176,9 @@ fn personal_general_restores_the_first_three_groups_without_losing_actions() {
 
 // ================= Acessibilidade
 pub fn acessibilidade() -> Page {
-    crate::acessibilidade::page()
+    let mut p = crate::acessibilidade::page();
+    p.groups.insert(0, g0(vec![hero_info(0xE776, C_BLUE, "Acessibilidade", crate::descricao_categoria("acessibilidade").unwrap_or(""))]));
+    p
 }
 
 // ================= Aparência

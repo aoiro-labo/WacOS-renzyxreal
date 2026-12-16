@@ -1273,7 +1273,10 @@ fn show_page() {
     let ja_tem_cartao = p.groups.first().and_then(|g| g.rows.first()).is_some_and(|r| {
         r.hero_custom || (r.kind == Kind::Toggle && r.icon != 0 && !r.detail.is_empty())
     });
-    if e.stack.is_empty() && !ja_tem_cartao {
+    // no macOS 26 o cartão grande centralizado é só o da Geral; as outras categorias que têm descrição usam
+    // uma linha compacta (hero_info: Acessibilidade, Notificações, Privacidade e Segurança, Spotlight) ou já
+    // abrem com o próprio cartão/linha (Wi-Fi, Bluetooth, etc.)
+    if e.stack.is_empty() && !ja_tem_cartao && items[e.side as usize].id == "geral" {
         let it = &items[e.side as usize];
         if let Some(txt) = descricao_categoria(&it.id) {
             p.hero = Some(Hero { glyph: it.glyph, color: it.color, symbol: symbol_for(&it.name), texto: tr(txt) });
