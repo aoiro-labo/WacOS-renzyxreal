@@ -2078,13 +2078,16 @@ fn draw_sidebar(c0: &Ctx, pal: &Pal, hh: f32) {
     // conta (no topo, como "Iniciar sessão com sua Conta Apple")
     if a().search.is_empty() {
         let inf = sistema::about();
-        // mesma coluna dos ícones da lista (centro = ícone) e o nome começa onde começa o texto dos itens
+        // o avatar do Apple Account é bem maior que os ícones da lista e alinha pela esquerda com eles
+        // (capturas do macOS 26/27: 38 pt de diâmetro; nome começa ~8 pt à direita do avatar)
         let row_l = if tahoe && !golden() { 13.0 } else { 10.0 };
-        let icon_cx = row_l + 8.0 + 10.0;
-        let text_x = icon_cx + 10.0 + 8.0;
+        let inset_l = if personal_layout() { 4.0 } else { 8.0 };
+        let ra = 19.0;
+        let avatar_l = row_l + inset_l;
+        let icon_cx = avatar_l + ra;
+        let text_x = avatar_l + 2.0 * ra + 8.0;
         let ar = rf(10.0, y, m.side_w - 10.0, y + ACCOUNT_H);
         let mc = pt(icon_cx, y + ACCOUNT_H / 2.0);
-        let ra = 11.0;
         unsafe {
             match account_picture() {
                 Some(pic) if push_ellipse(c, mc, ra) => {
@@ -2094,7 +2097,8 @@ fn draw_sidebar(c0: &Ctx, pal: &Pal, hh: f32) {
                 _ if modo_foto() => paginas::avatar_exemplo(c, mc, ra),
                 _ => {
                     fill_ellipse(c, mc, ra, if dark { col(0.55, 0.55, 0.58, 1.0) } else { col(0.62, 0.62, 0.65, 1.0) });
-                    text(c, &g1(0xE77B), rf(mc.x - ra, mc.y - ra, mc.x + ra, mc.y + ra), &c.glyph, col(1.0, 1.0, 1.0, 1.0));
+                    let gf = format(&pick_family(&["Segoe Fluent Icons", "Segoe MDL2 Assets"]), ra, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, false);
+                    text(c, &g1(0xE77B), rf(mc.x - ra, mc.y - ra, mc.x + ra, mc.y + ra), &gf, col(1.0, 1.0, 1.0, 1.0));
                 }
             }
         }
