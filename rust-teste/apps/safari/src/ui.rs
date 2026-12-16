@@ -789,7 +789,7 @@ fn semaforos_dim(cy: f32, x0: f32, raio: f32, passo: f32, x1: f32) {
         if aceso && golden {
             unsafe { semaforo::draw_mac27(rt(), i, p, raio, if e { 0.14 } else { 0.0 }) };
         } else {
-            let face = if aceso { c } else if e { rgb(86, 86, 89, 1.0) } else { rgb(202, 202, 205, 1.0) };
+            let face = if aceso { c } else { semaforo::apagado(e) };
             circle(p, raio, face, true, 0.0);
             circle(p, raio - 0.3, col(0.0, 0.0, 0.0, 0.15), false, 0.6);
         }

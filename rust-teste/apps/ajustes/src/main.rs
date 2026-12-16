@@ -11,6 +11,8 @@
 mod acessibilidade;
 mod accessibility_keyboard;
 mod excluidas;
+mod backup;
+mod impressoras;
 mod modelo;
 mod paginas;
 mod paginas2;
@@ -32,6 +34,7 @@ mod w_priv;
 mod w_rede;
 mod w_som;
 mod w_tela;
+mod w_tempo;
 mod w_teste;
 mod w_update;
 
@@ -70,8 +73,33 @@ use paginas::*;
 use paginas3::{open_update_page, sidebar_index_for, sidebar_items, symbol_for};
 
 const SIDE_GAP: f32 = 12.0;
+/// Sequoia: 13 pt entre as seções da barra lateral (medido numa captura 2x)
+fn side_gap() -> f32 {
+    if !a().tahoe && !leo() && !leo_theme() { 13.0 } else { SIDE_GAP }
+}
 const SEARCH_H: f32 = 28.0;
 const ACCOUNT_H: f32 = 50.0;
+/// Sequoia (medido numa captura 2x): a linha da conta tem 46 pt e o Wi-Fi começa 13 pt depois dela
+fn account_h() -> f32 {
+    if !a().tahoe && !leo() { 46.0 } else { ACCOUNT_H }
+}
+/// Sequoia: a seleção da barra lateral acaba 11 pt antes da divisória (medido numa captura 2x)
+fn side_right() -> f32 {
+    if !a().tahoe && !leo() && !leo_theme() { 11.0 } else { 10.0 }
+}
+fn account_gap() -> f32 {
+    if !a().tahoe && !leo() { 13.0 } else { 10.0 }
+}
+/// Sequoia: o ícone da lista começa 6 pt dentro da linha (a seleção vai de 10 a 10 pt das bordas)
+fn side_inset() -> f32 {
+    if personal_layout() {
+        4.0
+    } else if !a().tahoe && !leo() {
+        6.0
+    } else {
+        8.0
+    }
+}
 const PAD: f32 = 20.0;
 const GROUP_R: f32 = 8.0;
 const GROUP_GAP: f32 = 11.0;
@@ -584,6 +612,9 @@ pub fn text_raw(c: &Ctx, s: &str, r: RectF, tf: &IDWriteTextFormat, cor: Cor) {
 }
 static TEXT_W_CACHE: Global<Option<HashMap<(usize, usize, String), f32>>> = Global::new(None);
 static TEXT_H_CACHE: Global<Option<HashMap<(usize, usize, u32, String), f32>>> = Global::new(None);
+pub fn body_font() -> IDWriteTextFormat {
+    a().f.body.clone()
+}
 pub fn text_width(s: &str, tf: &IDWriteTextFormat) -> f32 {
     text_width_literal(&tr(s), tf)
 }
@@ -965,6 +996,22 @@ pub fn bitmap_from_file(path: &str, max_px: u32) -> Option<ID2D1Bitmap> {
     bitmap_cached(key, move || load_pixels(&path, max_px))
 }
 
+/// como bitmap_from_file, mas carrega na hora (para desenhar dentro do paint, sem esperar a thread)
+pub fn bitmap_from_file_sync(path: &str, max_px: u32) -> Option<ID2D1Bitmap> {
+    if path.is_empty() {
+        return None;
+    }
+    let key = format!("{path}|{max_px}");
+    if let Some(b) = BMP_D2D.get().get_or_insert_with(HashMap::new).get(&key) {
+        return Some(b.clone());
+    }
+    let rt = a().rt.clone()?;
+    let (w_, h, px) = load_pixels(path, max_px)?;
+    let b = unsafe { bitmap_bgra(&rt, w_, h, &px) }?;
+    BMP_D2D.get().get_or_insert_with(HashMap::new).insert(key, b.clone());
+    Some(b)
+}
+
 fn bitmap_cached(
     key: String,
     load: impl FnOnce() -> Option<(u32, u32, Vec<u8>)> + Send + 'static,
@@ -1027,6 +1074,21 @@ fn bitmap_cached(
 /// menu do Mac embaixo de anchor (DIP); índice ou -1
 pub fn menu(anchor: RectF, opts: &[String], cur: i32) -> i32 {
     let items: Vec<Item> = opts.iter().enumerate().map(|(i, o)| Item::new(tr(o), i as i32 + 1).checked(i as i32 == cur)).collect();
+    let p = app2d::to_screen(a().hwnd, (anchor.left * a().scale) as i32, (anchor.bottom * a().scale) as i32);
+    let id = ctxmenu::show_items(a().hwnd, p, &items);
+    invalidate();
+    if id > 0 {
+        id - 1
+    } else {
+        -1
+    }
+}
+pub fn menu_icons(anchor: RectF, opts: &[(&str, u16)], cur: i32) -> i32 {
+    let items: Vec<Item> = opts
+        .iter()
+        .enumerate()
+        .map(|(i, &(o, ic))| Item::new(tr(o), i as i32 + 1).icon(ic).checked(i as i32 == cur))
+        .collect();
     let p = app2d::to_screen(a().hwnd, (anchor.left * a().scale) as i32, (anchor.bottom * a().scale) as i32);
     let id = ctxmenu::show_items(a().hwnd, p, &items);
     invalidate();
@@ -1174,6 +1236,14 @@ fn colors() -> Pal {
         p.group_line = col(0.0, 0.0, 0.0, 0.14);
         p.line = col(0.0, 0.0, 0.0, 0.1);
         p.side_sel_text = col(1.0, 1.0, 1.0, 1.0);
+    }
+    if !a().tahoe && !leo_theme() && !dark {
+        // Sequoia claro (medido numa captura 2x): caixa 232 no fundo 236, divisória 221, borda mais leve
+        p.group = col(0.0, 0.0, 0.0, 0.017);
+        p.group_line = col(0.0, 0.0, 0.0, 0.036);
+        p.line = col(0.0, 0.0, 0.0, 0.047);
+        p.side = rgb(225, 224, 223, 1.0); // a lateral do Sequoia claro na mesma captura
+        p.content = rgb(237, 237, 236, 1.0);
     }
     p
 }
@@ -1470,6 +1540,8 @@ fn row_height(r: &Row, w_: f32) -> f32 {
     let mut h = if r.icon != 0 {
         if golden() {
             49.0
+        } else if !a().tahoe && !leo() {
+            43.0 // Sequoia: 43 pt entre as divisórias (medido numa captura 2x)
         } else {
             42.0
         }
@@ -1509,7 +1581,7 @@ fn header_height(g: &Group, w_: f32) -> f32 {
     if !g.subtitle.is_empty() {
         h += text_height(&g.subtitle, &a().f.small, w_ - 20.0) + 2.0;
     }
-    h + 7.0
+    h + if !a().tahoe && !leo() && !golden() { 9.0 } else { 7.0 } // Sequoia: 2 pt a mais até a caixa
 }
 
 // ================= Desenho dos controles
@@ -1565,6 +1637,12 @@ fn draw_up_down(c: &Ctx, cx: f32, cy: f32, cl: Cor) {
 }
 fn draw_chevron_right(c: &Ctx, cx: f32, cy: f32, cl: Cor) {
     unsafe { c.br.SetColor(&cl) };
+    if !a().tahoe && !leo() && !leo_theme() {
+        // Sequoia (medido numa captura 2x): mais curta e meio ponto à esquerda
+        let cx = cx - 0.5;
+        polyline(c, &[pt(cx - 2.0, cy - 4.0), pt(cx + 2.5, cy), pt(cx - 2.0, cy + 4.0)], 1.5);
+        return;
+    }
     polyline(c, &[pt(cx - 2.0, cy - 4.5), pt(cx + 2.5, cy), pt(cx - 2.0, cy + 4.5)], 1.5);
 }
 fn button_rect(label: &str, right: f32, cy: f32) -> RectF {
@@ -1794,8 +1872,10 @@ fn draw_row(c: &Ctx, r: &Row, rr_: RectF, gi: usize, ri: usize) {
             x += 38.0;
         } else {
             let cy = if r.detail.is_empty() { (rr_.top + rr_.bottom) / 2.0 } else { rr_.top + 21.0 };
-            tile(c, rf(x, cy - 11.0, x + 22.0, cy + 11.0), r.icon, r.icon_color, &sym, id);
-            x += 32.0;
+            // Sequoia (medido numa captura 2x): ícone de 20 pt e o texto 10 pt depois dele
+            let (isz, gap) = if !a().tahoe && !leo() && !leo_theme() { (20.0, 10.0) } else { (22.0, 10.0) };
+            tile(c, rf(x, cy - isz / 2.0, x + isz, cy + isz / 2.0), r.icon, r.icon_color, &sym, id);
+            x += isz + gap;
         }
     }
     // área à direita (controle), para o rótulo não passar por cima
@@ -1974,10 +2054,8 @@ fn draw_lights(c: &Ctx) {
         unsafe {
             fill_ellipse(c, p, 7.0, if lit {
                 on[k]
-            } else if dark {
-                col(1.0, 1.0, 1.0, 0.18)
             } else {
-                col(0.0, 0.0, 0.0, 0.16)
+                semaforo::apagado(dark)
             });
             semaforo::gloss(&c.rt, p, 7.0, &c.br);
             c.br.SetColor(&col(0.0, 0.0, 0.0, 0.14));
@@ -2012,6 +2090,9 @@ fn draw_search(c: &Ctx, pal: &Pal) {
         rf(10.0, m.search_y - 1.0, m.side_w - 10.0, m.search_y + SEARCH_H)
     } else if a().tahoe {
         rf(15.0, m.search_y - 2.0, m.side_w - 9.0, m.search_y + SEARCH_H + 2.0)
+    } else if !leo() {
+        // Sequoia (medido numa captura 2x): 196,5 × 27,5 pt, a 9 pt da borda e 53 do alto
+        rf(9.0, m.search_y + 1.0, m.side_w - 9.5, m.search_y + 28.5)
     } else {
         rf(10.0, m.search_y, m.side_w - 10.0, m.search_y + SEARCH_H)
     };
@@ -2033,11 +2114,14 @@ fn draw_search(c: &Ctx, pal: &Pal) {
             stroke_rr(c, inflate(sr, 1.5), sr_r + 1.5, col(c.accent.r, c.accent.g, c.accent.b, 0.55), 3.0);
         }
         c.br.SetColor(&pal.text2);
-        if !simbolo::draw(&c.rt, "magnifyingglass", rf(sr.left + 8.0, sr.top + 8.0, sr.left + 20.0, sr.bottom - 8.0), &brush(c)) {
+        let seq = !a().tahoe && !leo() && !leo_theme();
+        // Sequoia (medido numa captura 2x): a lupa tem 12 pt e começa 7 pt dentro do campo
+        let lupa = if seq { rf(sr.left + 7.0, sr.top + 7.5, sr.left + 19.5, sr.bottom - 7.5) } else { rf(sr.left + 8.0, sr.top + 8.0, sr.left + 20.0, sr.bottom - 8.0) };
+        if !simbolo::draw(&c.rt, "magnifyingglass", lupa, &brush(c)) {
             text(c, &g1(0xE721), rf(sr.left + 4.0, sr.top, sr.left + 24.0, sr.bottom), &c.glyph_small, pal.text2);
         }
     }
-    let tr_ = rf(sr.left + 26.0, sr.top, sr.right - 8.0, sr.bottom);
+    let tr_ = rf(sr.left + if !a().tahoe && !leo() && !leo_theme() { 27.0 } else { 26.0 }, sr.top, sr.right - 8.0, sr.bottom);
     if a().search.is_empty() && !a().search_focus {
         text(c, "Buscar", tr_, &a().f.body.clone(), pal.text3);
     } else {
@@ -2078,16 +2162,25 @@ fn draw_sidebar(c0: &Ctx, pal: &Pal, hh: f32) {
     // conta (no topo, como "Iniciar sessão com sua Conta Apple")
     if a().search.is_empty() {
         let inf = sistema::about();
-        // o avatar do Apple Account é bem maior que os ícones da lista e alinha pela esquerda com eles
-        // (capturas do macOS 26/27: 38 pt de diâmetro; nome começa ~8 pt à direita do avatar)
+        // como no Sequoia (medido numa captura dele): a foto da conta tem 38 pt (os ícones da lista, 20), começa na
+        // borda esquerda deles e o nome vem 8 pt à direita dela
         let row_l = if tahoe && !golden() { 13.0 } else { 10.0 };
-        let inset_l = if personal_layout() { 4.0 } else { 8.0 };
+        let icon_l = row_l + side_inset();
         let ra = 19.0;
-        let avatar_l = row_l + inset_l;
-        let icon_cx = avatar_l + ra;
-        let text_x = avatar_l + 2.0 * ra + 8.0;
-        let ar = rf(10.0, y, m.side_w - 10.0, y + ACCOUNT_H);
-        let mc = pt(icon_cx, y + ACCOUNT_H / 2.0);
+        let ar = rf(10.0, y, m.side_w - side_right(), y + account_h());
+        let mc = pt(icon_l + ra, y + account_h() / 2.0);
+        let text_x = mc.x + ra + 8.0;
+        // como no Mac: com a página da conta aberta, a linha fica com a cor de destaque
+        let cur_id = if a().hist_at >= 0 { items.get(a().hist[a().hist_at as usize].side as usize).map(|it| it.id.clone()) } else { None };
+        let sel = cur_id.as_deref() == Some("conta") && !leo();
+        if sel {
+            let sel_r = if golden() { 8.0 } else if tahoe { 9.0 } else { 6.0 };
+            unsafe { fill_rr(c, ar, sel_r, pal.side_sel) };
+        }
+        let (t1, mut t2) = if sel { (pal.side_sel_text, pal.side_sel_text) } else { (pal.text, pal.text2) };
+        if sel {
+            t2.a *= 0.8;
+        }
         unsafe {
             match account_picture() {
                 Some(pic) if push_ellipse(c, mc, ra) => {
@@ -2102,11 +2195,12 @@ fn draw_sidebar(c0: &Ctx, pal: &Pal, hh: f32) {
                 }
             }
         }
-        text(c, &inf.full_name, rf(text_x, y + 8.0, m.side_w - 12.0, y + 26.0), &a().f.bold.clone(), pal.text);
+        let dy = (account_h() - ACCOUNT_H) / 2.0;
+        text(c, &inf.full_name, rf(text_x, y + 8.0 + dy, m.side_w - 12.0, y + 26.0 + dy), &a().f.bold.clone(), t1);
         // como no Mac (pedido de 05/12/2026): "Conta Apple" embaixo do nome, sem falar em Windows
-        text(c, "Conta Apple", rf(text_x, y + 25.0, m.side_w - 12.0, y + 41.0), &a().f.body.clone(), pal.text2);
+        text(c, "Conta Apple", rf(text_x, y + 25.0 + dy, m.side_w - 12.0, y + 41.0 + dy), &a().f.body.clone(), t2);
         a().hits.push(hit(H::Account, ar, -1, -1));
-        y += ACCOUNT_H + 10.0;
+        y += account_h() + account_gap();
     } else {
         y = m.search_y + SEARCH_H + 14.0 - side_scroll;
     }
@@ -2114,14 +2208,14 @@ fn draw_sidebar(c0: &Ctx, pal: &Pal, hh: f32) {
     let mut last_group = -100;
     let side_f = a().f.side.clone();
     let searching = !a().search.is_empty();
-    let inset = if personal_layout() { 4.0 } else { 8.0 };
+    let inset = side_inset();
     for &i in &a().side_visible.clone() {
         let it = &items[i];
         if !searching && last_group != -100 && it.group != last_group {
-            y += SIDE_GAP;
+            y += side_gap();
         }
         last_group = it.group;
-        let r = if tahoe && !golden() { rf(13.0, y, m.side_w - 8.0, y + m.side_row) } else { rf(10.0, y, m.side_w - 10.0, y + m.side_row) };
+        let r = if tahoe && !golden() { rf(13.0, y, m.side_w - 8.0, y + m.side_row) } else { rf(10.0, y, m.side_w - side_right(), y + m.side_row) };
         if r.bottom <= 0.0 || r.top >= hh {
             y += m.side_row;
             continue;
@@ -2154,7 +2248,8 @@ fn draw_sidebar(c0: &Ctx, pal: &Pal, hh: f32) {
         let icon = rf(icon_left, ty, icon_left + icon_size, ty + icon_size);
         tile(c, icon, it.glyph, it.color, &sym, &it.id);
         a().tile_bare = false;
-        text(c, &it.name, rf(icon.right + 8.0, r.top, r.right - inset, r.bottom), &side_f, if sel { pal.side_sel_text } else { pal.text });
+        // no Sequoia a letra começa 6 pt depois do ícone (medido numa captura 2x); a fonte já põe ~1 pt antes da letra
+        text(c, &it.name, rf(icon.right + if !tahoe && !leo() { 4.5 } else { 8.0 }, r.top, r.right - inset, r.bottom), &side_f, if sel { pal.side_sel_text } else { pal.text });
         a().hits.push(hit(H::Side, r, i as i32, -1));
         y += m.side_row;
     }
@@ -2725,8 +2820,19 @@ fn render_pagina(rt: &ID2D1RenderTarget) {
             rt.FillRectangle(&rf(0.0, 0.0, m.side_w, sh), &br);
             br.SetColor(&pal.content);
             rt.FillRectangle(&rf(m.side_w, 0.0, sw, sh), &br);
-            br.SetColor(&pal.divider);
-            rt.FillRectangle(&rf(m.side_w - 0.5, 0.0, m.side_w + 0.5, sh), &br);
+            if !leo_theme() && !a().dark {
+                // Sequoia claro: linha fina (meio ponto) e uma sombra leve de 2,5 pt do lado da barra lateral
+                for (i, al) in [0.004f32, 0.009, 0.013, 0.022, 0.054].iter().enumerate() {
+                    br.SetColor(&col(0.0, 0.0, 0.0, *al));
+                    let x = m.side_w - 3.0 + i as f32 * 0.5;
+                    rt.FillRectangle(&rf(x, 0.0, x + 0.5, sh), &br);
+                }
+                br.SetColor(&col(0.0, 0.0, 0.0, 0.10));
+                rt.FillRectangle(&rf(m.side_w - 0.5, 0.0, m.side_w, sh), &br);
+            } else {
+                br.SetColor(&pal.divider);
+                rt.FillRectangle(&rf(m.side_w - 0.5, 0.0, m.side_w + 0.5, sh), &br);
+            }
         }
         // Leopard (sem Tahoe e com a página moderna): a barra de cima é o metal "unified" do 10.5
         if !tahoe && leo_theme() {
@@ -2792,12 +2898,14 @@ fn render_pagina(rt: &ID2D1RenderTarget) {
                 }
             } else {
                 if gi > 0 {
-                    y += if golden() { 10.5 } else { GROUP_GAP };
+                    y += if golden() { 10.5 } else if !a().tahoe && !leo() { 9.0 } else { GROUP_GAP }; // Sequoia: 9 pt entre as caixas (medido numa captura 2x)
                 }
                 let hh = header_height(g, wd);
                 if hh > 0.0 {
+                    // Sequoia (medido numa captura 2x): o título da seção fica 8,5 pt mais longe da caixa de cima
+                    let seq = !a().tahoe && !leo();
                     if gi > 0 {
-                        y += 10.0;
+                        y += if seq { 18.5 } else { 10.0 };
                     }
                     let mut hy = y;
                     if !g.title.is_empty() {
@@ -2819,10 +2927,19 @@ fn render_pagina(rt: &ID2D1RenderTarget) {
             }
             let bx = rf(x0, y, x1, y + gh);
             if g.boxed && bx.bottom > clip_top - 10.0 && bx.top < sh + 10.0 {
-                fill_rr(&cc, bx, group_r(), pal.group);
-                if !tahoe {
-                    // Tahoe: caixa só pelo tom, sem contorno
-                    stroke_rr(&cc, inflate(bx, -0.5), group_r(), pal.group_line, 1.0);
+                if !tahoe && !leo_theme() && !a().dark {
+                    // Sequoia claro (medido numa captura 2x): a caixa começa meio ponto mais abaixo (e acaba meio ponto antes), com uma borda fina
+                    // (meio ponto) e um fio mais claro logo dentro dela
+                    let bi = rf(bx.left, bx.top + 0.5, bx.right, bx.bottom - 0.5);
+                    fill_rr(&cc, bi, group_r() - 0.5, pal.group);
+                    stroke_rr(&cc, inflate(bi, -0.25), group_r() - 0.75, col(0.0, 0.0, 0.0, 0.056), 0.5);
+                    stroke_rr(&cc, inflate(bi, -0.75), group_r() - 1.25, col(0.0, 0.0, 0.0, 0.017), 0.5);
+                } else {
+                    fill_rr(&cc, bx, group_r(), pal.group);
+                    if !tahoe {
+                        // Tahoe: caixa só pelo tom, sem contorno
+                        stroke_rr(&cc, inflate(bx, -0.5), group_r(), pal.group_line, 1.0);
+                    }
                 }
             }
             let mut ry = y;
@@ -2873,10 +2990,12 @@ fn render_pagina(rt: &ID2D1RenderTarget) {
         let chev = |cx: f32, left: bool, on: bool| {
             br.SetColor(&if on { pal.text2 } else { pal.text3 });
             let d = if left { 1.0 } else { -1.0 };
-            polyline(&c, &[pt(cx + 2.5 * d, 25.0 - 6.0), pt(cx - 2.5 * d, 25.0), pt(cx + 2.5 * d, 25.0 + 6.0)], 1.7);
+            // Sequoia (medido numa captura 2x): a seta tem 8 × 14 pt
+            let (w, h) = if !tahoe && !leo() { (3.5, 6.5) } else { (2.5, 6.0) };
+            polyline(&c, &[pt(cx + w * d, 25.0 - h), pt(cx - w * d, 25.0), pt(cx + w * d, 25.0 + h)], 1.7);
         };
         chev(m.side_w + 28.0, true, can_back);
-        chev(m.side_w + 64.0, false, can_fwd);
+        chev(m.side_w + if !tahoe && !leo() { 65.0 } else { 64.0 }, false, can_fwd);
         a().hits.push(hit(H::Back, rf(m.side_w + 14.0, 10.0, m.side_w + 44.0, 40.0), -1, -1));
         a().hits.push(hit(H::Fwd, rf(m.side_w + 50.0, 10.0, m.side_w + 80.0, 40.0), -1, -1));
         if hero.is_none() && !(golden() && a().page.title == "Geral") {
@@ -3225,12 +3344,12 @@ fn ensure_side_visible(side_idx: usize) {
     }
     let items = sidebar_items();
     let m = a().m;
-    let mut y = m.account_y + ACCOUNT_H + 10.0;
+    let mut y = m.account_y + account_h() + account_gap();
     let mut last_group = -100;
     for &i in &a().side_visible {
         let it = &items[i];
         if last_group != -100 && it.group != last_group {
-            y += SIDE_GAP;
+            y += side_gap();
         }
         last_group = it.group;
         if i == side_idx {
@@ -3339,8 +3458,10 @@ fn apply_window_theme() {
             } else {
                 247.0
             }
-        } else {
+        } else if leo_theme() {
             215.0
+        } else {
+            216.0 // Sequoia: medido numa captura 2x (o conteúdo começa em 216)
         },
         tool_h: if lo { 56.0 } else { 52.0 },
         side_row: if tahoe { 32.0 } else { 28.0 },
@@ -3572,7 +3693,10 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 invalidate();
             }
-            WM_WINDOWPOSCHANGED => sombra_update(),
+            WM_WINDOWPOSCHANGED => {
+                sombra_update();
+                return DefWindowProcW(h, m, w_, l); // WM_SIZE e WM_MOVE (sem isso, maximizada, o desenho ficava do tamanho antigo no canto)
+            }
             WM_SETTINGCHANGE => {
                 if a().page.refresh_when_idle.is_some() {
                     invalidate();
