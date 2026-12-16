@@ -568,15 +568,26 @@ fn botao_desenho(r: RectF, ac: Acao, fundo: Cor, ligado: bool, cor: Cor, desenho
         hit(r, ac);
     }
 }
-/// o ícone de "Adicionar Grupo de Abas": dois quadradinhos sobrepostos com o "+" na frente
+/// o ícone de "Adicionar Grupo de Abas": SF Symbol plus.square.on.square (fallback desenhado)
 fn icone_adicionar_grupo(r: RectF, c: Cor) {
     let p = centro(&r);
-    // de trás (canto superior esquerdo)
+    let ic = rf(p.x - 8.5, p.y - 8.5, p.x + 8.5, p.y + 8.5);
+    if simbolo_wacos("plus.square.on.square", ic, c) {
+        return;
+    }
+    // fallback: dois quadradinhos sobrepostos com o "+" na frente
     stroke_rect(rf(p.x - 8.0, p.y - 8.0, p.x + 2.5, p.y + 2.5), c, 2.5, 1.25);
-    // da frente (canto inferior direito), com o sinal de mais
     stroke_rect(rf(p.x - 2.5, p.y - 2.5, p.x + 8.0, p.y + 8.0), c, 2.5, 1.25);
     linha(p.x + 2.75 - 3.0, p.y + 2.75, p.x + 2.75 + 3.0, p.y + 2.75, c, 1.25);
     linha(p.x + 2.75, p.y + 2.75 - 3.0, p.x + 2.75, p.y + 2.75 + 3.0, c, 1.25);
+}
+/// o botão de visão geral das abas (canto direito da barra): SF Symbol square.on.square
+fn icone_visao_abas(r: RectF, c: Cor) {
+    let p = centro(&r);
+    let ic = rf(p.x - 8.5, p.y - 8.5, p.x + 8.5, p.y + 8.5);
+    if !simbolo_wacos("square.on.square", ic, c) {
+        icone_abas(r, c);
+    }
 }
 /// o ícone da barra lateral (retângulo com a coluna da esquerda)
 fn icone_lateral(r: RectF, c: Cor) {
@@ -937,7 +948,7 @@ fn barra(l: &Layout) {
         botao(bs[1], Acao::NovaAba, "", "i14", fundo, true);
         icone_mais(bs[1], tc);
         botao(bs[2], Acao::VisaoAbas, "", "i14", fundo, true);
-        icone_abas(bs[2], tc);
+        icone_visao_abas(bs[2], tc);
         dir_ini = if tem_dl {
             let d = rf(c3.left - 44.0, 8.0, c3.left - 8.0, 44.0);
             capsula(d, fundo);
@@ -966,7 +977,7 @@ fn barra(l: &Layout) {
         botao(bm, Acao::NovaAba, "", "i14", fundo, true);
         icone_mais(bm, tc);
         botao(bt, Acao::VisaoAbas, "", "i14", fundo, true);
-        icone_abas(bt, tc);
+        icone_visao_abas(bt, tc);
         dir_ini = if tem_dl {
             let d = rf(bs.left - 36.0, 12.0, bs.left - 6.0, 40.0);
             botao(d, Acao::Downloads, "", "i14", fundo, true);
@@ -1537,7 +1548,7 @@ fn botoes_tahoe(l: &Layout) {
         let topo = rf(rlat.right - 66.0, 8.0, rlat.right - 8.0, 44.0);
         let esq = rf(topo.left, topo.top, topo.left + 34.0, topo.bottom);
         let dir = rf(esq.right, topo.top, topo.right, topo.bottom);
-        botao_desenho(esq, Acao::Grupos, fundo_l, true, cor, |r, c| icone_adicionar_grupo(r, c));
+        botao_desenho(esq, Acao::AdicionarGrupo, fundo_l, true, cor, |r, c| icone_adicionar_grupo(r, c));
         botao_desenho(dir, Acao::Lateral, fundo_l, true, cor, |r, c| icone_lateral(r, c));
         return;
     }
@@ -1552,7 +1563,7 @@ fn botoes_tahoe(l: &Layout) {
         botao_desenho(le, Acao::Lateral, fundo, true, tc, |r, c| icone_lateral(r, c));
         botao_desenho(ld, Acao::Grupos, fundo, true, tc, |r, c| chevron(r, c, 2, 0.9));
     } else if q >= 0.999 {
-        botao_desenho(le, Acao::Grupos, fundo, true, tc, |r, c| icone_adicionar_grupo(r, c));
+        botao_desenho(le, Acao::AdicionarGrupo, fundo, true, tc, |r, c| icone_adicionar_grupo(r, c));
         botao_desenho(ld, Acao::Lateral, fundo, true, tc, |r, c| icone_lateral(r, c));
     } else {
         // troca: "adicionar grupo" aparece à esquerda; a barra lateral anda para a direita; a setinha some
@@ -1571,7 +1582,7 @@ fn botoes_tahoe(l: &Layout) {
         icone_lateral(rl, tc);
         hit(rl, Acao::Lateral);
         if q > 0.5 {
-            hit(le, Acao::Grupos);
+            hit(le, Acao::AdicionarGrupo);
         }
     }
 }
@@ -1671,10 +1682,9 @@ fn lateral(l: &Layout) {
             let hov = quente(&bp);
             fill(bp, if e { col(1.0, 1.0, 1.0, if hov { 0.18 } else { 0.10 }) } else { col(0.0, 0.0, 0.0, if hov { 0.12 } else { 0.06 }) }, 5.0);
             stroke_rect(rf(bp.left + 0.5, bp.top + 0.5, bp.right - 0.5, bp.bottom - 0.5), if e { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.12) }, 4.5, 0.7);
-            let c = centro(&bp);
-            linha(c.x - 4.5, c.y, c.x + 4.5, c.y, tc, 1.3);
-            linha(c.x, c.y - 4.5, c.x, c.y + 4.5, tc, 1.3);
-            hit(bp, Acao::Grupos);
+            let ic = rf(bp.left + 4.0, bp.top + 4.0, bp.right - 4.0, bp.bottom - 4.0);
+            icone_adicionar_grupo(ic, tc);
+            hit(bp, Acao::AdicionarGrupo);
         }
     }
     // seções
@@ -1707,7 +1717,14 @@ fn lateral(l: &Layout) {
                 sel(rr_);
             }
             chevron(rf(rr_.left, rr_.top, rr_.left + 14.0, rr_.bottom), cinza_c(), if ativa { 2 } else { 1 }, 0.6);
-            glifo(g, "i14", rf(rr_.left + 14.0, rr_.top, rr_.left + 36.0, rr_.bottom), azul());
+            if s == Secao::Grupos {
+                let ic = rf(rr_.left + 17.0, rr_.top + 6.0, rr_.left + 33.0, rr_.top + 22.0);
+                if !simbolo_wacos("square.on.square", ic, azul()) {
+                    glifo(g, "i14", rf(rr_.left + 14.0, rr_.top, rr_.left + 36.0, rr_.bottom), azul());
+                }
+            } else {
+                glifo(g, "i14", rf(rr_.left + 14.0, rr_.top, rr_.left + 36.0, rr_.bottom), azul());
+            }
             text(&nome, tf("lat"), rf(rr_.left + 42.0, rr_.top, rr_.right - 6.0, rr_.bottom), tc);
             hit(rr_, Acao::Secao(s));
             y += linha_h;
@@ -1764,7 +1781,9 @@ fn lateral(l: &Layout) {
                     }
                 }
             } else if matches!(ac, Acao::Grupo(_)) {
-                glifo("\u{F168}", "i12", ic, cinza_c());
+                if !simbolo_wacos("square.on.square", ic, cinza_c()) {
+                    glifo("\u{F168}", "i12", ic, cinza_c());
+                }
             } else if let Some(b) = icone_do_site(&url, id) {
                 desenha_bmp(&b, ic, 1.0);
             } else if !globe_wacos(ic, cinza_c()) {
@@ -7155,6 +7174,25 @@ fn renomear_grupo() {
     });
 }
 static RET_GRUPO: Global<RectF> = Global::new(rf(0.0, 0.0, 0.0, 0.0));
+
+/// Botão "Adicionar Grupo de Abas" (plus.square.on.square): só o item de criar grupo vazio.
+pub fn menu_adicionar_grupo(r: RectF) {
+    let itens = [Item::new(t("New Empty Tab Group"), 2).disabled(a().privado)];
+    if menu_em(r, &itens) != 2 || a().privado {
+        return;
+    }
+    let grupos = dados::grupos();
+    let mut k = grupos.len() + 1;
+    let base = t("Tab Group");
+    while grupos.iter().any(|g| g.0 == format!("{base} {k}")) {
+        k += 1;
+    }
+    let nome = format!("{base} {k}");
+    let mut g = grupos;
+    g.push((nome, Vec::new()));
+    dados::salvar_grupos(&g);
+    crate::trocar_grupo(g.len() - 1);
+}
 
 pub fn menu_grupos(r: RectF) {
     let n = a().abas.len();

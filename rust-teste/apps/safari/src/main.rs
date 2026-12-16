@@ -114,6 +114,8 @@ pub enum Acao {
     Ampliar,
     Lateral,
     Grupos,
+    /// botão "Adicionar Grupo de Abas" (plus.square.on.square): menu só com "Novo Grupo de Abas Vazio"
+    AdicionarGrupo,
     Voltar,
     Avancar,
     Endereco,
@@ -2387,6 +2389,7 @@ fn clique(x: f32, y: f32, direito: bool, duplo: bool) {
             Acao::Ampliar => comando(if a().tela_cheia { cmd::TELA_CHEIA } else { cmd::AMPLIAR }),
             Acao::Lateral => comando(cmd::LATERAL),
             Acao::Grupos => ui::menu_grupos(r),
+            Acao::AdicionarGrupo => ui::menu_adicionar_grupo(r),
             Acao::Voltar => comando(cmd::VOLTAR),
             Acao::Avancar => comando(cmd::AVANCAR),
             Acao::Endereco => editar_endereco(),
