@@ -47,18 +47,27 @@ pub struct Layout {
     /// faixa "Adicionar ao Safari" numa página de extensão da Chrome Web Store
     pub loja: RectF,
     pub pagina: RectF,
+    /// retângulo da janela do WebView2 / furo da página viva. No Tahoe o conteúdo da página
+    /// passa por baixo da barra de ferramentas (vidro flutuante), então começa em y = 0.
+    pub pagina_web: RectF,
+    /// 0..1 de abertura do painel lateral (para os controles da barra acompanharem o vidro)
+    pub abertura: f32,
 }
 
 // ------------------------------------------------------------------ animações
-// cada uma é (início, duração) em ms; o timer 5 da janela redesenha a ~60 qps enquanto alguma corre
-static ANIM: Global<Vec<(&'static str, u32, u32)>> = Global::new(Vec::new());
+// cada uma é (nome, início, duração, atraso) em ms; o timer 5 da janela redesenha a ~60 qps enquanto alguma corre
+static ANIM: Global<Vec<(&'static str, u32, u32, u32)>> = Global::new(Vec::new());
 pub fn animar(nome: &'static str, dur: u32) {
+    animar_depois(nome, dur, 0);
+}
+/// como `animar`, mas só começa depois de `atraso` ms (durante o atraso o progresso é 0)
+pub fn animar_depois(nome: &'static str, dur: u32, atraso: u32) {
     if app2d::modo_foto() {
         return;
     }
     let v = ANIM.get();
     v.retain(|x| x.0 != nome);
-    v.push((nome, crate::tick(), dur));
+    v.push((nome, crate::tick(), dur, atraso));
     unsafe {
         comum::windows::Win32::UI::WindowsAndMessaging::SetTimer(a().hwnd, 5, 15, None);
     }
@@ -68,12 +77,16 @@ pub fn animar(nome: &'static str, dur: u32) {
 /// para chegar suave perto de 1 no fim (a barra lateral usa ~0,4 s, como antes, mas sem bounce).
 pub fn anim(nome: &str) -> f32 {
     let Some(x) = ANIM.get().iter().find(|x| x.0 == nome) else { return 1.0 };
-    let t = crate::tick().wrapping_sub(x.1) as f32 / 1000.0;
-    let dur = x.2.max(1) as f32 / 1000.0;
-    if t >= dur {
+    let decorrido = crate::tick().wrapping_sub(x.1);
+    if decorrido < x.3 {
+        return 0.0;
+    }
+    let ms = decorrido - x.3;
+    if ms >= x.2 {
         return 1.0;
     }
-    mola(t, dur * 0.785, 1.0)
+    let dur = x.2.max(1) as f32 / 1000.0;
+    mola(ms as f32 / 1000.0, dur * 0.785, 1.0)
 }
 fn mola(t: f32, resposta: f32, amort: f32) -> f32 {
     let w0 = 2.0 * std::f32::consts::PI / resposta;
@@ -88,7 +101,11 @@ fn mola(t: f32, resposta: f32, amort: f32) -> f32 {
 /// sem passar do ponto (esmaecer, cores): ease-out
 pub fn anim_suave(nome: &str) -> f32 {
     let Some(x) = ANIM.get().iter().find(|x| x.0 == nome) else { return 1.0 };
-    let t = (crate::tick().wrapping_sub(x.1) as f32 / (x.2.max(1) as f32 * 0.6)).clamp(0.0, 1.0);
+    let decorrido = crate::tick().wrapping_sub(x.1);
+    if decorrido < x.3 {
+        return 0.0;
+    }
+    let t = ((decorrido - x.3) as f32 / (x.2.max(1) as f32 * 0.6)).clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
 }
 /// timer 5: avança; devolve se a página precisa ser reposicionada (barra lateral, busca)
@@ -96,7 +113,7 @@ pub fn tique_anim() -> bool {
     let agora = crate::tick();
     let v = ANIM.get();
     let mexe_pagina = v.iter().any(|x| matches!(x.0, "lateral" | "busca"));
-    v.retain(|x| agora.wrapping_sub(x.1) < x.2 + 20);
+    v.retain(|x| agora.wrapping_sub(x.1) < x.3 + x.2 + 20);
     if v.is_empty() {
         unsafe {
             let _ = comum::windows::Win32::UI::WindowsAndMessaging::KillTimer(a().hwnd, 5);
@@ -125,7 +142,7 @@ pub fn layout() -> Layout {
         let (w, h) = (sz.width, sz.height);
         let vazio = rf(0.0, 0.0, 0.0, 0.0);
         let ht = altura_titulo_ajustes();
-        return Layout { w, h, lateral: vazio, barra: rf(0.0, 0.0, w, ht), abas: vazio, favs: vazio, busca: vazio, loja: vazio, pagina: rf(0.0, ht, w, h) };
+        return Layout { w, h, lateral: vazio, barra: rf(0.0, 0.0, w, ht), abas: vazio, favs: vazio, busca: vazio, loja: vazio, pagina: rf(0.0, ht, w, h), pagina_web: rf(0.0, ht, w, h), abertura: 0.0 };
     }
     let mut l = layout_base();
     if crate::barra_oculta() {
@@ -172,7 +189,10 @@ fn layout_base() -> Layout {
     let loja = rf(x0, y, w, y + lh);
     y += lh;
     let pagina = rf(if lat && a().tema == Tema::Tahoe { (lateral.right + 8.0 * abertura).max(0.0) } else { x0 }, y, w, h);
-    Layout { w, h, lateral, barra, abas, favs, busca, loja, pagina }
+    // Tahoe (vidro flutuante): a página viva aparece atrás da barra de ferramentas, de cima a baixo,
+    // para a página e a barra formarem uma superfície só durante a animação da barra lateral
+    let pagina_web = if a().tema == Tema::Tahoe { rf(pagina.left, 0.0, pagina.right, pagina.bottom) } else { pagina };
+    Layout { w, h, lateral, barra, abas, favs, busca, loja, pagina, pagina_web, abertura }
 }
 
 // ------------------------------------------------------------------ cores
@@ -523,6 +543,41 @@ fn botao(r: RectF, ac: Acao, g: &str, tam: &str, fundo: Cor, ligado: bool) {
         hit(r, ac);
     }
 }
+/// botão com desenho próprio (mesmo realce de hover dos outros botões de vidro)
+fn botao_desenho(r: RectF, ac: Acao, fundo: Cor, ligado: bool, cor: Cor, desenho: impl Fn(RectF, Cor)) {
+    let hot = quente(&r) && ligado;
+    if hot {
+        let c = if luminancia(fundo) < 0.5 { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.065) };
+        if liquid() {
+            let w = (r.right - r.left - 4.0).max(0.0);
+            let h = (r.bottom - r.top - 8.0).min(28.0).min(w);
+            let cx = (r.left + r.right) / 2.0;
+            let cy = (r.top + r.bottom) / 2.0;
+            let rr = rf(cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0);
+            fill(rr, c, h.min(w) / 2.0);
+        } else {
+            fill(r, c, 6.0);
+        }
+    }
+    let mut c = cor;
+    if !ligado {
+        c.a = 0.3;
+    }
+    desenho(r, c);
+    if ligado {
+        hit(r, ac);
+    }
+}
+/// o ícone de "Adicionar Grupo de Abas": dois quadradinhos sobrepostos com o "+" na frente
+fn icone_adicionar_grupo(r: RectF, c: Cor) {
+    let p = centro(&r);
+    // de trás (canto superior esquerdo)
+    stroke_rect(rf(p.x - 8.0, p.y - 8.0, p.x + 2.5, p.y + 2.5), c, 2.5, 1.25);
+    // da frente (canto inferior direito), com o sinal de mais
+    stroke_rect(rf(p.x - 2.5, p.y - 2.5, p.x + 8.0, p.y + 8.0), c, 2.5, 1.25);
+    linha(p.x + 2.75 - 3.0, p.y + 2.75, p.x + 2.75 + 3.0, p.y + 2.75, c, 1.25);
+    linha(p.x + 2.75, p.y + 2.75 - 3.0, p.x + 2.75, p.y + 2.75 + 3.0, c, 1.25);
+}
 /// o ícone da barra lateral (retângulo com a coluna da esquerda)
 fn icone_lateral(r: RectF, c: Cor) {
     let p = centro(&r);
@@ -773,21 +828,23 @@ fn barra(l: &Layout) {
     let fundo = cor_barra();
     let golden = a().tema == Tema::Golden;
     let r = l.barra;
-    // fundo da barra (na lateral do Sequoia a barra começa depois dela)
-    fill(rf(if liquid() { 0.0 } else { r.left }, 0.0, l.w, BARRA), fundo, 0.0);
-    let lat_aberta = l.lateral.right > l.lateral.left;
-    if liquid() {
-        // Tahoe: sem fio, uma sombra curta (o efeito da borda de rolagem); Golden Gate: um fio
-        if a().tema == Tahoe_() {
-            for k in 0..6 {
-                fill(rf(r.left, BARRA + k as f32, l.w, BARRA + k as f32 + 1.0), col(0.0, 0.0, 0.0, 0.035 * (1.0 - k as f32 / 6.0)), 0.0);
+    // fundo da barra (na lateral do Sequoia a barra começa depois dela). No Tahoe a barra é só
+    // vidro flutuante: nada de faixa opaca, a página (ou o fundo) aparece atrás das cápsulas.
+    if a().tema != Tema::Tahoe {
+        fill(rf(if liquid() { 0.0 } else { r.left }, 0.0, l.w, BARRA), fundo, 0.0);
+        if liquid() {
+            if a().tema == Tahoe_() {
+                for k in 0..6 {
+                    fill(rf(r.left, BARRA + k as f32, l.w, BARRA + k as f32 + 1.0), col(0.0, 0.0, 0.0, 0.035 * (1.0 - k as f32 / 6.0)), 0.0);
+                }
+            } else {
+                fill(rf(r.left, BARRA - 0.5, l.w, BARRA), col(0.0, 0.0, 0.0, if luminancia(fundo) < 0.5 { 0.5 } else { 0.1 }), 0.0);
             }
         } else {
-            fill(rf(r.left, BARRA - 0.5, l.w, BARRA), col(0.0, 0.0, 0.0, if luminancia(fundo) < 0.5 { 0.5 } else { 0.1 }), 0.0);
+            fill(rf(r.left, BARRA - 1.0, l.w, BARRA), if luminancia(fundo) < 0.5 { col(0.0, 0.0, 0.0, 0.5) } else { col(0.0, 0.0, 0.0, 0.11) }, 0.0);
         }
-    } else {
-        fill(rf(r.left, BARRA - 1.0, l.w, BARRA), if luminancia(fundo) < 0.5 { col(0.0, 0.0, 0.0, 0.5) } else { col(0.0, 0.0, 0.0, 0.11) }, 0.0);
     }
+    let lat_aberta = l.lateral.right > l.lateral.left;
     let tc = tinta(fundo);
     let tb = a().cur();
     let (pode_voltar, pode_avancar) = (tb.voltar && !tb.inicio, tb.avancar && !tb.inicio);
@@ -799,15 +856,21 @@ fn barra(l: &Layout) {
             semaforos(26.0, 0.0);
             x = 95.0;
         } else {
-            x = r.left + 8.0;
+            // os controles depois da dupla de botões deslizam do lugar fechado (166,5) até o
+            // canto direito do painel aberto, sem pular para a esquerda quando o painel começa a entrar
+            let aberto_x = if a().tema == Tema::Tahoe { 266.0 } else { 258.0 };
+            x = 166.5 + (aberto_x - 166.5) * l.abertura.clamp(0.0, 1.0);
         }
         if !lat_aberta {
             let c1 = rf(x, 8.0, x + 63.0, 44.0);
-            capsula(c1, fundo);
-            botao(rf(c1.left + 2.0, 8.0, c1.left + 40.0, 44.0), Acao::Lateral, "", "i16", fundo, true);
-            icone_lateral(rf(c1.left + 2.0, 8.0, c1.left + 40.0, 44.0), tc);
-            botao(rf(c1.left + 38.0, 8.0, c1.right - 2.0, 44.0), Acao::Grupos, "", "i12", fundo, true);
-            chevron(rf(c1.left + 38.0, 8.0, c1.right - 4.0, 44.0), tc, 2, 1.0);
+            if a().tema != Tema::Tahoe {
+                capsula(c1, fundo);
+                botao(rf(c1.left + 2.0, 8.0, c1.left + 40.0, 44.0), Acao::Lateral, "", "i16", fundo, true);
+                icone_lateral(rf(c1.left + 2.0, 8.0, c1.left + 40.0, 44.0), tc);
+                botao(rf(c1.left + 38.0, 8.0, c1.right - 2.0, 44.0), Acao::Grupos, "", "i12", fundo, true);
+                chevron(rf(c1.left + 38.0, 8.0, c1.right - 4.0, 44.0), tc, 2, 1.0);
+            }
+            // no Tahoe os botões desta cápsula são desenhados em botoes_tahoe (com a troca animada)
             x = c1.right + 8.5;
         }
         let c2 = rf(x, 8.0, x + 72.5, 44.0);
@@ -1445,6 +1508,73 @@ static HIST_PAINEL_RECTS: Global<Vec<(RectF, f32)>> = Global::new(Vec::new());
 fn uniao_rect(a: RectF, b: RectF) -> RectF {
     rf(a.left.min(b.left), a.top.min(b.top), a.right.max(b.right), a.bottom.max(b.bottom))
 }
+/// Botões do painel do Tahoe: a dupla [abrir barra lateral][setinha de grupos] da barra de
+/// ferramentas vira [adicionar grupo de abas][barra lateral] quando o painel abre: o botão da
+/// barra lateral anda um lugar para a direita, o de adicionar grupo aparece com fade no lugar
+/// dele; o painel desliza por baixo e, quando a borda direita chega em 165 pt (onde as posições
+/// coincidem), a dupla se encaixa no painel e anda junto até o canto superior direito dele.
+fn botoes_tahoe(l: &Layout) {
+    let fundo = cor_barra();
+    let tc = tinta(fundo);
+    let em_pagina = a().vista == Vista::Pagina;
+    let p = anim("lateral");
+    let alvo_aberto = a().ajustes.barra_lateral;
+    let abertura = if alvo_aberto { p } else { 1.0 - p };
+    let q = if em_pagina {
+        if alvo_aberto { anim("botoes") } else { 1.0 - anim("botoes") }
+    } else {
+        0.0
+    }
+    .clamp(0.0, 1.0);
+    let rlat = l.lateral;
+    let painel = em_pagina && rlat.right > rlat.left;
+    // borda direita do painel = -8 + 266 * abertura; em 165 pt encaixa exatamente na cápsula
+    let acoplado = painel && abertura >= (165.0 + 8.0) / 266.0;
+    if acoplado {
+        let e = crate::escuro();
+        let fundo_l = if e { rgb(44, 44, 46, 1.0) } else { rgb(246, 246, 247, 1.0) };
+        let cor = texto_c();
+        let topo = rf(rlat.right - 66.0, 8.0, rlat.right - 8.0, 44.0);
+        let esq = rf(topo.left, topo.top, topo.left + 34.0, topo.bottom);
+        let dir = rf(esq.right, topo.top, topo.right, topo.bottom);
+        botao_desenho(esq, Acao::Grupos, fundo_l, true, cor, |r, c| icone_adicionar_grupo(r, c));
+        botao_desenho(dir, Acao::Lateral, fundo_l, true, cor, |r, c| icone_lateral(r, c));
+        return;
+    }
+    // ainda não encaixado: a dupla fica na cápsula da barra de ferramentas (x 95..158)
+    let c1 = rf(95.0, 8.0, 158.0, 44.0);
+    if !(painel && rlat.right >= 158.0) {
+        capsula(c1, fundo);
+    }
+    let le = rf(99.0, 8.0, 133.0, 44.0);
+    let ld = rf(133.0, 8.0, 157.0, 44.0);
+    if q <= 0.001 {
+        botao_desenho(le, Acao::Lateral, fundo, true, tc, |r, c| icone_lateral(r, c));
+        botao_desenho(ld, Acao::Grupos, fundo, true, tc, |r, c| chevron(r, c, 2, 0.9));
+    } else if q >= 0.999 {
+        botao_desenho(le, Acao::Grupos, fundo, true, tc, |r, c| icone_adicionar_grupo(r, c));
+        botao_desenho(ld, Acao::Lateral, fundo, true, tc, |r, c| icone_lateral(r, c));
+    } else {
+        // troca: "adicionar grupo" aparece à esquerda; a barra lateral anda para a direita; a setinha some
+        let mut ca = tc;
+        ca.a *= q;
+        icone_adicionar_grupo(le, ca);
+        let mut cc = tc;
+        cc.a *= 1.0 - q;
+        chevron(ld, cc, 2, 0.9);
+        let cx = 116.0 + 29.0 * q;
+        let rl = rf(cx - 17.0, 8.0, cx + 17.0, 44.0);
+        if quente(&rl) {
+            let c = if luminancia(fundo) < 0.5 { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.065) };
+            fill(rl, c, 14.0);
+        }
+        icone_lateral(rl, tc);
+        hit(rl, Acao::Lateral);
+        if q > 0.5 {
+            hit(le, Acao::Grupos);
+        }
+    }
+}
 fn lateral(l: &Layout) {
     let r = l.lateral;
     if r.right <= r.left {
@@ -1526,17 +1656,10 @@ fn lateral(l: &Layout) {
         fill(rf(r.right - 1.0, 0.0, r.right, r.bottom), col(0.0, 0.0, 0.0, if e { 0.5 } else { 0.1 }), 0.0);
         semaforos(if a().tema == Tema::Golden { 26.0 } else { 25.5 }, 0.0);
     }
-    // botões no alto da lateral
+    // botões no alto da lateral (no Tahoe ficam em botoes_tahoe, que sincroniza a troca e o encaixe)
     let tc = texto_c();
     if a().tema == Tema::Tahoe {
-        // painel flutuante do Tahoe: botão da barra lateral + setinha de grupos no canto direito do painel
-        let topo = rf(r.right - 66.0, 12.0, r.right - 8.0, 40.0);
-        let bl = rf(topo.left, topo.top, topo.left + 34.0, topo.bottom);
-        botao(bl, Acao::Lateral, "", "i16", fundo_l, true);
-        icone_lateral(bl, tc);
-        let bg = rf(bl.right, topo.top, topo.right, topo.bottom);
-        botao(bg, Acao::Grupos, "", "i12", fundo_l, true);
-        chevron(bg, tc, 2, 0.9);
+        // desenhados depois, junto com a cápsula da barra de ferramentas
     } else {
         // Sequoia/Golden Gate (painel colado de altura inteira): botão da barra lateral junto às
         // bolinhas e botão quadrado "+" no canto direito do painel
@@ -5642,7 +5765,7 @@ fn corpo() {
     // há sugestões/foto/erro), a área dela vira um furo transparente para o motor aparecer por baixo; o fundo
     // opaco acima só existe para os casos desenhados pelo próprio Safari.
     if quer_vidro() && GFX.get().is_some() && a().vista == Vista::Pagina && !a().cur().inicio && a().sugestoes.is_empty() && !a().erro_motor && !app2d::modo_foto() {
-        furar(l.pagina, 0.0);
+        furar(l.pagina_web, 0.0);
     }
     let p = l.pagina;
     // área da página
@@ -5699,6 +5822,9 @@ fn corpo() {
     barra_abas(&l);
     barra(&l);
     lateral(&l);
+    if a().tema == Tema::Tahoe {
+        botoes_tahoe(&l);
+    }
     lista_sugestoes();
     if mascara.is_some() {
         pop_geo_layer();

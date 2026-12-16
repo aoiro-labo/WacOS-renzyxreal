@@ -448,10 +448,10 @@ pub(crate) fn aplicar_paginas(l: &ui::Layout) {
                 let w = (l.w * s_).round() as i32;
                 let hh = (l.h * s_).round() as i32;
                 let mut r = RECT {
-                    left: (l.pagina.left * s_).round() as i32,
-                    top: (l.pagina.top * s_).round() as i32,
-                    right: (l.pagina.right * s_).round() as i32,
-                    bottom: (l.pagina.bottom * s_).round() as i32,
+                    left: (l.pagina_web.left * s_).round() as i32,
+                    top: (l.pagina_web.top * s_).round() as i32,
+                    right: (l.pagina_web.right * s_).round() as i32,
+                    bottom: (l.pagina_web.bottom * s_).round() as i32,
                 };
                 r.left = r.left.max(k);
                 r.right = r.right.min(w - k);
@@ -874,9 +874,18 @@ pub fn comando(c: u16) {
         }
         BUSCAR_PROX | BUSCAR_ANT => buscar_de_novo(c == BUSCAR_ANT, false),
         LATERAL => {
-            // mola criticamente amortecida de ~0,4 s: o painel assenta sem corte seco e sem quicar
-            ui::animar("lateral", 520);
-            a().ajustes.barra_lateral = !a().ajustes.barra_lateral;
+            // Tahoe: primeiro os botões do grupo trocam (o da barra lateral anda um lugar para a
+            // direita e o "Adicionar Grupo de Abas" aparece no lugar); depois o painel desliza.
+            // Ao fechar, o painel sai primeiro e os botões só voltam quando ele termina.
+            let abrindo = !a().ajustes.barra_lateral;
+            if abrindo {
+                ui::animar("botoes", 160);
+                ui::animar_depois("lateral", 520, 160);
+            } else {
+                ui::animar("lateral", 520);
+                ui::animar_depois("botoes", 160, 520);
+            }
+            a().ajustes.barra_lateral = abrindo;
             dados::salvar_ajustes(&a().ajustes);
             avisar_ajustes_mudou();
             posicionar();
