@@ -7,6 +7,7 @@
 #![windows_subsystem = "windows"]
 
 mod chrome;
+mod controles;
 mod dados;
 mod extensoes;
 mod padrao;

@@ -415,24 +415,6 @@ fn desenha_bmp(b: &ID2D1Bitmap, r: RectF, alpha: f32) {
     }
 }
 /// imagem cobrindo r (corta o que sobra embaixo/à direita, como a miniatura do Safari)
-/// preenche um retângulo arredondado com gradiente vertical (topo → base)
-fn fill_grad_v(r: RectF, rad: f32, stops: &[(f32, Cor)]) {
-    unsafe {
-        if let Some(lb) = comum::linear(rt(), stops, pt(r.left, r.top), pt(r.left, r.bottom)) {
-            let br: ID2D1Brush = lb.cast().unwrap();
-            rt().FillRoundedRectangle(&comum::rr(r, rad, rad), &br);
-        }
-    }
-}
-/// preenche uma elipse com gradiente vertical (topo → base)
-fn fill_grad_v_ellipse(c: Ponto, rx: f32, ry: f32, stops: &[(f32, Cor)]) {
-    unsafe {
-        if let Some(lb) = comum::linear(rt(), stops, pt(c.x, c.y - ry), pt(c.x, c.y + ry)) {
-            let br: ID2D1Brush = lb.cast().unwrap();
-            rt().FillEllipse(&comum::ell(c, rx, ry), &br);
-        }
-    }
-}
 fn desenha_bmp_cobre(b: &ID2D1Bitmap, r: RectF) {
     unsafe {
         let s = b.GetSize();
@@ -2798,95 +2780,14 @@ fn ajustes(p: RectF) {
     // Altura de controles: Tahoe botão/pop-up 24 pt; Sequoia 20 pt (especificação do usuário)
     let alt_ctl: f32 = if vidro { 24.0 } else { 20.0 };
     let pop_h: f32 = if vidro { 24.0 } else { 20.0 };
-    // Tahoe: caixas de seleção/radio 16 pt com azul plano; Sequoia: 14 pt com gradiente vertical e bordas
-    let cb32 = |cb: RectF| if vidro { inflate(cb, 1.0) } else { cb };
-    let caixa_vazia = |cb: RectF| {
-        let cb = cb32(cb);
-        if vidro {
-            // Tahoe: caixa vazia translúcida no escuro / branca no claro, aro de 1 pt
-            fill(cb, if e { col(1.0, 1.0, 1.0, 0.12) } else { rgb(255, 255, 255, 1.0) }, 4.0);
-            let aro = if e { col(1.0, 1.0, 1.0, 0.18) } else { col(0.0, 0.0, 0.0, 0.28) };
-            stroke_rect(inflate(cb, -0.5), aro, 3.5, 1.0);
-        } else if e {
-            // Sequoia escuro: branco translúcido com gradiente (alpha ~46 → 73 em 14 pt) + sombra preta externa
-            stroke_rect(inflate(cb, 0.7), col(0.0, 0.0, 0.0, 0.18), 4.2, 1.4);
-            fill_grad_v(cb, 3.8, &[(0.0, col(1.0, 1.0, 1.0, 46.0 / 255.0)), (1.0, col(1.0, 1.0, 1.0, 73.0 / 255.0))]);
-        } else {
-            // Sequoia claro: face branca; borda superior #BBBBBB, laterais #CFCFCF, inferior #D0D0D0;
-            // sombra interna no topo (~5 px)
-            fill(cb, rgb(255, 255, 255, 1.0), 3.8);
-            fill_grad_v(rf(cb.left + 1.2, cb.top + 1.0, cb.right - 1.2, cb.top + 6.0), 2.0, &[(0.0, col(0.0, 0.0, 0.0, 0.10)), (1.0, col(0.0, 0.0, 0.0, 0.0))]);
-            stroke_rect(inflate(cb, -0.5), rgb(207, 207, 207, 1.0), 3.3, 1.0);
-            fill(rf(cb.left + 2.0, cb.top + 0.3, cb.right - 2.0, cb.top + 1.2), rgb(187, 187, 187, 1.0), 0.45);
-            fill(rf(cb.left + 2.0, cb.bottom - 1.2, cb.right - 2.0, cb.bottom - 0.3), rgb(208, 208, 208, 1.0), 0.45);
-        }
-    };
-    let marca = |cb: RectF| {
-        // caixa de seleção dos controles do WacOS. Sem foco o destaque sai: a caixa fica igual à desmarcada,
-        // mas o visto fica.
-        let cb = cb32(cb);
-        if inativa {
-            // caixa_vazia já expande para 16 pt no Tahoe; compensa para não expandir duas vezes
-            caixa_vazia(if vidro { inflate(cb, -1.0) } else { cb });
-        } else if vidro {
-            fill(cb, t_b, 4.0);
-        } else {
-            // Sequoia: azul com gradiente vertical em toda a altura (claro #2891FF→#017AFF; escuro #177AE4→#146DCC)
-            let stops: &[(f32, Cor)] = if e {
-                &[(0.0, rgb(23, 122, 228, 1.0)), (1.0, rgb(20, 109, 204, 1.0))]
-            } else {
-                &[(0.0, rgb(40, 145, 255, 1.0)), (1.0, rgb(1, 122, 255, 1.0))]
-            };
-            fill_grad_v(cb, 3.8, stops);
-        }
-        let k_ = (cb.right - cb.left) / 14.0;
-        let cy_ = (cb.top + cb.bottom) / 2.0;
-        // no claro sem foco a caixa fica branca, então o visto usa o cinza do texto para continuar visível;
-        // no escuro do Sequoia o visto é #DCEAF9
-        let visto = if inativa && !e {
-            cinza_c()
-        } else if !vidro && e && !inativa {
-            rgb(220, 234, 249, 1.0)
-        } else {
-            rgb(255, 255, 255, 1.0)
-        };
-        comum::app2d::polyline(
-            &[pt(cb.left + 3.36 * k_, cy_ + 0.28 * k_), pt(cb.left + 6.02 * k_, cy_ + 3.08 * k_), pt(cb.left + 10.78 * k_, cy_ - 3.36 * k_)],
-            visto,
-            1.9 * k_,
-            false,
-        );
-    };
+    // Peças do AppKit (comum::controls via crate::controles): caixa de seleção 14 pt (Sequoia) ou 16 pt
+    // (Tahoe/Golden Gate), rádio, botão e pop-up desenhados com supersampling e em cache como bitmaps.
+    // O texto localizado continua sendo desenhado aqui com as fontes DirectWrite da janela.
+    let caixa_vazia = |cb: RectF| crate::controles::caixa(cb.left, cb.top, false, false);
+    let marca = |cb: RectF| crate::controles::caixa(cb.left, cb.top, true, inativa);
     let botao = |b: RectF, rot: &str, id: u16, cheio: bool| {
-        // Tahoe: 24 pt de altura, canto 6 pt, face translúcida sem sombra/borda.
-        // Sequoia: 20 pt, canto 5 pt, face plana (claro branco com fios topo/base + sombra; escuro (97,91,89))
-        let rad = if vidro { 6.0 } else { 5.0 };
         let hov = quente(&b) && !inativa;
-        if vidro {
-            let al = if e { 0.12 } else { 0.07 };
-            fill(b, if e { col(1.0, 1.0, 1.0, al) } else { col(0.0, 0.0, 0.0, al) }, rad);
-            if hov {
-                fill(b, if e { col(1.0, 1.0, 1.0, 0.05) } else { col(0.0, 0.0, 0.0, 0.03) }, rad);
-            }
-        } else if e {
-            if inativa {
-                fill(b, rgb(70, 63, 62, 1.0), rad);
-            } else {
-                fill(b, if hov { rgb(120, 115, 114, 1.0) } else { rgb(97, 91, 89, 1.0) }, rad);
-                fill(rf(b.left + 3.0, b.top + 0.5, b.right - 3.0, b.top + 1.4), rgb(103, 97, 96, 1.0), 0.0);
-                fill(rf(b.left + 3.0, b.bottom - 1.4, b.right - 3.0, b.bottom - 0.5), rgb(37, 30, 29, 1.0), 0.0);
-            }
-        } else if inativa {
-            fill(b, rgb(247, 245, 244, 1.0), rad);
-            stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), rgb(223, 219, 218, 1.0), rad - 0.5, 0.8);
-        } else {
-            // branco com sombra de 1 px; fio superior (223,219,218), laterais claros e inferior (182,179,178)
-            fill(rf(b.left, b.top + 0.5, b.right, b.bottom + 1.0), col(0.0, 0.0, 0.0, 0.14), rad);
-            fill(b, if hov { rgb(238, 238, 238, 1.0) } else { rgb(255, 255, 255, 1.0) }, rad);
-            stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), rgb(206, 204, 203, 1.0), rad - 0.5, 1.0);
-            fill(rf(b.left + 2.0, b.top + 0.4, b.right - 2.0, b.top + 1.25), rgb(223, 219, 218, 1.0), 0.4);
-            fill(rf(b.left + 2.0, b.bottom - 1.25, b.right - 2.0, b.bottom - 0.4), rgb(182, 179, 178, 1.0), 0.4);
-        }
+        crate::controles::botao(b, false, hov, !inativa);
         if cheio {
             text(rot, tf("ajCorpoC"), b, t_c);
         } else {
@@ -2895,81 +2796,24 @@ fn ajustes(p: RectF) {
         hit(b, Acao::Ajuste(id));
     };
     let botao_primario = |b: RectF, rot: &str, id: u16| {
-        // botão principal (texto branco). Tahoe: azul de destaque plano, canto 6.
-        // Sequoia: azul com gradiente vertical em 20 pt (claro 79,133,251→62,112,250; escuro 56,94,222→50,84,195)
+        // botão principal (texto branco). Sem foco vira botão normal, como no Safari.
         if inativa {
-            botao(b, rot, id, true);
-            return;
-        }
-        let rad = if vidro { 6.0 } else { 5.0 };
-        if vidro {
-            fill(b, t_b, rad);
+            crate::controles::botao(b, true, false, false);
+            text(rot, tf("ajCorpoC"), b, t_c);
         } else {
-            let stops: &[(f32, Cor)] = if e {
-                &[(0.0, rgb(56, 94, 222, 1.0)), (1.0, rgb(50, 84, 195, 1.0))]
-            } else {
-                &[(0.0, rgb(79, 133, 251, 1.0)), (1.0, rgb(62, 112, 250, 1.0))]
-            };
-            fill_grad_v(b, rad, stops);
+            crate::controles::botao(b, true, quente(&b), true);
+            text(rot, tf("ajCorpoCB"), b, rgb(255, 255, 255, 1.0));
         }
-        if quente(&b) {
-            fill(b, col(1.0, 1.0, 1.0, 0.12), rad);
-        }
-        text(rot, tf("ajCorpoCB"), b, rgb(255, 255, 255, 1.0));
         hit(b, Acao::Ajuste(id));
     };
     let popup_mini = |b: RectF, valor: &str, id: u16, habilitado: bool| {
-        let rad = if vidro { 6.0 } else { 5.0 };
+        crate::controles::popup(b, habilitado);
+        let c_t = if habilitado { t_c } else { col(t_g.r, t_g.g, t_g.b, 0.7) };
         if vidro {
-            // Tahoe: sem quadrado azul, só chevrons na cor do texto
-            fill(b, if e { col(1.0, 1.0, 1.0, if habilitado { 0.12 } else { 0.06 }) } else { col(0.0, 0.0, 0.0, if habilitado { 0.06 } else { 0.03 }) }, rad);
-            if habilitado && quente(&b) && !inativa {
-                fill(b, if e { col(1.0, 1.0, 1.0, 0.05) } else { col(0.0, 0.0, 0.0, 0.03) }, rad);
-            }
-            let c_t = if habilitado { t_c } else { col(t_g.r, t_g.g, t_g.b, 0.7) };
-            let cy_ = (b.top + b.bottom) / 2.0;
-            let mx = b.right - 14.0;
             text(valor, aj_fonte_texto(valor, b.right - b.left - 34.0), rf(b.left + 9.0, b.top, b.right - 28.0, b.bottom), c_t);
-            comum::app2d::polyline(&[pt(mx - 3.6, cy_ - 1.8), pt(mx, cy_ - 4.2), pt(mx + 3.6, cy_ - 1.8)], c_t, 1.3, false);
-            comum::app2d::polyline(&[pt(mx - 3.6, cy_ + 1.8), pt(mx, cy_ + 4.2), pt(mx + 3.6, cy_ + 1.8)], c_t, 1.3, false);
         } else {
-            // Sequoia: face plana de 20 pt (clara com fios/sombra; escura (97,91,89)) + quadrado azul 16×15
-            // à direita (3 pt da borda, gradiente azul + chevrons brancos; cinza quando desabilitado ou sem foco)
-            let hov = habilitado && quente(&b) && !inativa;
-            if !habilitado {
-                fill(b, if e { rgb(70, 63, 62, 1.0) } else { rgb(247, 245, 244, 1.0) }, rad);
-                stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), if e { rgb(37, 30, 29, 1.0) } else { rgb(223, 219, 218, 1.0) }, rad - 0.5, 0.8);
-            } else if e {
-                fill(b, if hov { rgb(120, 115, 114, 1.0) } else { rgb(97, 91, 89, 1.0) }, rad);
-                fill(rf(b.left + 3.0, b.top + 0.5, b.right - 3.0, b.top + 1.4), rgb(103, 97, 96, 1.0), 0.0);
-                fill(rf(b.left + 3.0, b.bottom - 1.4, b.right - 3.0, b.bottom - 0.5), rgb(37, 30, 29, 1.0), 0.0);
-            } else {
-                fill(rf(b.left, b.top + 0.5, b.right, b.bottom + 1.0), col(0.0, 0.0, 0.0, 0.14), rad);
-                fill(b, if hov { rgb(238, 238, 238, 1.0) } else { rgb(255, 255, 255, 1.0) }, rad);
-                stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), rgb(206, 204, 203, 1.0), rad - 0.5, 1.0);
-                fill(rf(b.left + 2.0, b.top + 0.4, b.right - 2.0, b.top + 1.25), rgb(223, 219, 218, 1.0), 0.4);
-                fill(rf(b.left + 2.0, b.bottom - 1.25, b.right - 2.0, b.bottom - 0.4), rgb(182, 179, 178, 1.0), 0.4);
-            }
-            let cy_ = (b.top + b.bottom) / 2.0;
-            let sq = rf(b.right - 3.0 - 16.0, cy_ - 7.5, b.right - 3.0, cy_ + 7.5);
-            let c_t = if habilitado { t_c } else { col(t_g.r, t_g.g, t_g.b, 0.7) };
-            text(valor, aj_fonte_texto(valor, sq.left - b.left - 11.0), rf(b.left + 9.0, b.top, sq.left - 5.0, b.bottom), c_t);
-            let azul_ativo = habilitado && a().ativo && !inativa;
-            if azul_ativo {
-                let stops: &[(f32, Cor)] = if e {
-                    &[(0.0, rgb(56, 94, 222, 1.0)), (1.0, rgb(50, 84, 195, 1.0))]
-                } else {
-                    &[(0.0, rgb(79, 133, 251, 1.0)), (1.0, rgb(62, 112, 250, 1.0))]
-                };
-                fill_grad_v(sq, 2.5, stops);
-            } else {
-                fill(sq, if e { col(1.0, 1.0, 1.0, 0.16) } else { col(0.0, 0.0, 0.0, 0.13) }, 2.5);
-            }
-            let cseta = rgb(255, 255, 255, if azul_ativo { 1.0 } else { 0.82 });
-            let mx = (sq.left + sq.right) / 2.0;
-            let (w_, gap, hh) = (3.4f32, 1.7f32, 2.2f32);
-            comum::app2d::polyline(&[pt(mx - w_, cy_ - gap), pt(mx, cy_ - gap - hh), pt(mx + w_, cy_ - gap)], cseta, 1.4, false);
-            comum::app2d::polyline(&[pt(mx - w_, cy_ + gap), pt(mx, cy_ + gap + hh), pt(mx + w_, cy_ + gap)], cseta, 1.4, false);
+            let sq_left = b.right - 3.0 - 16.0;
+            text(valor, aj_fonte_texto(valor, sq_left - b.left - 11.0), rf(b.left + 9.0, b.top, sq_left - 5.0, b.bottom), c_t);
         }
         if habilitado {
             hit(b, Acao::Ajuste(id));
@@ -3079,79 +2923,32 @@ fn ajustes(p: RectF) {
                         }
                     }
                     hit(b, Acao::Ajuste(*id));
-                } else if vidro {
-                    // pop-up do Tahoe/Golden: mesma face dos botões (canto 6 pt, sem sombra/borda, 24 pt de
-                    // altura), sem quadrado azul — só as duas setinhas na cor do texto à direita
-                    let rad = 6.0;
-                    fill(b, if e { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.07) }, rad);
-                    if quente(&b) && !inativa {
-                        fill(b, if e { col(1.0, 1.0, 1.0, 0.04) } else { col(0.0, 0.0, 0.0, 0.03) }, rad);
-                    }
-                    let cy_ = (b.top + b.bottom) / 2.0;
-                    let (tx, lim) = if l.pasta {
-                        let ic = rf(b.left + 8.0, cy_ - 8.0, b.left + 24.0, cy_ + 8.0);
-                        let nome_ic = if l.pasta_dl { "folder downloads" } else { "folder default" };
-                        if !desenha_icone_wacos(nome_ic, ic, 1.0) {
-                            icone_pasta(rf(b.left + 9.0, cy_ - 6.0, b.left + 23.0, cy_ + 6.5), 1.0);
-                        }
-                        (b.left + 29.0, b.right - 30.0)
-                    } else {
-                        (b.left + 10.0, b.right - 30.0)
-                    };
-                    text(valor, aj_fonte_texto(valor, lim - tx - 2.0), rf(tx, b.top, lim, b.bottom), t_c);
-                    let mx = b.right - 14.0;
-                    let (w_, gap, hh) = (4.2f32, 2.1f32, 2.73f32);
-                    comum::app2d::polyline(&[pt(mx - w_, cy_ - gap), pt(mx, cy_ - gap - hh), pt(mx + w_, cy_ - gap)], t_c, 1.4, false);
-                    comum::app2d::polyline(&[pt(mx - w_, cy_ + gap), pt(mx, cy_ + gap + hh), pt(mx + w_, cy_ + gap)], t_c, 1.4, false);
-                    hit(b, Acao::Ajuste(*id));
                 } else {
-                    // pop-up do Sequoia (especificação do usuário): face plana de 20 pt, canto 5 pt.
-                    // Claro: branca, fio topo (223,219,218) / base (182,179,178) + sombra de 1 px.
-                    // Escuro: (97,91,89), brilho interno no topo (103,97,96) e base (37,30,29).
-                    // À direita, quadrado azul de 16×15 pt a 3 pt da borda (canto 2,5 concêntrico), com
-                    // gradiente azul do botão padrão e dois chevrons brancos; desabilitado ou sem foco fica cinza.
-                    let rad = 5.0;
-                    let hov = quente(&b) && !inativa;
-                    if !e {
-                        fill(rf(b.left, b.top + 0.5, b.right, b.bottom + 1.0), col(0.0, 0.0, 0.0, 0.14), rad);
-                        fill(b, if hov { rgb(238, 238, 238, 1.0) } else { rgb(255, 255, 255, 1.0) }, rad);
-                        stroke_rect(rf(b.left + 0.5, b.top + 0.5, b.right - 0.5, b.bottom - 0.5), rgb(206, 204, 203, 1.0), rad - 0.5, 1.0);
-                        fill(rf(b.left + 2.0, b.top + 0.4, b.right - 2.0, b.top + 1.25), rgb(223, 219, 218, 1.0), 0.4);
-                        fill(rf(b.left + 2.0, b.bottom - 1.25, b.right - 2.0, b.bottom - 0.4), rgb(182, 179, 178, 1.0), 0.4);
-                    } else {
-                        fill(b, if hov { rgb(120, 115, 114, 1.0) } else { rgb(97, 91, 89, 1.0) }, rad);
-                        fill(rf(b.left + 3.0, b.top + 0.5, b.right - 3.0, b.top + 1.4), rgb(103, 97, 96, 1.0), 0.0);
-                        fill(rf(b.left + 3.0, b.bottom - 1.4, b.right - 3.0, b.bottom - 0.5), rgb(37, 30, 29, 1.0), 0.0);
-                    }
+                    // pop-up (comum::controls): face + segmento azul/chevrons; aqui só o texto e o ícone de pasta
+                    crate::controles::popup(b, true);
                     let cy_ = (b.top + b.bottom) / 2.0;
-                    let sq = rf(b.right - 3.0 - 16.0, cy_ - 7.5, b.right - 3.0, cy_ + 7.5);
-                    let (tx, lim) = if l.pasta {
+                    let (tx, lim) = if vidro {
+                        if l.pasta {
+                            let ic = rf(b.left + 8.0, cy_ - 8.0, b.left + 24.0, cy_ + 8.0);
+                            let nome_ic = if l.pasta_dl { "folder downloads" } else { "folder default" };
+                            if !desenha_icone_wacos(nome_ic, ic, 1.0) {
+                                icone_pasta(rf(b.left + 9.0, cy_ - 6.0, b.left + 23.0, cy_ + 6.5), 1.0);
+                            }
+                            (b.left + 29.0, b.right - 30.0)
+                        } else {
+                            (b.left + 10.0, b.right - 30.0)
+                        }
+                    } else if l.pasta {
                         let ic = rf(b.left + 7.0, cy_ - 8.0, b.left + 23.0, cy_ + 8.0);
                         let nome_ic = if l.pasta_dl { "folder downloads" } else { "folder default" };
                         if !desenha_icone_wacos(nome_ic, ic, 1.0) {
                             icone_pasta(rf(b.left + 8.0, cy_ - 6.0, b.left + 22.0, cy_ + 6.5), 1.0);
                         }
-                        (b.left + 28.0, sq.left - 5.0)
+                        (b.left + 28.0, b.right - 3.0 - 16.0 - 5.0)
                     } else {
-                        (b.left + 9.0, sq.left - 6.0)
+                        (b.left + 9.0, b.right - 3.0 - 16.0 - 6.0)
                     };
                     text(valor, aj_fonte_texto(valor, lim - tx - 2.0), rf(tx, b.top, lim, b.bottom), t_c);
-                    let azul_ativo = !inativa && a().ativo;
-                    if azul_ativo {
-                        let stops: &[(f32, Cor)] = if e {
-                            &[(0.0, rgb(56, 94, 222, 1.0)), (1.0, rgb(50, 84, 195, 1.0))]
-                        } else {
-                            &[(0.0, rgb(79, 133, 251, 1.0)), (1.0, rgb(62, 112, 250, 1.0))]
-                        };
-                        fill_grad_v(sq, 2.5, stops);
-                    } else {
-                        fill(sq, if e { col(1.0, 1.0, 1.0, 0.16) } else { col(0.0, 0.0, 0.0, 0.13) }, 2.5);
-                    }
-                    let seta = rgb(255, 255, 255, if azul_ativo { 1.0 } else { 0.82 });
-                    let mx = (sq.left + sq.right) / 2.0;
-                    let (w_, gap, hh) = (3.4f32, 1.7f32, 2.2f32);
-                    comum::app2d::polyline(&[pt(mx - w_, cy_ - gap), pt(mx, cy_ - gap - hh), pt(mx + w_, cy_ - gap)], seta, 1.4, false);
-                    comum::app2d::polyline(&[pt(mx - w_, cy_ + gap), pt(mx, cy_ + gap + hh), pt(mx + w_, cy_ + gap)], seta, 1.4, false);
                     hit(b, Acao::Ajuste(*id));
                 }
             } else if vazio {
@@ -3189,7 +2986,7 @@ fn ajustes(p: RectF) {
                         // botões dos Ajustes do WacOS: altura 22 (Sequoia/Golden) ou 24 (Tahoe, cápsula) e
                         // largura = texto + 22 (ou + 28 no Tahoe), mínimo 60
                         let rot = valor.trim_start_matches('!');
-                        let (bh, folga) = if vidro { (24.0, 28.0) } else { (22.0, 22.0) };
+                        let (bh, folga) = if vidro { (24.0, 28.0) } else { (20.0, 22.0) };
                         let tw = (text_w(tf("ajCorpoC"), rot) + folga).max(60.0);
                         if cx + tw > ctl_r && cx > ctl_l {
                             cx = ctl_l;
@@ -4414,33 +4211,11 @@ fn ajustes(p: RectF) {
                     aj_fonte_texto(&rot1, rot_r - rot_x)
                 };
                 // rádio: Tahoe 16 pt azul plano; Sequoia 14 pt com gradiente azul vertical (on) e face branca/translúcida (off)
+                // rádio (comum::controls): 16 pt azul plano no Tahoe/Golden Gate, 14 pt com gradiente no Sequoia;
+                // sem foco o selecionado fica cinza
                 let desenha_radio = |cr: RectF, on: bool, inativa: bool| {
                     let c = centro(&cr);
-                    let rr = if vidro { 8.0 } else { 7.0 };
-                    let ponto = if vidro { 3.5 } else { 3.0 };
-                    if on {
-                        if inativa {
-                            circle(c, rr, t_g, true, 0.0);
-                        } else if vidro {
-                            circle(c, rr, t_b, true, 0.0);
-                        } else {
-                            let stops: &[(f32, Cor)] = if e {
-                                &[(0.0, rgb(23, 122, 228, 1.0)), (1.0, rgb(20, 109, 204, 1.0))]
-                            } else {
-                                &[(0.0, rgb(40, 145, 255, 1.0)), (1.0, rgb(1, 122, 255, 1.0))]
-                            };
-                            fill_grad_v_ellipse(c, rr, rr, stops);
-                        }
-                        circle(c, ponto, if e && inativa { rgb(60, 60, 63, 1.0) } else { rgb(255, 255, 255, 1.0) }, true, 0.0);
-                    } else if vidro {
-                        circle(c, rr, if e { col(1.0, 1.0, 1.0, 0.25) } else { col(0.0, 0.0, 0.0, 0.28) }, false, 1.2);
-                    } else if e {
-                        fill_grad_v_ellipse(c, rr, rr, &[(0.0, col(1.0, 1.0, 1.0, 46.0 / 255.0)), (1.0, col(1.0, 1.0, 1.0, 73.0 / 255.0))]);
-                        circle(c, rr, col(1.0, 1.0, 1.0, 0.16), false, 1.0);
-                    } else {
-                        circle(c, rr, rgb(255, 255, 255, 1.0), true, 0.0);
-                        circle(c, rr, rgb(187, 187, 187, 1.0), false, 1.2);
-                    }
+                    crate::controles::radio(c.x, c.y, on, inativa);
                 };
                 let c_r = rf(field_l, qy + 2.0, field_l + 16.0, qy + 18.0);
                 let on0 = sh.fav_modo == 0;
@@ -4457,7 +4232,7 @@ fn ajustes(p: RectF) {
                 // pop-up da pasta existente (desabilitado quando "criar nova pasta" esta escolhido)
                 let bp = rf(field_l, qy + 2.0, field_r, qy + 24.0);
                 let hab = on1 && !inativa;
-                fill(bp, if e { col(1.0, 1.0, 1.0, if hab { 0.12 } else { 0.06 }) } else { col(0.0, 0.0, 0.0, if hab { 0.06 } else { 0.035 }) }, 5.5);
+                crate::controles::popup(bp, hab);
                 let rot_p = if sh.fav_modo == 1 && !sh.fav_pasta.is_empty() { sh.fav_pasta.clone() } else { aj_txt("Favorites", "お気に入り") };
                 // pop-up de pasta: dentro do Safari o icone de pasta e o SF Symbol "folder" (pasta do WacOS);
                 // desabilitado fica cinza, como o controle
@@ -4468,12 +4243,8 @@ fn ajustes(p: RectF) {
                         icone_pasta(rf(bp.left + 8.0, bp_cy - 6.0, bp.left + 22.0, bp_cy + 6.5), if hab { 1.0 } else { 0.45 });
                     }
                 }
-                text(&rot_p, aj_fonte_texto(&rot_p, bp.right - bp.left - 56.0), rf(bp.left + 28.0, bp.top, bp.right - 28.0, bp.bottom), if hab { t_c } else { col(t_c.r, t_c.g, t_c.b, 0.45) });
-                let cc_p = if hab { t_c } else { col(t_c.r, t_c.g, t_c.b, 0.45) };
-                let cy_p = (bp.top + bp.bottom) / 2.0;
-                let mx_p = bp.right - 14.0;
-                comum::app2d::polyline(&[pt(mx_p - 3.6, cy_p - 1.7), pt(mx_p, cy_p - 1.7 - 2.4), pt(mx_p + 3.6, cy_p - 1.7)], cc_p, 1.3, false);
-                comum::app2d::polyline(&[pt(mx_p - 3.6, cy_p + 1.7), pt(mx_p, cy_p + 1.7 + 2.4), pt(mx_p + 3.6, cy_p + 1.7)], cc_p, 1.3, false);
+                let lim_p = if vidro { bp.right - 28.0 } else { bp.right - 3.0 - 16.0 - 5.0 };
+                text(&rot_p, aj_fonte_texto(&rot_p, lim_p - bp.left - 28.0), rf(bp.left + 28.0, bp.top, lim_p, bp.bottom), if hab { t_c } else { col(t_c.r, t_c.g, t_c.b, 0.45) });
                 hit(bp, Acao::Ajuste(1354));
             }
             // botoes: Cancelar e Criar Perfil (principal, azul de destaque)
