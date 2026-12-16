@@ -13,6 +13,6 @@ pub mod parts;
 pub mod text;
 pub mod theme;
 
-pub use canvas::Canvas;
+pub use canvas::{Canvas, Rgba};
 pub use parts::*;
-pub use theme::{Accent, ControlState, ControlTheme, Generation, Mode, Rgb};
+pub use theme::{Accent, ControlState, ControlTheme, Generation, Mode, Rgb, Style};

@@ -52,16 +52,93 @@ impl Accent {
     }
 }
 
+/// Drawing style of the parts. `Measured` is the original library look fitted
+/// against the reference capture (truth.png); `Wacos` follows the WacOS/Safari
+/// control specification (translucent Tahoe faces, full-height asset
+/// gradients, WacOS accent & text colors) and is what real windows use.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Style {
+    Measured,
+    Wacos,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct ControlTheme {
     pub generation: Generation,
     pub mode: Mode,
     pub accent: Accent,
+    pub style: Style,
 }
 
 impl ControlTheme {
     pub fn new(generation: Generation, mode: Mode, accent: Accent) -> Self {
-        ControlTheme { generation, mode, accent }
+        ControlTheme { generation, mode, accent, style: Style::Measured }
+    }
+    pub fn wacos(generation: Generation, mode: Mode, accent: Accent) -> Self {
+        ControlTheme { generation, mode, accent, style: Style::Wacos }
+    }
+    pub fn is_wacos(&self) -> bool {
+        self.style == Style::Wacos
+    }
+
+    /// WacOS text color (Safari's `texto_c`): dark (236,236,238), light (29,29,31).
+    pub fn wacos_fg(&self) -> Rgb {
+        if self.dark() { (236, 236, 238) } else { (29, 29, 31) }
+    }
+    /// WacOS secondary text color (Safari's `cinza_c`).
+    pub fn wacos_gray(&self) -> Rgb {
+        if self.dark() { (152, 152, 157) } else { (110, 110, 115) }
+    }
+    /// Flat accent fill used by Tahoe/Golden Gate (the WacOS accent itself).
+    pub fn wacos_flat(&self) -> Rgb {
+        self.accent.base()
+    }
+    /// Sequoia checkbox/radio "on" gradient (full-height vertical): asset
+    /// endpoints for the blue accent, HSL derivation for the others.
+    pub fn wacos_check_grad(&self) -> (Rgb, Rgb) {
+        if self.accent == Accent::Blue {
+            match self.generation {
+                Generation::Sequoia => {
+                    if self.dark() { ((23, 122, 228), (20, 109, 204)) } else { ((40, 145, 255), (1, 122, 255)) }
+                }
+                _ => {
+                    let b = if self.dark() { (0, 145, 255) } else { (0, 136, 255) };
+                    (b, b)
+                }
+            }
+        } else if self.generation == Generation::Sequoia {
+            self.derived_grad()
+        } else {
+            let b = self.accent.base();
+            (b, b)
+        }
+    }
+    /// Sequoia primary/default button and popup blue-segment gradient.
+    pub fn wacos_primary_grad(&self) -> (Rgb, Rgb) {
+        if self.accent == Accent::Blue {
+            match self.generation {
+                Generation::Sequoia => {
+                    if self.dark() { ((56, 94, 222), (50, 84, 195)) } else { ((79, 133, 251), (62, 112, 250)) }
+                }
+                _ => {
+                    let b = if self.dark() { (0, 145, 255) } else { (0, 136, 255) };
+                    (b, b)
+                }
+            }
+        } else if self.generation == Generation::Sequoia {
+            self.derived_grad()
+        } else {
+            let b = self.accent.base();
+            (b, b)
+        }
+    }
+    fn derived_grad(&self) -> (Rgb, Rgb) {
+        let base = self.accent.base();
+        if self.dark() {
+            (accent_shift(base, -0.008, -0.18), accent_shift(base, -0.061, -0.18))
+        } else {
+            (accent_shift(base, 0.078, 0.0), base)
+        }
     }
     pub fn dark(&self) -> bool {
         self.mode == Mode::Dark

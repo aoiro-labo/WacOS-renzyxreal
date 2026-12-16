@@ -2,25 +2,65 @@
 //! (extent [x,x+w) x [y,y+h) in pt), shadows are shape masks offset and
 //! gaussian-blurred, and the final image is area-average (box) downscaled.
 //! This mirrors the reference renderer so measured parameters transfer 1:1.
+//!
+//! The internal buffer is premultiplied RGBA so the same canvas can serve
+//! opaque verification scenes (`new`) and transparent control bitmaps for
+//! real windows (`new_transparent`). Opaque drawing stays bit-identical to
+//! the original RGB canvas.
 
 use super::theme::Rgb;
+
+/// Straight-alpha color (components 0..=255).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rgba {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+impl Rgba {
+    pub const fn new(r: u8, g: u8, b: u8, a: u8) -> Self {
+        Rgba { r, g, b, a }
+    }
+    pub const fn opaque(c: Rgb) -> Self {
+        Rgba { r: c.0, g: c.1, b: c.2, a: 255 }
+    }
+    pub fn from_f(r: f32, g: f32, b: f32, a: f32) -> Self {
+        Rgba {
+            r: (r.clamp(0.0, 1.0) * 255.0).round() as u8,
+            g: (g.clamp(0.0, 1.0) * 255.0).round() as u8,
+            b: (b.clamp(0.0, 1.0) * 255.0).round() as u8,
+            a: (a.clamp(0.0, 1.0) * 255.0).round() as u8,
+        }
+    }
+    pub fn with_alpha(self, a: u8) -> Self {
+        Rgba { a, ..self }
+    }
+}
 
 pub struct Canvas {
     pub w_pt: usize,
     pub h_pt: usize,
     pub ss: usize,
-    px: Vec<u8>, // RGB, (w_pt*ss) x (h_pt*ss)
+    px: Vec<u8>, // premultiplied RGBA, (w_pt*ss) x (h_pt*ss)
 }
 
 impl Canvas {
     pub fn new(w_pt: usize, h_pt: usize, ss: usize, bg: Rgb) -> Self {
-        let mut px = vec![0u8; w_pt * ss * h_pt * ss * 3];
-        for i in (0..px.len()).step_by(3) {
+        let mut px = vec![0u8; w_pt * ss * h_pt * ss * 4];
+        for i in (0..px.len()).step_by(4) {
             px[i] = bg.0;
             px[i + 1] = bg.1;
             px[i + 2] = bg.2;
+            px[i + 3] = 255;
         }
         Canvas { w_pt, h_pt, ss, px }
+    }
+    /// Fully transparent canvas (premultiplied RGBA output), used for real
+    /// window bitmaps that are alpha-blended by Direct2D.
+    pub fn new_transparent(w_pt: usize, h_pt: usize, ss: usize) -> Self {
+        Canvas { w_pt, h_pt, ss, px: vec![0u8; w_pt * ss * h_pt * ss * 4] }
     }
     pub fn width_px(&self) -> usize { self.w_pt * self.ss }
     pub fn height_px(&self) -> usize { self.h_pt * self.ss }
@@ -31,62 +71,88 @@ impl Canvas {
         let (x1, y1) = (((x + w) * ss) as i32, ((y + h) * ss) as i32);
         for py in y0.max(0)..y1.min(self.height_px() as i32) {
             for px_ in x0.max(0)..x1.min(self.width_px() as i32) {
-                let i = (py as usize * self.width_px() + px_ as usize) * 3;
+                let i = (py as usize * self.width_px() + px_ as usize) * 4;
                 self.px[i] = c.0;
                 self.px[i + 1] = c.1;
                 self.px[i + 2] = c.2;
+                self.px[i + 3] = 255;
+            }
+        }
+    }
+
+    /// Blend one straight-alpha color through a coverage value (0..=255)
+    /// into the premultiplied RGBA buffer. With an opaque destination and an
+    /// opaque color this is exactly `(src*a + dst*(255-a)) / 255`.
+    #[inline]
+    fn blend(&mut self, idx: usize, mask: u32, c: Rgba) {
+        let sa = (mask * c.a as u32 + 127) / 255;
+        if sa == 0 {
+            return;
+        }
+        let inv = 255 - sa;
+        let i = idx * 4;
+        let d = &mut self.px[i..i + 4];
+        let r = (c.r as u32 * sa + d[0] as u32 * inv) / 255;
+        let g = (c.g as u32 * sa + d[1] as u32 * inv) / 255;
+        let b = (c.b as u32 * sa + d[2] as u32 * inv) / 255;
+        let a = (sa * 255 + d[3] as u32 * inv) / 255;
+        d[0] = r as u8;
+        d[1] = g as u8;
+        d[2] = b as u8;
+        d[3] = a as u8;
+    }
+
+    /// Blend a straight-alpha `color` through an alpha mask (0..=255) placed at pixel offset.
+    pub fn paste_mask_rgba(&mut self, mask: &[u8], mw: usize, mh: usize, ox: i32, oy: i32, color: Rgba) {
+        let (w, h) = (self.width_px() as i32, self.height_px() as i32);
+        for my in 0..mh as i32 {
+            let py = oy + my;
+            if py < 0 || py >= h { continue; }
+            for mx in 0..mw as i32 {
+                let px_ = ox + mx;
+                if px_ < 0 || px_ >= w { continue; }
+                let a = mask[my as usize * mw + mx as usize] as u32;
+                if a == 0 { continue; }
+                let idx = py as usize * self.width_px() + px_ as usize;
+                self.blend(idx, a, color);
             }
         }
     }
 
     /// Blend `color` through an alpha mask (0..=255) placed at pixel offset.
     pub fn paste_mask(&mut self, mask: &[u8], mw: usize, mh: usize, ox: i32, oy: i32, color: Rgb) {
-        let (w, h) = (self.width_px() as i32, self.height_px() as i32);
-        for my in 0..mh as i32 {
-            let py = oy + my;
-            if py < 0 || py >= h { continue; }
-            for mx in 0..mw as i32 {
-                let px_ = ox + mx;
-                if px_ < 0 || px_ >= w { continue; }
-                let a = mask[my as usize * mw + mx as usize] as u32;
-                if a == 0 { continue; }
-                let i = (py as usize * self.width_px() + px_ as usize) * 3;
-                for (ch, src) in [(0, color.0), (1, color.1), (2, color.2)] {
-                    let dst = self.px[i + ch] as u32;
-                    self.px[i + ch] = ((src as u32 * a + dst * (255 - a)) / 255) as u8;
-                }
-            }
-        }
+        self.paste_mask_rgba(mask, mw, mh, ox, oy, Rgba::opaque(color));
     }
 
     /// Paste a vertical-gradient image through a mask. Gradient spans the
     /// mask height with t=(i+0.5)/h per row (reference renderer semantics).
-    pub fn paste_mask_grad(&mut self, mask: &[u8], mw: usize, mh: usize, ox: i32, oy: i32, top: Rgb, bottom: Rgb) {
+    pub fn paste_mask_grad_rgba(&mut self, mask: &[u8], mw: usize, mh: usize, ox: i32, oy: i32, top: Rgba, bottom: Rgba) {
         let (w, h) = (self.width_px() as i32, self.height_px() as i32);
         for my in 0..mh as i32 {
             let py = oy + my;
             if py < 0 || py >= h { continue; }
             let t = (my as f32 + 0.5) / mh as f32;
-            let col = (
-                (top.0 as f32 + (bottom.0 as f32 - top.0 as f32) * t).round() as u8,
-                (top.1 as f32 + (bottom.1 as f32 - top.1 as f32) * t).round() as u8,
-                (top.2 as f32 + (bottom.2 as f32 - top.2 as f32) * t).round() as u8,
-            );
+            let lerp = |a: u8, b: u8| -> u8 { (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8 };
+            let col = Rgba { r: lerp(top.r, bottom.r), g: lerp(top.g, bottom.g), b: lerp(top.b, bottom.b), a: lerp(top.a, bottom.a) };
             for mx in 0..mw as i32 {
                 let px_ = ox + mx;
                 if px_ < 0 || px_ >= w { continue; }
                 let a = mask[my as usize * mw + mx as usize] as u32;
                 if a == 0 { continue; }
-                let i = (py as usize * self.width_px() + px_ as usize) * 3;
-                for (ch, src) in [(0, col.0), (1, col.1), (2, col.2)] {
-                    let dst = self.px[i + ch] as u32;
-                    self.px[i + ch] = ((src as u32 * a + dst * (255 - a)) / 255) as u8;
-                }
+                let idx = py as usize * self.width_px() + px_ as usize;
+                self.blend(idx, a, col);
             }
         }
     }
 
+    /// Paste a vertical-gradient image (opaque endpoints) through a mask.
+    pub fn paste_mask_grad(&mut self, mask: &[u8], mw: usize, mh: usize, ox: i32, oy: i32, top: Rgb, bottom: Rgb) {
+        self.paste_mask_grad_rgba(mask, mw, mh, ox, oy, Rgba::opaque(top), Rgba::opaque(bottom));
+    }
+
     /// Area-average downscale to 1px/pt, returns RGB bytes w_pt x h_pt.
+    /// (For transparent canvases the channels are premultiplied; use
+    /// `downscale_premult_bgra` for alpha-blended output.)
     pub fn downscale(&self) -> Vec<u8> {
         let ss = self.ss;
         let mut out = vec![0u8; self.w_pt * self.h_pt * 3];
@@ -96,7 +162,7 @@ impl Canvas {
                 let mut acc = [0u32; 3];
                 for dy in 0..ss {
                     for dx in 0..ss {
-                        let i = ((y * ss + dy) * self.width_px() + x * ss + dx) * 3;
+                        let i = ((y * ss + dy) * self.width_px() + x * ss + dx) * 4;
                         acc[0] += self.px[i] as u32;
                         acc[1] += self.px[i + 1] as u32;
                         acc[2] += self.px[i + 2] as u32;
@@ -106,6 +172,34 @@ impl Canvas {
                 for ch in 0..3 {
                     out[o + ch] = ((acc[ch] + n / 2) / n) as u8;
                 }
+            }
+        }
+        out
+    }
+
+    /// Area-average downscale to BGRA premultiplied bytes (w_pt x h_pt x 4),
+    /// the layout expected by Direct2D bitmaps.
+    pub fn downscale_premult_bgra(&self) -> Vec<u8> {
+        let ss = self.ss;
+        let mut out = vec![0u8; self.w_pt * self.h_pt * 4];
+        let n = (ss * ss) as u32;
+        for y in 0..self.h_pt {
+            for x in 0..self.w_pt {
+                let mut acc = [0u32; 4];
+                for dy in 0..ss {
+                    for dx in 0..ss {
+                        let i = ((y * ss + dy) * self.width_px() + x * ss + dx) * 4;
+                        acc[0] += self.px[i] as u32;
+                        acc[1] += self.px[i + 1] as u32;
+                        acc[2] += self.px[i + 2] as u32;
+                        acc[3] += self.px[i + 3] as u32;
+                    }
+                }
+                let o = (y * self.w_pt + x) * 4;
+                out[o] = ((acc[2] + n / 2) / n) as u8;     // B
+                out[o + 1] = ((acc[1] + n / 2) / n) as u8; // G
+                out[o + 2] = ((acc[0] + n / 2) / n) as u8; // R
+                out[o + 3] = ((acc[3] + n / 2) / n) as u8; // A
             }
         }
         out
@@ -227,8 +321,14 @@ fn gaussian_blur(data: &mut Vec<u8>, w: usize, h: usize, sigma_px: f32) {
 }
 
 impl Canvas {
+    pub fn fill_mask_rgba(&mut self, m: &Mask, color: Rgba) {
+        self.paste_mask_rgba(&m.data, m.w, m.h, m.ox, m.oy, color);
+    }
     pub fn fill_mask(&mut self, m: &Mask, color: Rgb) {
         self.paste_mask(&m.data, m.w, m.h, m.ox, m.oy, color);
+    }
+    pub fn grad_mask_rgba(&mut self, m: &Mask, top: Rgba, bottom: Rgba) {
+        self.paste_mask_grad_rgba(&m.data, m.w, m.h, m.ox, m.oy, top, bottom);
     }
     pub fn grad_mask(&mut self, m: &Mask, top: Rgb, bottom: Rgb) {
         self.paste_mask_grad(&m.data, m.w, m.h, m.ox, m.oy, top, bottom);
@@ -274,11 +374,14 @@ impl Canvas {
     }
 
     /// Horizontal color band clipped to a rounded-rect extent (bezel edges).
-    pub fn band(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, yband: f32, hband: f32, color: Rgb) {
+    pub fn band_rgba(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, yband: f32, hband: f32, color: Rgba) {
         let m = mask_rounded(self.ss, x, y, w, h, r);
-        self.band_mask(&m, yband, hband, color);
+        self.band_mask_rgba(&m, yband, hband, color);
     }
-    pub fn band_mask(&mut self, m: &Mask, yband: f32, hband: f32, color: Rgb) {
+    pub fn band(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, yband: f32, hband: f32, color: Rgb) {
+        self.band_rgba(x, y, w, h, r, yband, hband, Rgba::opaque(color));
+    }
+    pub fn band_mask_rgba(&mut self, m: &Mask, yband: f32, hband: f32, color: Rgba) {
         let ss = self.ss as f32;
         let mut data = m.data.clone();
         let y0 = (yband * ss) as i32 - m.oy;
@@ -290,11 +393,52 @@ impl Canvas {
                 }
             }
         }
-        self.paste_mask(&data, m.w, m.h, m.ox, m.oy, color);
+        self.paste_mask_rgba(&data, m.w, m.h, m.ox, m.oy, color);
+    }
+    pub fn band_mask(&mut self, m: &Mask, yband: f32, hband: f32, color: Rgb) {
+        self.band_mask_rgba(m, yband, hband, Rgba::opaque(color));
+    }
+
+    /// Rounded-rect outline (ring at the outer boundary, width pt inward).
+    pub fn stroke_rounded_rgba(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, color: Rgba) {
+        if w <= 0.0 || h <= 0.0 || width <= 0.0 {
+            return;
+        }
+        let outer = mask_rounded(self.ss, x, y, w, h, r);
+        let inner = mask_rounded(self.ss, x + width, y + width, (w - 2.0 * width).max(0.0), (h - 2.0 * width).max(0.0), (r - width).max(0.01));
+        self.paste_ring_rgba(&outer, &inner, color);
+    }
+
+    /// Ellipse outline centered on (cx, cy) with the given radii: stroke
+    /// width is centered on the radius (inside + outside).
+    pub fn stroke_ellipse_rgba(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, width: f32, color: Rgba) {
+        let outer = mask_ellipse(self.ss, cx - rx - width / 2.0, cy - ry - width / 2.0, 2.0 * rx + width, 2.0 * ry + width);
+        let inner = mask_ellipse(self.ss, cx - rx + width / 2.0, cy - ry + width / 2.0, (2.0 * rx - width).max(0.0), (2.0 * ry - width).max(0.0));
+        self.paste_ring_rgba(&outer, &inner, color);
+    }
+
+    /// Fill `outer` minus `inner` (both masks in the same canvas coordinates).
+    pub fn paste_ring_rgba(&mut self, outer: &Mask, inner: &Mask, color: Rgba) {
+        let mut data = outer.data.clone();
+        for j in 0..outer.h {
+            for i in 0..outer.w {
+                if data[j * outer.w + i] == 0 {
+                    continue;
+                }
+                let ix = outer.ox + i as i32 - inner.ox;
+                let iy = outer.oy + j as i32 - inner.oy;
+                if ix >= 0 && iy >= 0 && (ix as usize) < inner.w && (iy as usize) < inner.h
+                    && inner.data[iy as usize * inner.w + ix as usize] > 0
+                {
+                    data[j * outer.w + i] = 0;
+                }
+            }
+        }
+        self.paste_mask_rgba(&data, outer.w, outer.h, outer.ox, outer.oy, color);
     }
 
     /// Polyline stroke with round caps/joins (glyphs).
-    pub fn stroke_polyline(&mut self, pts: &[(f32, f32)], width: f32, color: Rgb) {
+    pub fn stroke_polyline_rgba(&mut self, pts: &[(f32, f32)], width: f32, color: Rgba) {
         let ss = self.ss as f32;
         let rad = width / 2.0;
         let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
@@ -321,6 +465,11 @@ impl Canvas {
                 }
             }
         }
-        self.paste_mask(&data, pw, ph, (x0 * ss) as i32, (y0 * ss) as i32, color);
+        self.paste_mask_rgba(&data, pw, ph, (x0 * ss) as i32, (y0 * ss) as i32, color);
+    }
+
+    /// Polyline stroke with round caps/joins (opaque glyphs).
+    pub fn stroke_polyline(&mut self, pts: &[(f32, f32)], width: f32, color: Rgb) {
+        self.stroke_polyline_rgba(pts, width, Rgba::opaque(color));
     }
 }
