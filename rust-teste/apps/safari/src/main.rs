@@ -879,9 +879,10 @@ pub fn comando(c: u16) {
             // Ao fechar, o painel sai primeiro e os botões só voltam quando ele termina.
             let abrindo = !a().ajustes.barra_lateral;
             if abrindo {
-                // a troca dos botões ainda está terminando quando o painel já começa a entrar
+                // os dois começam juntos no clique: no instante em que o botão é solto o fade já
+                // está na metade, o painel já está entrando e a borda esquerda da página já saiu do canto
                 ui::animar("botoes", 170);
-                ui::animar_depois("lateral", 520, 50);
+                ui::animar("lateral", 520);
             } else {
                 // o painel ainda está saindo quando os botões já voltam ao lugar de origem
                 ui::animar("lateral", 520);
