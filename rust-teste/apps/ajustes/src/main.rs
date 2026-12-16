@@ -742,13 +742,16 @@ pub fn tile(c: &Ctx, r: RectF, glyph: u16, color: u32, symbol: &str, id: &str) {
         }
         let glyph_fmt = |w_: f32| if glyph < 0xE000 { &a().f.tile_text } else if w_ > 22.0 { &c.glyph } else { &c.glyph_small };
         if est == "transparente" {
-            tile_clear(c, r, glyph, symbol);
+            tile_clear(c, r, glyph, symbol, id);
             return;
         }
         if est == "escuro" || est == "tingido" {
             // Estilos Escuro e Tingido (capturas do macOS 26): no claro o Tingido é o quadradinho na cor de
             // destaque com o símbolo branco; no escuro tanto o Escuro quanto o Tingido usam o quadradinho grafite,
             // com o símbolo na cor da categoria (Escuro) ou na cor de destaque (Tingido).
+            if est == "tingido" && tinted_pack_ok() && draw_settings_icon(c, r, id, symbol, if c.dark { "tingido-escuro" } else { "tingido" }) {
+                return;
+            }
             let noite = est == "tingido" && c.dark;
             let ink = if est == "escuro" || noite {
                 if est == "escuro" && draw_settings_icon(c, r, id, symbol, "escuro") {
@@ -830,9 +833,17 @@ pub fn tile(c: &Ctx, r: RectF, glyph: u16, color: u32, symbol: &str, id: &str) {
         }
     }
 }
+/// O pacote Tingido renderizado pelo macOS usa o azul do sistema; com outro destaque o app tinge na hora
+/// pelo caminho procedural (vidro + símbolo na cor de destaque).
+fn tinted_pack_ok() -> bool {
+    !matches!(setting("destaque", "azul").as_str(), "roxo" | "rosa" | "vermelho" | "laranja" | "amarelo" | "verde" | "grafite" | "lavanda")
+}
 /// Tahoe, estilo Transparente (Clear), como nas capturas do macOS 26: quadradinho de vidro acinzentado com o
 /// símbolo branco em todas as categorias — cinza no claro (#A9A9AE → #7E7E84) e grafite no escuro (#3C3C3F → #242427)
-fn tile_clear(c: &Ctx, r: RectF, glyph: u16, symbol: &str) {
+fn tile_clear(c: &Ctx, r: RectF, glyph: u16, symbol: &str, id: &str) {
+    if draw_settings_icon(c, r, id, symbol, if c.dark { "transparente-escuro" } else { "transparente" }) {
+        return;
+    }
     let w_ = r.right - r.left;
     unsafe {
         let rad = w_ * 0.24;
