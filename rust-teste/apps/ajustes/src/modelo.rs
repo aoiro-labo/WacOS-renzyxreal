@@ -96,6 +96,8 @@ pub struct Row {
     pub no_line: bool,
     /// Slider/Popup no desenho do macOS 27 (Aparência)
     pub gg: bool,
+    /// Toggle grande (chave regular, ex.: Wi-Fi/Bluetooth no topo da página) em vez da chave mini das linhas
+    pub switch_large: bool,
     /// Popup do macOS 27: bolinha da opção (a < 0: degradê "automático")
     pub dot: Option<FDot>,
     pub draw: Option<FDraw>,
@@ -134,6 +136,7 @@ impl Default for Row {
             height_for_width: None,
             no_line: false,
             gg: false,
+            switch_large: false,
             dot: None,
             draw: None,
             click_at: None,

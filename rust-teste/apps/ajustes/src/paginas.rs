@@ -365,6 +365,7 @@ pub fn wifi() -> Page {
     t.icon = 0xE701;
     t.icon_color = C_BLUE;
     t.height = 64.0;
+    t.switch_large = true;
     let cur = sys::wifi_current();
     let mut top = g0(vec![t]);
     if !cur.is_empty() && st != 0 {
@@ -454,6 +455,7 @@ pub fn bluetooth() -> Page {
     let mut t = toggle("Bluetooth", || sys::radio_state(sys::RADIO_BT) == 1, |on| sys::set_radio(sys::RADIO_BT, on), "Conecte acessórios para ouvir música, digitar e jogar.");
     t.icon = 0xE702;
     t.icon_color = C_BLUE;
+    t.switch_large = true;
     let mut top = g0(vec![t]);
     if st == 1 {
         top.rows.push(note(&format!("{}{}{}", tr("Este computador está detectável como “"), name, tr("” enquanto os ajustes do Bluetooth estão abertos."))));

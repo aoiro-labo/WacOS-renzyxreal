@@ -1358,7 +1358,7 @@ fn row_height(r: &Row, w_: f32) -> f32 {
 /// com menu, valor ou link, usa a largura toda, logo abaixo do controle
 fn detail_box(r: &Row) -> (f32, f32) {
     match r.kind {
-        Kind::Toggle => (29.0, if a().tahoe { 50.0 } else { 40.0 }),
+        Kind::Toggle => (29.0, if a().tahoe || r.switch_large { 50.0 } else { 40.0 }),
         Kind::Button => (29.0, button_rect(&r.button, 0.0, 0.0).right - button_rect(&r.button, 0.0, 0.0).left + 10.0),
         _ => (35.0, 0.0),
     }
@@ -1391,7 +1391,7 @@ fn ctl_tema(dark: bool) -> comum::controls::ControlTheme {
     };
     comum::controls::ControlTheme::wacos(ger, if dark { Mode::Dark } else { Mode::Light }, comum::controls::d2d::acento_sistema())
 }
-fn draw_toggle(c: &Ctx, r: RectF, on: bool, t: f32, enabled: bool) {
+fn draw_toggle(c: &Ctx, r: RectF, on: bool, t: f32, enabled: bool, grande: bool) {
     let dark = a().dark;
     unsafe {
         if leo() {
@@ -1407,14 +1407,20 @@ fn draw_toggle(c: &Ctx, r: RectF, on: bool, t: f32, enabled: bool) {
             }
             return;
         }
-        // Tahoe/Golden Gate e Sequoia: chave da biblioteca comum de controles (36×16 ou 38×21), com a
-        // animação de mola do Ajustes (posição do pino + transição de cor do trilho)
+        // Tahoe/Golden Gate e Sequoia: chave da biblioteca comum de controles, com a animação de mola do
+        // Ajustes (posição do pino + transição de cor do trilho). No Sequoia há dois tamanhos: a chave
+        // regular (38×22, cabeçalhos como Wi-Fi/Bluetooth) e a mini (26×15, linhas comuns); Tahoe/Golden
+        // Gate usam 36×16 nos dois casos.
         let tema = ctl_tema(dark);
-        let (tw, th) = comum::controls::d2d::switch_size(&tema);
+        let (tw, th) = if grande { comum::controls::d2d::switch_size(&tema) } else { comum::controls::d2d::switch_size_mini(&tema) };
         let (x, y) = (r.right - 10.0 - tw, (r.top + r.bottom) / 2.0 - th / 2.0);
         let pos = if on { t } else { 1.0 - t };
         let estado = if enabled { comum::controls::ControlState::Normal } else { comum::controls::ControlState::Disabled };
-        comum::controls::d2d::switch_pos(&c.rt, &tema, x, y, on, pos, estado);
+        if grande {
+            comum::controls::d2d::switch_pos(&c.rt, &tema, x, y, on, pos, estado);
+        } else {
+            comum::controls::d2d::switch_mini_pos(&c.rt, &tema, x, y, on, pos, estado);
+        }
     }
 }
 fn draw_up_down(c: &Ctx, cx: f32, cy: f32, cl: Cor) {
@@ -1681,9 +1687,10 @@ fn draw_row(c: &Ctx, r: &Row, rr_: RectF, gi: usize, ri: usize) {
                         }
                     }
                 }
-                draw_toggle(c, rr_, on, t, r.enabled);
+                draw_toggle(c, rr_, on, t, r.enabled, r.switch_large);
                 a().hits.push(hit(H::Toggle, rr_, gi_, ri_));
-                right -= 50.0; // 36/38 do switch + 12/14 de respiro
+                // 38 (regular) / 36 (Tahoe/Golden) + 12 de respiro, ou 26 (mini Sequoia) + 14
+                right -= if a().tahoe || r.switch_large { 50.0 } else { 40.0 };
             }
             Kind::Popup => {
                 let v = r.value.as_ref().map(|f| f()).unwrap_or_else(|| {
