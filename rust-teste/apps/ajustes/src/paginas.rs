@@ -383,7 +383,7 @@ pub fn wifi() -> Page {
         return p;
     }
     // como no macOS 26: ícone, título com a explicação embaixo e a chave à direita
-    let mut t = toggle("Wi\u{2011}Fi", || sys::radio_state(sys::RADIO_WIFI) == 1, |on| sys::set_radio(sys::RADIO_WIFI, on), "Configure o Wi\u{2011}Fi para conectar este computador à internet sem fio. Ligue o Wi\u{2011}Fi e escolha uma rede.");
+    let mut t = toggle("Wi\u{2011}Fi", || sys::radio_state(sys::RADIO_WIFI) == 1, |on| sys::set_radio(sys::RADIO_WIFI, on), "Configure o Wi\u{2011}Fi para conectar este Mac à internet sem fio. Ligue o Wi\u{2011}Fi e escolha uma rede.");
     t.icon = 0xE701;
     t.icon_color = C_BLUE;
     t.height = 64.0;
@@ -478,7 +478,7 @@ pub fn bluetooth() -> Page {
     t.icon_color = C_BLUE;
     let mut top = g0(vec![t]);
     if st == 1 {
-        top.rows.push(note(&format!("{}{}{}", tr("Este computador está detectável como “"), name, tr("” enquanto os ajustes do Bluetooth estão abertos."))));
+        top.rows.push(note(&format!("{}{}{}", tr("Este Mac está detectável como “"), name, tr("” enquanto os ajustes do Bluetooth estão abertos."))));
     }
     p.groups.push(top);
     if st == 0 {
@@ -1064,7 +1064,7 @@ fn general_page(personal: bool) -> Page {
             }
             let ww = c.note_center.GetWordWrapping();
             let _ = comum::cjk::quebrar(&c.note_center, DWRITE_WORD_WRAPPING_WRAP);
-            text(c, "Gerencie a configuração geral e as preferências do computador, como atualizações de software, idioma, compartilhamento e mais.", rf(rr.left + 30.0, rr.top + 106.0, rr.right - 30.0, rr.top + 146.0), &c.note_center, c.text2);
+            text(c, "Gerencie a configuração geral e as preferências do Mac, como atualizações de software, idioma, compartilhamento e mais.", rf(rr.left + 30.0, rr.top + 106.0, rr.right - 30.0, rr.top + 146.0), &c.note_center, c.text2);
             let _ = comum::cjk::quebrar(&c.note_center, ww);
         });
         p.groups.push(g0(vec![Row { hero_custom: true, ..hero }]));
