@@ -1220,6 +1220,15 @@ fn show_page() {
     };
     let mut p = b();
     p.title = t;
+    // o cartão de destaque do topo da página (primeiro grupo, primeira linha, com ícone e descrição — como
+    // Wi-Fi, Bluetooth e o "Switch Control" do macOS) usa a chave regular (grande); as linhas comuns, a mini
+    if let Some(g) = p.groups.first_mut() {
+        if let Some(r) = g.rows.first_mut() {
+            if r.kind == Kind::Toggle && r.icon != 0 && !r.detail.is_empty() {
+                r.switch_large = true;
+            }
+        }
+    }
     a().page = Rc::new(p);
 }
 fn select_side(i: usize) {

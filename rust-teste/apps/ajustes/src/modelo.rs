@@ -96,7 +96,9 @@ pub struct Row {
     pub no_line: bool,
     /// Slider/Popup no desenho do macOS 27 (Aparência)
     pub gg: bool,
-    /// Toggle grande (chave regular, ex.: Wi-Fi/Bluetooth no topo da página) em vez da chave mini das linhas
+    /// Toggle grande (chave regular) em vez da chave mini das linhas. Marcado automaticamente pelo `show_page`
+    /// quando a linha é o cartão de destaque do topo (primeiro grupo, primeira linha, com ícone e descrição);
+    /// também pode ser ligado à mão em páginas que precisem da chave grande fora desse formato.
     pub switch_large: bool,
     /// Popup do macOS 27: bolinha da opção (a < 0: degradê "automático")
     pub dot: Option<FDot>,
