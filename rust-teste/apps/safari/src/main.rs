@@ -870,7 +870,7 @@ pub fn comando(c: u16) {
         }
         BUSCAR_PROX | BUSCAR_ANT => buscar_de_novo(c == BUSCAR_ANT, false),
         LATERAL => {
-            // mola de ~0,4 s (igual à gravação de referência): deixa o painel assentar sem corte seco
+            // mola criticamente amortecida de ~0,4 s: o painel assenta sem corte seco e sem quicar
             ui::animar("lateral", 520);
             a().ajustes.barra_lateral = !a().ajustes.barra_lateral;
             dados::salvar_ajustes(&a().ajustes);

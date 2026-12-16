@@ -63,18 +63,24 @@ pub fn animar(nome: &'static str, dur: u32) {
         comum::windows::Win32::UI::WindowsAndMessaging::SetTimer(a().hwnd, 5, 15, None);
     }
 }
-/// 0..1 com desaceleração (a curva "ease out" do macOS); 1 quando parada
-/// a mola (como a do SwiftUI: resposta ~0,4 s, amortecimento 0,72): passa um pouco do ponto e assenta; 1 parada
+/// 0..1 com desaceleração (a curva "ease out" do macOS); 1 quando parada.
+/// Mola criticamente amortecida (sem passar do ponto / sem quicar): a resposta acompanha a duração
+/// para chegar suave perto de 1 no fim (a barra lateral usa ~0,4 s, como antes, mas sem bounce).
 pub fn anim(nome: &str) -> f32 {
     let Some(x) = ANIM.get().iter().find(|x| x.0 == nome) else { return 1.0 };
     let t = crate::tick().wrapping_sub(x.1) as f32 / 1000.0;
-    if t * 1000.0 >= x.2 as f32 {
+    let dur = x.2.max(1) as f32 / 1000.0;
+    if t >= dur {
         return 1.0;
     }
-    mola(t, 0.40, 0.72)
+    mola(t, dur * 0.785, 1.0)
 }
 fn mola(t: f32, resposta: f32, amort: f32) -> f32 {
     let w0 = 2.0 * std::f32::consts::PI / resposta;
+    if amort >= 1.0 {
+        let e = (-w0 * t).exp();
+        return 1.0 - e * (1.0 + w0 * t);
+    }
     let wd = w0 * (1.0 - amort * amort).sqrt();
     let e = (-amort * w0 * t).exp();
     1.0 - e * ((wd * t).cos() + (amort * w0 / wd) * (wd * t).sin())
