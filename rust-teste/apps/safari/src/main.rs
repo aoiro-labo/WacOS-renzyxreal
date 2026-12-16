@@ -428,97 +428,60 @@ pub fn ir_para(texto: &str) {
     invalidar();
 }
 
-static ESCUDO: comum::Global<Option<HWND>> = comum::Global::new(None);
-static ESCUDO_VISIVEL: comum::Global<bool> = comum::Global::new(false);
-/// janela-filha invisível sobre a área da barra (Tahoe): a página viva do WebView2 cobre y=0 até embaixo,
-/// então sem este escudo os cliques na barra de ferramentas caem no WebView2 e os botões não respondem
-unsafe extern "system" fn escudo_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
-    match m {
-        WM_ERASEBKGND => LRESULT(1),
-        WM_PAINT => {
-            let mut ps = PAINTSTRUCT::default();
-            let _ = BeginPaint(h, &mut ps);
-            let _ = EndPaint(h, &ps);
-            LRESULT(0)
-        }
-        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
-        WM_MOUSEMOVE => {
-            let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 };
-            let _ = TrackMouseEvent(&mut tme);
-            let p = GetParent(h).unwrap_or_default();
-            if !p.0.is_null() {
-                let _ = SendMessageW(p, m, w_, l);
+static ESCUDO_ATIVO: comum::Global<bool> = comum::Global::new(false);
+static ESCUDO_RECT: comum::Global<(i32, i32, i32, i32)> = comum::Global::new((0, 0, 0, 0));
+static ESCUDO_HOOK: comum::Global<isize> = comum::Global::new(0);
+/// Gancho de mouse de baixo nível (WH_MOUSE_LL): no Tahoe a página viva do WebView2 cobre y=0 até embaixo e
+/// engolia os cliques na barra de ferramentas. Em vez de pôr uma janela em cima do WebView2 (que tapava o vidro da
+/// barra), o gancho intercepta o mouse só na faixa de cima da janela ativa e reenvia para a janela principal.
+unsafe extern "system" fn escudo_hook(code: i32, w_: WPARAM, l: LPARAM) -> LRESULT {
+    if code >= 0 && *ESCUDO_ATIVO.get() && l.0 != 0 {
+        let info = &*(l.0 as *const MSLLHOOKSTRUCT);
+        let msg = w_.0 as u32;
+        let relevante = matches!(
+            msg,
+            WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_RBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_MBUTTONDBLCLK | WM_MOUSEWHEEL | WM_MOUSEHWHEEL
+        );
+        if relevante {
+            let h = a().hwnd;
+            let (l0, t0, r0, b0) = *ESCUDO_RECT.get();
+            let p = info.pt;
+            // só com a janela do Safari na frente e sem captura de mouse (arrasto de aba etc. já vai direto para ela)
+            if GetForegroundWindow() == h && GetCapture() != h && p.x >= l0 && p.x < r0 && p.y >= t0 && p.y < b0 {
+                let mut c = p;
+                let _ = ScreenToClient(h, &mut c);
+                let (wp, lp) = if msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL {
+                    let delta = ((info.mouseData >> 16) as i16) as isize;
+                    (WPARAM(((delta as usize) & 0xffff) << 16), LPARAM(((p.y as isize & 0xffff) << 16) | (p.x as isize & 0xffff)))
+                } else {
+                    (w_, LPARAM(((c.y as isize & 0xffff) << 16) | (c.x as isize & 0xffff)))
+                };
+                let _ = PostMessageW(h, msg, wp, lp);
+                return LRESULT(1);
             }
-            LRESULT(0)
         }
-        0x02A3 => {
-            // WM_MOUSELEAVE: o cursor saiu do escudo para a página
-            let p = GetParent(h).unwrap_or_default();
-            if !p.0.is_null() {
-                let _ = SendMessageW(p, 0x02A3, WPARAM(0), LPARAM(0));
-            }
-            LRESULT(0)
-        }
-        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_RBUTTONDBLCLK | WM_MBUTTONDOWN | WM_MBUTTONUP | WM_MBUTTONDBLCLK | WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
-            let p = GetParent(h).unwrap_or_default();
-            if !p.0.is_null() {
-                let _ = SendMessageW(p, m, w_, l);
-            }
-            LRESULT(0)
-        }
-        _ => DefWindowProcW(h, m, w_, l),
     }
+    CallNextHookEx(None, code, w_, l)
 }
-fn escudo() -> Option<HWND> {
-    if let Some(h) = *ESCUDO.get() {
-        return Some(h);
-    }
-    unsafe {
-        let inst: HINSTANCE = GetModuleHandleW(None).ok()?.into();
-        let cls = wz("SafariEscudo");
-        let _ = RegisterClassExW(&WNDCLASSEXW {
-            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
-            style: CS_DBLCLKS,
-            lpfnWndProc: Some(escudo_proc),
-            hInstance: inst,
-            lpszClassName: pc(&cls),
-            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-            ..Default::default()
-        });
-        let h = CreateWindowExW(WINDOW_EX_STYLE(0), pc(&cls), pc(&wz("")), WS_CHILD, 0, 0, 0, 0, a().hwnd, None, inst, None).ok()?;
-        *ESCUDO.get() = Some(h);
-        Some(h)
-    }
-}
-/// Posiciona o escudo de entrada sobre a faixa de cima (barra/abas/favoritos/busca/loja) quando a página viva
-/// está visível no Tahoe; nos demais temas ou sem página o WebView2 não cobre a barra.
+/// Ativa o gancho na faixa de cima (barra/abas/favoritos/busca/loja) quando a página viva está visível no Tahoe;
+/// nos demais temas ou sem página o WebView2 não cobre a barra.
 fn atualizar_escudo(l: &ui::Layout, s_: f32, web_visivel: bool) {
     unsafe {
-        if a().ajustes_janela || app2d::modo_foto() {
-            if *ESCUDO_VISIVEL.get() {
-                if let Some(h) = *ESCUDO.get() {
-                    let _ = SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_HIDEWINDOW);
-                }
-                *ESCUDO_VISIVEL.get() = false;
-            }
-            return;
-        }
-        let mostrar = web_visivel && a().tema == Tema::Tahoe && l.pagina.top > 0.5;
+        let mostrar = !a().ajustes_janela && !app2d::modo_foto() && web_visivel && a().tema == Tema::Tahoe && l.pagina.top > 0.5;
         if !mostrar {
-            if *ESCUDO_VISIVEL.get() {
-                if let Some(h) = *ESCUDO.get() {
-                    let _ = SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_HIDEWINDOW);
-                }
-                *ESCUDO_VISIVEL.get() = false;
-            }
+            *ESCUDO_ATIVO.get() = false;
             return;
         }
-        let Some(h) = escudo() else { return };
+        if *ESCUDO_HOOK.get() == 0 {
+            let h = SetWindowsHookExW(WH_MOUSE_LL, Some(escudo_hook), None, 0).unwrap_or_default();
+            *ESCUDO_HOOK.get() = h.0 as isize;
+        }
+        let mut pt = POINT { x: 0, y: 0 };
+        let _ = ClientToScreen(a().hwnd, &mut pt);
         let wpx = (l.w * s_).round() as i32;
         let hpx = (l.pagina.top * s_).round().max(1.0) as i32;
-        // HWND_TOP entre as janelas-filhas: fica acima dos WebViews mesmo quando um controlador acabou de ser criado
-        let _ = SetWindowPos(h, HWND_TOP, 0, 0, wpx, hpx, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-        *ESCUDO_VISIVEL.get() = true;
+        *ESCUDO_RECT.get() = (pt.x, pt.y, pt.x + wpx, pt.y + hpx);
+        *ESCUDO_ATIVO.get() = true;
     }
 }
 /// o retângulo da página (DIP) e as bordas da janela-filha do WebView2
