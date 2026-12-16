@@ -95,9 +95,9 @@ fn run(action: Action) -> io::Result<()> {
         Values::new()
     };
     let question = match action {
-        Action::Reset => "Restaurar as preferências padrão da mesa?",
-        Action::Undo => "Reverter última alteração",
-        _ => "Substituir as preferências da mesa pelo backup selecionado?",
+        Action::Reset => "Restaurar as configurações padrão de Mesa e Dock?",
+        Action::Undo => "Desfazer a última alteração?",
+        _ => "Substituir as configurações de Mesa e Dock pelo backup selecionado?",
     };
     if app2d::message_box(&tr(question), "WacOS", MB_OKCANCEL | MB_ICONQUESTION | MB_DEFBUTTON2) != IDOK {
         return Ok(());
@@ -120,19 +120,19 @@ fn run(action: Action) -> io::Result<()> {
 
 pub fn group() -> crate::modelo::Group {
     let mut rows = Vec::new();
-    for (label, action) in [
-        ("Exportar…", Action::Export),
-        ("Importar…", Action::Import),
-        ("Restaurar padrões…", Action::Reset),
-        ("Reverter última alteração", Action::Undo),
+    for (label, action, botao) in [
+        ("Backup das configurações", Action::Export, "Exportar…"),
+        ("Restaurar do backup", Action::Import, "Importar…"),
+        ("Redefinir todas as configurações", Action::Reset, "Restaurar padrões…"),
+        ("Desfazer a última alteração", Action::Undo, "Reverter"),
     ] {
-        rows.push(button("Preferências da mesa", label, move || {
+        rows.push(button(label, botao, move || {
             if run(action).is_err() {
                 app2d::message_box(&tr("Não foi possível ler ou gravar o backup. Confira o arquivo e as permissões."), "WacOS", MB_OK | MB_ICONERROR);
             }
         }, ""));
     }
-    g(rows, "Preferências da mesa", "Inclui a aparência e o comportamento do Dock, da mesa e da barra de menus. Não inclui contas, senhas, arquivos ou atalhos.")
+    g(rows, "Mesa e Dock", "Inclui a aparência e o comportamento do Dock, da mesa e da barra de menus. Não inclui contas, senhas, arquivos ou atalhos.")
 }
 
 #[test]
