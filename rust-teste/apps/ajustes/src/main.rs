@@ -776,7 +776,7 @@ pub fn tile(c: &Ctx, r: RectF, glyph: u16, color: u32, symbol: &str, id: &str) {
                 glass_rim(c, r, w_ * 0.24, 1.0);
                 col(1.0, 1.0, 1.0, 1.0)
             };
-            let m = w_ * 0.19;
+            let m = w_ * 0.16; // símbolo com ~68% do quadradinho (medido nas capturas do macOS)
             c.br.SetColor(&ink);
             let pen = if est == "escuro" && symbol == "apple.intelligence" {
                 intelligence_gradient(c, r).and_then(|g| g.cast().ok()).unwrap_or_else(|| brush(c))
@@ -815,7 +815,7 @@ pub fn tile(c: &Ctx, r: RectF, glyph: u16, color: u32, symbol: &str, id: &str) {
         }
         if !symbol.is_empty() {
             // SF Symbol branco, ~62% do quadradinho
-            let m = w_ * 0.19;
+            let m = w_ * 0.16; // símbolo com ~68% do quadradinho (medido nas capturas do macOS)
             c.br.SetColor(&col(1.0, 1.0, 1.0, 1.0));
             if simbolo::draw(&c.rt, symbol, rf(r.left + m, r.top + m, r.right - m, r.bottom - m), &brush(c)) {
                 return;
@@ -844,7 +844,7 @@ fn tile_clear(c: &Ctx, r: RectF, glyph: u16, symbol: &str) {
         }
         glass_rim(c, r, rad, 0.8);
         let ink = col(1.0, 1.0, 1.0, 1.0);
-        let m = w_ * 0.19;
+        let m = w_ * 0.16; // símbolo com ~68% do quadradinho (medido nas capturas do macOS)
         if !symbol.is_empty() {
             c.br.SetColor(&ink);
             if simbolo::draw(&c.rt, symbol, rf(r.left + m, r.top + m, r.right - m, r.bottom - m), &brush(c)) {
