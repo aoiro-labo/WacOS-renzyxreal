@@ -140,6 +140,34 @@ impl ControlTheme {
             (accent_shift(base, 0.078, 0.0), base)
         }
     }
+    /// Sequoia switch "on" gradient (reversed relative to check/radio).
+    pub fn wacos_switch_grad(&self) -> (Rgb, Rgb) {
+        if self.accent == Accent::Blue && self.generation == Generation::Sequoia {
+            if self.dark() { ((20, 109, 204), (23, 123, 229)) } else { ((0, 122, 255), (40, 145, 255)) }
+        } else if self.generation == Generation::Sequoia {
+            let (t, b) = self.derived_grad();
+            (b, t)
+        } else {
+            let b = self.wacos_flat();
+            (b, b)
+        }
+    }
+    /// Flat fill of slider/progress in the WacOS style.
+    pub fn wacos_fill(&self) -> Rgb {
+        if self.accent == Accent::Blue && self.generation == Generation::Sequoia {
+            if self.dark() { (23, 123, 229) } else { (10, 130, 255) }
+        } else if self.generation == Generation::Sequoia {
+            self.derived_grad().0
+        } else {
+            self.wacos_flat()
+        }
+    }
+    /// Palette used by text-bearing parts (segmented) in the WacOS style.
+    pub fn wacos_palette(&self) -> Palette {
+        let (c0, c1) = self.wacos_primary_grad();
+        let (s0, s1) = self.wacos_switch_grad();
+        Palette { blue_grad: (c0, c1), switch_grad: (s0, s1), fill: self.wacos_fill(), fg: self.wacos_fg(), glyph: (255, 255, 255) }
+    }
     pub fn dark(&self) -> bool {
         self.mode == Mode::Dark
     }

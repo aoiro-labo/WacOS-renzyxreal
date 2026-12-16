@@ -489,6 +489,8 @@ fn foto_target() {
             st.br = st.foto_br.clone();
             st.foto_rt = Some(frt);
             st.foto_bmp = Some(bmp);
+            // bitmaps de controles são presos ao render target: um alvo novo pode reusar o mesmo endereço
+            crate::controls::d2d::limpar_cache();
         }
     }
 }
@@ -535,6 +537,7 @@ pub fn end_paint() {
         let eh_janela = st.foto_rt.is_none();
         if let Err(e) = res {
             if e.code() == D2DERR_RECREATE_TARGET && eh_janela {
+                crate::controls::d2d::limpar_cache();
                 st.hbr = None;
                 st.hrt = None;
                 st.rt = None;

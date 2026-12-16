@@ -191,6 +191,58 @@ pub fn radio(c: &mut Canvas, x: f32, y: f32, checked: bool, theme: &ControlTheme
 }
 
 pub fn switch(c: &mut Canvas, x: f32, y: f32, on: bool, theme: &ControlTheme) {
+    switch_state(c, x, y, on, ControlState::Normal, theme);
+}
+
+/// Dimensions of the switch in the WacOS style: 38×21 (Sequoia) or 36×16 (Tahoe/Golden Gate).
+pub fn switch_size(theme: &ControlTheme) -> (f32, f32) {
+    if theme.generation == Generation::Sequoia { (38.0, 21.0) } else { (36.0, 16.0) }
+}
+
+pub fn switch_state(c: &mut Canvas, x: f32, y: f32, on: bool, state: ControlState, theme: &ControlTheme) {
+    if theme.style == Style::Wacos {
+        let e = theme.dark();
+        let seq = theme.generation == Generation::Sequoia;
+        let (w, h, knob_d) = if seq { (38.0, 21.0, 20.0) } else { (36.0, 16.0, 13.0) };
+        let r = if seq { 11.0 } else { h / 2.0 };
+        let desab = state == ControlState::Disabled;
+        let m = mask_rounded(c.ss, x, y, w, h, r);
+        if on && !desab {
+            if seq {
+                let (top, bot) = theme.wacos_switch_grad();
+                c.grad_mask_rgba(&m, Rgba::opaque(top), Rgba::opaque(bot));
+            } else {
+                c.fill_mask_rgba(&m, Rgba::opaque(theme.wacos_flat()));
+            }
+        } else if desab {
+            let g = if e { gray(92) } else { gray(205) };
+            c.fill_mask_rgba(&m, Rgba::opaque(g));
+        } else if e {
+            c.grad_mask(&m, gray(74), gray(79));
+        } else {
+            c.grad_mask(&m, gray(207), gray(211));
+        }
+        if e && seq && on && !desab {
+            // inner rim: left/right/bottom 1px, white alpha ~40, no top edge
+            let inner = mask_rounded(c.ss, x + 1.0, y, w - 2.0, h - 1.0, (r - 1.0).max(1.0));
+            c.paste_ring_rgba(&m, &inner, Rgba::new(255, 255, 255, 40));
+        }
+        let kx = if on { x + w - knob_d - 1.0 } else { x + 1.0 };
+        let ky = if seq { y } else { y + (h - knob_d) / 2.0 };
+        let km = mask_ellipse(c.ss, kx, ky, knob_d, knob_d);
+        if seq {
+            c.shadow(&km, if e { 115 } else { 105 }, 0.0, 1.1, 0.5, (0, 0, 0), None);
+        }
+        let kc = if desab {
+            if e { gray(150) } else { gray(248) }
+        } else if e {
+            gray(205)
+        } else {
+            gray(255)
+        };
+        c.fill_mask_rgba(&km, Rgba::opaque(kc));
+        return;
+    }
     let dark = theme.dark();
     let pal = theme.palette();
     let (w, h, knob_d) = match theme.generation {
@@ -235,6 +287,25 @@ pub fn switch(c: &mut Canvas, x: f32, y: f32, on: bool, theme: &ControlTheme) {
 /// Slider with track extent x..x+w at y (track height 4 Sequoia / 6 GG),
 /// value 0..=1; knob circle diameter 20, center on track center.
 pub fn slider(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32, theme: &ControlTheme) {
+    if theme.style == Style::Wacos {
+        let e = theme.dark();
+        let seq = theme.generation == Generation::Sequoia;
+        let th = if seq { 4.0 } else { 6.0 };
+        let v = value.clamp(0.0, 1.0);
+        let track = if e { gray(77) } else { gray(225) };
+        c.fill_mask_rgba(&mask_rounded(c.ss, x, y, w, th, th / 2.0), Rgba::opaque(track));
+        let fill_w = w * v;
+        let fill = if seq { theme.wacos_fill() } else { theme.wacos_flat() };
+        c.fill_mask_rgba(&mask_rounded(c.ss, x, y, fill_w, th, th / 2.0), Rgba::opaque(fill));
+        let knob_d = 20.0;
+        let cx = x + fill_w;
+        let kx = cx - knob_d / 2.0;
+        let ky = y + th / 2.0 - knob_d / 2.0;
+        let km = mask_ellipse(c.ss, kx, ky, knob_d, knob_d);
+        c.shadow(&km, if e { 115 } else { 100 }, 0.0, 1.1, 0.5, (0, 0, 0), None);
+        c.fill_mask_rgba(&km, Rgba::opaque(if e { gray(156) } else { gray(255) }));
+        return;
+    }
     let dark = theme.dark();
     let pal = theme.palette();
     let th = if theme.generation == Generation::GoldenGate { 6.0 } else { 4.0 };
@@ -251,6 +322,16 @@ pub fn slider(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32, theme: &Contro
 }
 
 pub fn progress(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32, theme: &ControlTheme) {
+    if theme.style == Style::Wacos {
+        let e = theme.dark();
+        let seq = theme.generation == Generation::Sequoia;
+        let h = if theme.generation == Generation::GoldenGate { 10.0 } else { 6.0 };
+        let track = if e { gray(77) } else { gray(225) };
+        c.fill_mask_rgba(&mask_rounded(c.ss, x, y, w, h, h / 2.0), Rgba::opaque(track));
+        let fill = if seq { theme.wacos_fill() } else { theme.wacos_flat() };
+        c.fill_mask_rgba(&mask_rounded(c.ss, x, y, w * value.clamp(0.0, 1.0), h, h / 2.0), Rgba::opaque(fill));
+        return;
+    }
     let dark = theme.dark();
     let pal = theme.palette();
     let h = if theme.generation == Generation::GoldenGate { 10.0 } else { 6.0 };
@@ -606,7 +687,7 @@ fn chevrons(c: &mut Canvas, cx: f32, cy: f32, fill: Rgb) {
 
 pub fn segmented(c: &mut Canvas, x: f32, y: f32, labels: &[&str], selected: usize, theme: &ControlTheme) {
     let dark = theme.dark();
-    let pal = theme.palette();
+    let pal = if theme.style == Style::Wacos { theme.wacos_palette() } else { theme.palette() };
     let seg_w = 70.0;
     let w = seg_w * labels.len() as f32;
     let (track_h, pill_h) = if theme.generation == Generation::Sequoia { (23.0, 21.0) } else { (28.0, 26.0) };

@@ -9,6 +9,7 @@
 //! endpoints directly.
 
 pub mod canvas;
+pub mod d2d;
 pub mod parts;
 pub mod text;
 pub mod theme;

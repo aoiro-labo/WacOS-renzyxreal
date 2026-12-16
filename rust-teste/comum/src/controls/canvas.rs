@@ -43,6 +43,9 @@ pub struct Canvas {
     pub w_pt: usize,
     pub h_pt: usize,
     pub ss: usize,
+    /// Downscale block size: output pixels per pt = `ss / grupo`. `grupo == ss`
+    /// gives 1 px/pt; `ss = 6, grupo = 4` gives 1.5 px/pt for 150% DPI.
+    pub grupo: usize,
     px: Vec<u8>, // premultiplied RGBA, (w_pt*ss) x (h_pt*ss)
 }
 
@@ -55,12 +58,19 @@ impl Canvas {
             px[i + 2] = bg.2;
             px[i + 3] = 255;
         }
-        Canvas { w_pt, h_pt, ss, px }
+        Canvas { w_pt, h_pt, ss, grupo: ss, px }
     }
     /// Fully transparent canvas (premultiplied RGBA output), used for real
     /// window bitmaps that are alpha-blended by Direct2D.
     pub fn new_transparent(w_pt: usize, h_pt: usize, ss: usize) -> Self {
-        Canvas { w_pt, h_pt, ss, px: vec![0u8; w_pt * ss * h_pt * ss * 4] }
+        Canvas { w_pt, h_pt, ss, grupo: ss, px: vec![0u8; w_pt * ss * h_pt * ss * 4] }
+    }
+    /// Transparent canvas whose output resolution is `ss / grupo` px per pt
+    /// (`ss` must be a multiple of `grupo`), for DPI-aware window bitmaps.
+    pub fn new_transparent_escala(w_pt: usize, h_pt: usize, ss: usize, grupo: usize) -> Self {
+        let grupo = grupo.clamp(1, ss.max(1));
+        assert!(ss % grupo == 0, "ss deve ser múltiplo de grupo");
+        Canvas { w_pt, h_pt, ss, grupo, px: vec![0u8; w_pt * ss * h_pt * ss * 4] }
     }
     pub fn width_px(&self) -> usize { self.w_pt * self.ss }
     pub fn height_px(&self) -> usize { self.h_pt * self.ss }
@@ -177,25 +187,40 @@ impl Canvas {
         out
     }
 
-    /// Area-average downscale to BGRA premultiplied bytes (w_pt x h_pt x 4),
-    /// the layout expected by Direct2D bitmaps.
+    /// Width in pixels of `downscale_premult_bgra` output.
+    pub fn pixels_w(&self) -> usize {
+        self.w_pt * self.ss / self.grupo
+    }
+    /// Height in pixels of `downscale_premult_bgra` output.
+    pub fn pixels_h(&self) -> usize {
+        self.h_pt * self.ss / self.grupo
+    }
+
+    /// Area-average downscale to BGRA premultiplied bytes, the layout expected
+    /// by Direct2D bitmaps. Output size is `pixels_w()` x `pixels_h()`:
+    /// `w_pt x h_pt` for the 1 px/pt constructors, or `w_pt*ss/grupo` for
+    /// `new_transparent_escala`.
     pub fn downscale_premult_bgra(&self) -> Vec<u8> {
         let ss = self.ss;
-        let mut out = vec![0u8; self.w_pt * self.h_pt * 4];
-        let n = (ss * ss) as u32;
-        for y in 0..self.h_pt {
-            for x in 0..self.w_pt {
+        let g = self.grupo.min(ss).max(1);
+        let (ow, oh) = (self.pixels_w(), self.pixels_h());
+        let mut out = vec![0u8; ow * oh * 4];
+        let n = (g * g) as u32;
+        for y in 0..oh {
+            for x in 0..ow {
                 let mut acc = [0u32; 4];
-                for dy in 0..ss {
-                    for dx in 0..ss {
-                        let i = ((y * ss + dy) * self.width_px() + x * ss + dx) * 4;
+                for dy in 0..g {
+                    let sy = y * g + dy;
+                    for dx in 0..g {
+                        let sx = x * g + dx;
+                        let i = (sy * self.width_px() + sx) * 4;
                         acc[0] += self.px[i] as u32;
                         acc[1] += self.px[i + 1] as u32;
                         acc[2] += self.px[i + 2] as u32;
                         acc[3] += self.px[i + 3] as u32;
                     }
                 }
-                let o = (y * self.w_pt + x) * 4;
+                let o = (y * ow + x) * 4;
                 out[o] = ((acc[2] + n / 2) / n) as u8;     // B
                 out[o + 1] = ((acc[1] + n / 2) / n) as u8; // G
                 out[o + 2] = ((acc[0] + n / 2) / n) as u8; // R
