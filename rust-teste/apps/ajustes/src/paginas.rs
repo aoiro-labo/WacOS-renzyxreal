@@ -204,14 +204,15 @@ pub fn hero_info(glyph: u16, color: u32, title_pt: &str, txt_pt: &str) -> Row {
     let sym = symbol_for(title_pt);
     Row {
         kind: Kind::Custom,
-        height: 64.0,
+        height: 72.0,
         hero_custom: true,
         draw: Some(Rc::new(move |c: &Ctx, rr: RectF| unsafe {
-            let cy = (rr.top + rr.bottom) / 2.0;
-            tile(c, rf(rr.left + 12.0, cy - 15.0, rr.left + 42.0, cy + 15.0), glyph, color, &sym, "");
-            text(c, &title, rf(rr.left + 52.0, rr.top + 9.0, rr.right - 12.0, rr.top + 27.0), &c.bold, c.text);
+            // medidas do macOS: bloco de 26 pt a 10 da esquerda e 19 do topo, texto a 48 da esquerda,
+            // título em negrito (glifo em 20..30) e descrição de 11 pt a partir de ~36
+            tile(c, rf(rr.left + 10.0, rr.top + 19.0, rr.left + 36.0, rr.top + 45.0), glyph, color, &sym, "");
+            text(c, &title, rf(rr.left + 48.0, rr.top + 17.0, rr.right - 10.0, rr.top + 33.0), &c.bold, c.text);
             let _ = c.note.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-            text(c, &txt, rf(rr.left + 52.0, rr.top + 27.0, rr.right - 12.0, rr.bottom - 5.0), &c.note, c.text2);
+            text(c, &txt, rf(rr.left + 47.5, rr.top + 35.5, rr.right - 10.0, rr.bottom - 5.0), &c.note, c.text2);
             let _ = c.note.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         })),
         ..Default::default()
@@ -386,7 +387,6 @@ pub fn wifi() -> Page {
     let mut t = toggle("Wi\u{2011}Fi", || sys::radio_state(sys::RADIO_WIFI) == 1, |on| sys::set_radio(sys::RADIO_WIFI, on), "Para conectar o Mac à internet, configure o Wi-Fi. Ligue o Wi-Fi e escolha uma rede para conectar.");
     t.icon = 0xE701;
     t.icon_color = C_BLUE;
-    t.height = 64.0;
     let cur = sys::wifi_current();
     let mut top = g0(vec![t]);
     if !cur.is_empty() && st != 0 {

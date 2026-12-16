@@ -1062,8 +1062,8 @@ fn create_formats() -> Fonts {
         small: format(&ui, 11.0, body, l, true),
         bold: format(&ui, 13.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, l, false),
         title: format(&disp, 15.0, DWRITE_FONT_WEIGHT_BOLD, l, false),
-        hero_title: format(&disp, 21.0, DWRITE_FONT_WEIGHT_BOLD, c, false),
-        hero_desc: format(&ui, 12.0, DWRITE_FONT_WEIGHT_NORMAL, c, true),
+        hero_title: format(&disp, 22.0, DWRITE_FONT_WEIGHT_BOLD, c, false),
+        hero_desc: format(&ui, 13.0, DWRITE_FONT_WEIGHT_NORMAL, c, true),
         glyph: format(&icons, 14.0, DWRITE_FONT_WEIGHT_NORMAL, c, false),
         glyph_small: format(&icons, 11.5, DWRITE_FONT_WEIGHT_NORMAL, c, false),
         center: format(&ui, 13.0, body, c, false),
@@ -1418,7 +1418,8 @@ fn row_height(r: &Row, w_: f32) -> f32 {
     }
     if !r.detail.is_empty() {
         let (topo, reserva) = detail_box(r);
-        let tw = w_ - 20.0 - if r.icon != 0 { 32.0 } else { 0.0 } - reserva;
+        let ic_w = if r.icon != 0 { if r.kind == Kind::Toggle && !r.detail.is_empty() { 38.0 } else { 32.0 } } else { 0.0 };
+        let tw = w_ - 20.0 - ic_w - reserva;
         h = h.max(topo + text_height(&r.detail, &a().f.small, tw) + 12.0);
     }
     h
@@ -1429,7 +1430,7 @@ fn row_height(r: &Row, w_: f32) -> f32 {
 /// com menu, valor ou link, usa a largura toda, logo abaixo do controle
 fn detail_box(r: &Row) -> (f32, f32) {
     match r.kind {
-        Kind::Toggle => (29.0, if a().tahoe || r.switch_large { 50.0 } else { 40.0 }),
+        Kind::Toggle => (if r.icon != 0 { 35.0 } else { 29.0 }, if a().tahoe || r.switch_large { 50.0 } else { 40.0 }),
         Kind::Button => (29.0, button_rect(&r.button, 0.0, 0.0).right - button_rect(&r.button, 0.0, 0.0).left + 10.0),
         _ => (35.0, 0.0),
     }
@@ -1714,8 +1715,10 @@ fn draw_row(c: &Ctx, r: &Row, rr_: RectF, gi: usize, ri: usize) {
         a().hits.push(hit(H::Custom, rr_, gi_, ri_));
         return;
     }
+    // linha de cartão com ícone e descrição (Wi-Fi/Bluetooth…): ícone de 26 pt no canto superior esquerdo,
+    // título em negrito na altura 17..33 e descrição a partir de 35 — mesmas medidas do macOS
+    let hero_icone = r.icon != 0 && r.kind == Kind::Toggle && !r.detail.is_empty();
     if r.icon != 0 {
-        let cy = if r.detail.is_empty() { (rr_.top + rr_.bottom) / 2.0 } else { rr_.top + 21.0 };
         let sym = symbol_for(&r.label);
         let id = match r.label.as_str() {
             "VPN" => "vpn",
@@ -1723,13 +1726,20 @@ fn draw_row(c: &Ctx, r: &Row, rr_: RectF, gi: usize, ri: usize) {
             "Time Machine" => "sym-clock.arrow.trianglehead.counterclockwise.rotate.90",
             _ => "",
         };
-        tile(c, rf(x, cy - 11.0, x + 22.0, cy + 11.0), r.icon, r.icon_color, &sym, id);
-        x += 32.0;
+        if hero_icone {
+            tile(c, rf(x, rr_.top + 19.0, x + 26.0, rr_.top + 45.0), r.icon, r.icon_color, &sym, id);
+            x += 38.0;
+        } else {
+            let cy = if r.detail.is_empty() { (rr_.top + rr_.bottom) / 2.0 } else { rr_.top + 21.0 };
+            tile(c, rf(x, cy - 11.0, x + 22.0, cy + 11.0), r.icon, r.icon_color, &sym, id);
+            x += 32.0;
+        }
     }
     // área à direita (controle), para o rótulo não passar por cima
     let mut right = rr_.right - 10.0;
     let cy = (rr_.top + rr_.bottom) / 2.0;
     let body = a().f.body.clone();
+    let bold_f = a().f.bold.clone();
     let dark = a().dark;
     unsafe {
         match r.kind {
@@ -1849,7 +1859,11 @@ fn draw_row(c: &Ctx, r: &Row, rr_: RectF, gi: usize, ri: usize) {
             let bottom = if r.kind == Kind::Slider && r.has_def { rr_.top + a().m.row_h } else { rr_.bottom };
             text(c, &r.label, rf(x, rr_.top, right.max(x + 40.0), bottom), &body, tx);
         } else {
-            text(c, &r.label, rf(x, rr_.top + 10.0, right.max(x + 40.0), rr_.top + 28.0), &body, tx);
+            if hero_icone {
+                text(c, &r.label, rf(x, rr_.top + 17.0, right.max(x + 40.0), rr_.top + 33.0), &bold_f, tx);
+            } else {
+                text(c, &r.label, rf(x, rr_.top + 10.0, right.max(x + 40.0), rr_.top + 28.0), &body, tx);
+            }
             let small = a().f.small.clone();
             let (topo, reserva) = detail_box(r);
             let dr = rr_.right - 10.0 - reserva;
@@ -2670,12 +2684,14 @@ fn render_pagina(rt: &ID2D1RenderTarget) {
         // cartão de destaque da categoria (Tahoe/Golden Gate): ícone, título grande e descrição centralizados
         let hero = if tahoe { page.hero.as_ref() } else { None };
         if let Some(h) = hero {
+            // medidas do cartão grande do macOS (General): bloco de 52 pt a 30 do topo, título de 22 pt com o
+            // glifo a ~13,5 do bloco e descrição de 13 pt a ~7,5 do título, margem de 32 nas laterais e 19 embaixo
             let cx = (x0 + x1) / 2.0;
-            let desc_w = (wd - 72.0).max(160.0);
+            let desc_w = (wd - 64.0).max(160.0);
             let hero_desc = a().f.hero_desc.clone();
-            let dh = text_height(&h.texto, &hero_desc, desc_w).max(16.0);
-            let (ih, pad_top, pad_bot, title_h) = (46.0, 18.0, 18.0, 28.0);
-            let ch = pad_top + ih + 8.0 + title_h + 2.0 + dh + pad_bot;
+            let dh = text_height(&h.texto, &hero_desc, desc_w).max(18.0);
+            let (ih, pad_top, pad_bot, title_h, gap_ic) = (52.0, 30.0, 19.0, 30.0, 6.0);
+            let ch = pad_top + ih + gap_ic + title_h + 1.5 + dh + pad_bot;
             let card = rf(x0, y, x1, y + ch);
             if card.bottom > clip_top - 10.0 && card.top < sh + 10.0 {
                 if golden() {
@@ -2688,11 +2704,11 @@ fn render_pagina(rt: &ID2D1RenderTarget) {
                 let ic = rf(cx - ih / 2.0, y + pad_top, cx + ih / 2.0, y + pad_top + ih);
                 tile(&cc, ic, h.glyph, h.color, &h.symbol, "");
                 // título grande
-                let ty = y + pad_top + ih + 8.0;
+                let ty = y + pad_top + ih + gap_ic;
                 text(&cc, &page.title, rf(x0 + 16.0, ty, x1 - 16.0, ty + title_h), &a().f.hero_title, pal.text);
                 // descrição centralizada, com quebra
                 let _ = hero_desc.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
-                text(&cc, &h.texto, rf(cx - desc_w / 2.0, ty + title_h + 2.0, cx + desc_w / 2.0, ty + title_h + 2.0 + dh + 2.0), &hero_desc, pal.text2);
+                text(&cc, &h.texto, rf(cx - desc_w / 2.0, ty + title_h + 1.5, cx + desc_w / 2.0, ty + title_h + 1.5 + dh + 2.0), &hero_desc, pal.text2);
                 let _ = hero_desc.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
             }
             y += ch + 16.0;
