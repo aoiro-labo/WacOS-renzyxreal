@@ -834,6 +834,10 @@ impl Shadow {
     pub fn set_radius(&mut self, dip: f32) {
         self.radius_dip = dip;
     }
+    /// refaz o bitmap no proximo update (tema claro/escuro mudou: o peso da sombra depende disso)
+    pub fn refresh(&mut self) {
+        self.last_size = SIZE::default();
+    }
     unsafe fn rebuild(&mut self, w: i32, h: i32, win: RECT, scale: f32) {
         if !self.dib.is_invalid() {
             let _ = DeleteObject(self.dib);

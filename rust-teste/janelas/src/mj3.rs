@@ -485,6 +485,10 @@ pub fn apply_colors(i: &mut Info) {
     if cap == CLR_INVALID {
         i.dark = dark();
         cap = if i.dark { rgb(0x2D, 0x2D, 0x2F) } else { rgb(0xE9, 0xE9, 0xEA) };
+    } else if unified_bar(i.owner) != 0 {
+        // app do WacOS de barra unificada (desenha a própria barra no tema do sistema): o claro/escuro dos botões
+        // do Mac segue o tema na hora; a cor amostrada da barra é só para a moldura e confirma no próximo desenho
+        i.dark = dark();
     } else {
         i.dark = luma_escura(cap);
     }
@@ -565,6 +569,10 @@ pub fn use_color(i: &mut Info, c: u32) {
     i.cap = c;
     apply_colors(i);
     paint(i);
+    // a moldura dos cantos acompanha a cor nova da barra no mesmo quadro (sem esperar os 250 ms da leitura)
+    i.cor_canto_at = 0;
+    i.corner_key = [0; 10];
+    update_shadow(i);
 }
 /// direto da imagem da própria janela (quem desenha com GDI); quem desenha pela placa de vídeo devolve preto
 pub fn sample_own_dc(i: &mut Info) -> bool {

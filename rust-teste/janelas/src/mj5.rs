@@ -104,6 +104,45 @@ static MSG_SETTINGS: AtomicU32 = AtomicU32::new(0);
 static MSG_PISCOU: AtomicU32 = AtomicU32::new(0);
 static MSG_SHOW: AtomicU32 = AtomicU32::new(0);
 static MSG_MOVE: AtomicU32 = AtomicU32::new(0);
+static MSG_TEMA: AtomicU32 = AtomicU32::new(0);
+/// O tema mudou (claro/escuro do Windows, cor de destaque ou estilo do WacOS): relê o escuro/paleta agora e invalida
+/// as cores lidas da tela. A barra (botões do Mac), a cor lembrada e a moldura dos cantos trocam no mesmo quadro do
+/// app, sem esperar o relógio lento (1,5 s ativa / 4 s inativa) nem a leitura da cor a cada 250 ms.
+unsafe fn tema_mudou(i: &mut Info, wacos: bool) {
+    let dk = dark_f(true);
+    if wacos {
+        semaforo::ler(true);
+        tema_tahoe_f(true); // ajustes.txt: líquido/golden/leopard + paleta dos semáforos
+    }
+    // a cor lida do app e a dos cantos são do tema antigo: força ler de novo
+    i.need_color = true;
+    i.last_read = 0;
+    i.color_freeze_until = 0;
+    i.cor_canto_at = 0;
+    i.corner_key = [0; 10];
+    if i.custom {
+        // barra própria: o app repinta a barra; as cores lembradas de ativa/inativa eram do tema antigo
+        i.cores_ok = [false; 2];
+        i.dark = dk;
+        if !i.overlay.0.is_null() {
+            i.fast_until = tick().wrapping_add(1500);
+            SetTimer(i.overlay, 1, RELE_COR_MS, None);
+        }
+        paint(i);
+        update_shadow(i);
+        return;
+    }
+    if i.tool {
+        i.dark = dk;
+    }
+    apply_colors(i);
+    paint(i);
+    if !i.overlay.0.is_null() {
+        i.fast_until = tick().wrapping_add(1500);
+        SetTimer(i.overlay, 1, 16, None);
+    }
+    update_shadow(i);
+}
 pub unsafe extern "system" fn owner_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM, _id: usize, rf_: usize) -> LRESULT {
     // pânico aqui não pode derrubar o programa onde a DLL está (vira o valor neutro)
     crate::guarda(LRESULT(0), || {
@@ -126,16 +165,19 @@ pub unsafe extern "system" fn owner_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM,
         }
         let msg_settings = reg_static("ShellAjustesMudaram", &MSG_SETTINGS); // tema trocado (Leopard, Tahoe…): redesenha já
         if m == msg_settings && msg_settings != 0 {
-            semaforo::ler(true);
-            tema_tahoe_f(true);
-            apply_colors(i);
+            tema_mudou(i, true);
             if !i.custom {
                 let c2: u32 = if leopard::on() { 3 } else { 2 };
                 let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(33), &c2 as *const _ as *const _, 4);
             }
             // o tema pode ter mudado a altura da barra (Leopard: 22): refaz a moldura e reposiciona a faixa
             let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-            paint(i);
+            update_shadow(i);
+        }
+        let msg_tema = reg_static("WacOSTemaMudou", &MSG_TEMA); // comum::tema::avisar(): estilo do WacOS trocado
+        if m == msg_tema && msg_tema != 0 {
+            tema_mudou(i, true);
+            return DefSubclassProc(h, m, w_, l); // o app também pode tratar
         }
         let msg_piscou = reg_static("ShellJanelaPiscou", &MSG_PISCOU);
         if m == msg_piscou && msg_piscou != 0 {
@@ -555,11 +597,12 @@ pub unsafe extern "system" fn owner_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM,
                 }
                 DefSubclassProc(h, m, w_, l)
             }
-            WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED if i.custom && !i.overlay.0.is_null() => {
-                // o app trocou de tema (claro/escuro, cor de destaque): relê a cor da barra a cada 33 ms por 1,5 s em vez
-                // de esperar a volta lenta do relógio (1,5 s ativa, 4 s inativa)
-                i.fast_until = tick().wrapping_add(1500);
-                SetTimer(i.overlay, 1, RELE_COR_MS, None);
+            m if m == WM_THEMECHANGED
+                || m == WM_DWMCOLORIZATIONCOLORCHANGED
+                || (m == WM_SETTINGCHANGE && l.0 != 0 && PCWSTR(l.0 as *const u16).to_string().unwrap_or_default().eq_ignore_ascii_case("ImmersiveColorSet")) =>
+            {
+                // o app trocou de tema (claro/escuro, cor de destaque): relê a cor da barra e a dos cantos agora
+                tema_mudou(i, false);
                 DefSubclassProc(h, m, w_, l)
             }
             WM_SETTEXT => {
@@ -580,14 +623,6 @@ pub unsafe extern "system" fn owner_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM,
                 let r = DefSubclassProc(h, m, w_, l);
                 place_overlay(i);
                 r
-            }
-            WM_SETTINGCHANGE => {
-                if l.0 != 0 && PCWSTR(l.0 as *const u16).to_string().unwrap_or_default().eq_ignore_ascii_case("ImmersiveColorSet") {
-                    dark_f(true);
-                    apply_colors(i);
-                    paint(i);
-                }
-                DefSubclassProc(h, m, w_, l)
             }
             WM_GETMINMAXINFO => {
                 // sem WS_MAXIMIZEBOX/WS_SYSMENU o Windows maximiza sobre o monitor inteiro: maximizado = área de trabalho

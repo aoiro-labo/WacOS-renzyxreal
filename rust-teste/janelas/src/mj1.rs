@@ -2214,8 +2214,10 @@ pub fn update_corners(i: &mut Info, vis: RECT) {
     // da barra e a tela nem é lida
     let nc_pinta = !i.custom && pinta_barra_na_faixa(h);
     // cada GetPixel da tela espera o compositor (~5 ms): a cor dos cantos é lida no máximo 4 vezes por segundo
+    // (logo depois de trocar o tema, a cada 50 ms, para acompanhar a cor nova sem esperar o relógio lento)
     let agora = tick() | 1;
-    let le = i.cor_canto_at == 0 || agora.wrapping_sub(i.cor_canto_at) >= 250;
+    let cada = if (agora.wrapping_sub(i.fast_until) as i32) < 0 { 50 } else { 250 };
+    let le = i.cor_canto_at == 0 || agora.wrapping_sub(i.cor_canto_at) >= cada;
     if le {
         i.cor_canto_at = agora;
     }
@@ -2237,18 +2239,18 @@ pub fn update_corners(i: &mut Info, vis: RECT) {
             let c = cap_color(i);
             i.bottom = [c, c];
         }
-        // em cima, cada canto com a cor dele quando é o app que desenha ali (barra unificada dos apps do WacOS)
+        // em cima, cada canto com a cor dele quando é o app que desenha ali (barra unificada dos apps do WacOS).
+        // A barra unificada é de uma cor só (a cor lida do app, cap_color): usa ela direto, sem GetPixel na tela
+        // (cada GetPixel espera o compositor e atrasava a cor dos cantos ao trocar o tema)
         if le {
+            let unif = unified_bar(h) != 0;
+            let topo = cap_color(i);
             for k in 0..2 {
-                i.topc[k] = CLR_INVALID;
-                if unified_bar(h) == 0 {
+                if unif {
+                    i.topc[k] = topo;
                     continue;
                 }
-                let p = POINT { x: if k == 1 { vis.right - 4 } else { vis.left + 3 }, y: vis.top + s + 2 };
-                let at = WindowFromPoint(p);
-                if !at.0.is_null() && GetAncestor(at, GA_ROOT) == h {
-                    i.topc[k] = GetPixel(screen, p.x, p.y).0;
-                }
+                i.topc[k] = CLR_INVALID;
             }
         }
         if !screen.is_invalid() {
@@ -2429,8 +2431,10 @@ pub fn update_shadow(i: &mut Info) {
     if unsafe { GetWindowRgnBox(i.owner, &mut bx) } != GDI_REGION_TYPE(0) {
         vis = RECT { left: wr.left + bx.left, top: wr.top + bx.top, right: wr.left + bx.right, bottom: wr.top + bx.bottom };
     }
-    i.shadow.update(i.active, Some(vis));
+    // a moldura dos cantos primeiro: a cor dela muda junto com a barra do app; a sombra (que refaz um bitmap maior
+    // quando o tema claro/escuro muda) vem depois e nao atrasa os cantos
     update_corners(i, vis);
+    i.shadow.update(i.active, Some(vis));
 }
 
 /// diagnóstico: conta ao Shell (shell.log, linhas "barra:") uma mudança da barra nesta janela. Só em mudanças de estado

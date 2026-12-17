@@ -53,6 +53,8 @@ pub struct Estado {
     shadow: Option<crate::tahoe::Shadow>,
     gfx_falhou: bool,
     glass: bool,
+    /// (escuro, reduzir_transparencia) com que o vidro da Composicao foi configurado
+    gfx_estilo: Option<(bool, bool)>,
     luz_hover: i32,
     luz_press: i32,
     pub bar: f32,
@@ -88,6 +90,7 @@ static S: Global<Estado> = Global::new(Estado {
     shadow: None,
     gfx_falhou: false,
     glass: false,
+    gfx_estilo: None,
     luz_hover: -1,
     luz_press: -1,
     bar: 0.0,
@@ -625,7 +628,9 @@ pub fn begin_paint() -> bool {
                         st.gfx = Some(g);
                         crate::tahoe::frame(w, true);
                         let reduce = crate::ajustes::setting("reduzir_transparencia", "0") == "1";
-                        crate::tahoe::size_estilo(w, dark(), reduce, false);
+                        let dk = dark();
+                        crate::tahoe::size_estilo(w, dk, reduce, false);
+                        st.gfx_estilo = Some((dk, reduce));
                         let sh = crate::tahoe::Shadow::create(w);
                         st.shadow = Some(sh);
                         if let Some(sh) = st.shadow.as_mut() {
@@ -635,6 +640,20 @@ pub fn begin_paint() -> bool {
                         }
                     }
                     None => st.gfx_falhou = true,
+                }
+            }
+            if st.gfx.is_some() {
+                // tema claro/escuro (ou reduzir transparencia) trocado com a janela aberta: o veu do vidro da
+                // Composicao acompanha ja no proximo quadro (antes ficava o do tema em que a janela abriu)
+                let w = st.wnd;
+                let dk = dark();
+                let reduce = crate::ajustes::setting("reduzir_transparencia", "0") == "1";
+                if st.gfx_estilo != Some((dk, reduce)) {
+                    crate::tahoe::size_estilo(w, dk, reduce, false);
+                    if let Some(sh) = st.shadow.as_mut() {
+                        sh.refresh();
+                    }
+                    st.gfx_estilo = Some((dk, reduce));
                 }
             }
             if let Some(g) = st.gfx.as_ref() {
