@@ -6,6 +6,14 @@ use super::*;
 use comum::windows::core::Interface;
 
 pub(super) const CONTEUDO_Y: f32 = 224.0;
+static CARD_CLARO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+fn tema_atual() -> comum::tema::Tema {
+    comum::tema::atual()
+}
+fn pop_azul() -> bool {
+    matches!(tema_atual(), comum::tema::Tema::Tahoe | comum::tema::Tema::GoldenGate)
+}
 const SB: f32 = 270.0;
 const CARD_R: f32 = 16.0;
 const PIF: f32 = std::f32::consts::PI;
@@ -109,15 +117,24 @@ unsafe fn botao_vidro_liquido(r: RectF, escuro: bool) {
 }
 
 fn glass_card(r: RectF) {
+    // dia: vidro azul translucido (guias Ventura/Sequoia/Tahoe/Golden Gate davam ~rgb(56,130,200));
+    // noite: painel escuro azul-acinzentado (refs noturnas ~rgb(34,40,50))
+    let claro = CARD_CLARO.load(std::sync::atomic::Ordering::Relaxed);
     unsafe {
-        let top = w_(0.20);
-        let bot = w_(0.12);
+        let (top, bot, gloss, borda) = if claro {
+            (col(0.02, 0.37, 0.72, 0.42), col(0.02, 0.32, 0.68, 0.38), 0.09, 0.16)
+        } else {
+            (col(0.145, 0.180, 0.240, 0.62), col(0.095, 0.125, 0.185, 0.56), 0.055, 0.12)
+        };
         if let Some(lg) = linear(rt(), &[(0.0, top), (1.0, bot)], pt(r.left, r.top), pt(r.left, r.bottom)) {
             rt().FillRoundedRectangle(&rr(r, CARD_R, CARD_R), &lg);
         } else {
-            fill(r, w_(0.15), CARD_R);
+            fill(r, top, CARD_R);
         }
-        stroke_rect(rf(r.left + 0.25, r.top + 0.25, r.right - 0.25, r.bottom - 0.25), w_(0.20), CARD_R - 0.25, 0.6);
+        if let Some(gl) = linear(rt(), &[(0.0, col(1.0, 1.0, 1.0, gloss)), (1.0, col(1.0, 1.0, 1.0, 0.0))], pt(r.left, r.top), pt(r.left, r.top + 46.0)) {
+            rt().FillRoundedRectangle(&rr(r, CARD_R, CARD_R), &gl);
+        }
+        stroke_rect(rf(r.left + 0.25, r.top + 0.25, r.right - 0.25, r.bottom - 0.25), w_(borda), CARD_R - 0.25, 0.6);
     }
 }
 
@@ -1166,7 +1183,8 @@ fn sidebar_card(i: usize, r: RectF, dark: bool, text_c: Cor, gray: Cor, photo: &
         fill(r, if dark { rgb(255, 255, 255, 0.08) } else { rgb(0, 0, 0, 0.05) }, rad);
     }
     if i as i32 == a().sel {
-        stroke_rect(rf(r.left + 1.0, r.top + 1.0, r.right - 1.0, r.bottom - 1.0), accent(), rad - 1.0, 2.0);
+        let sc = if tema_atual() == comum::tema::Tema::GoldenGate { rgb(255, 255, 255, 0.88) } else { accent() };
+        stroke_rect(rf(r.left + 1.0, r.top + 1.0, r.right - 1.0, r.bottom - 1.0), sc, rad - 1.0, 2.0);
     }
     let tc = if p.wx.ok { white } else { text_c };
     let td = if p.wx.ok { dim } else { gray };
@@ -1341,6 +1359,62 @@ fn card_diario(r: RectF, wy: &Wx, now: f64) {
 }
 
 #[allow(dead_code)]
+/// Golden Gate: cartao "Condições" (substitui a faixa por hora nesse tema)
+fn card_condicoes(r: RectF, wy: &Wx, now: f64) {
+    glass_card(r);
+    card_title(r, "clock", &tr("Condições"));
+    let sub = cf!(tr("Temperatura (°C)"),);
+    text(&sub, tf("metric"), rf(r.left + 30.0, r.top + 24.0, r.right - 76.0, r.top + 40.0), w_(0.68));
+    // pilulas de tipo de tempo no canto (como no guia do Golden Gate)
+    let px = r.right - 68.0;
+    fill(rf(px, r.top + 9.0, px + 54.0, r.top + 27.0), w_(0.16), 9.0);
+    unsafe {
+        weather_glyph(wy.code, wy.day, px + 11.0, r.top + 18.0, 15.0);
+    }
+    let pill_sel = px + 18.0;
+    circle(pt(pill_sel + 9.0, r.top + 18.0), 8.5, w_(0.22), true, 0.0);
+    let _ = pill_sel;
+    // hora atual e proximas 5 horas
+    let start = wy.hours.iter().rposition(|h| h.t <= now).unwrap_or(0);
+    let n = 6usize;
+    let x0 = r.left + 14.0;
+    let x1 = r.right - 14.0;
+    let cw = (x1 - x0) / n as f32;
+    for k in 0..n {
+        let cx = x0 + cw * (k as f32 + 0.5);
+        if let Some(h) = wy.hours.get(start + k) {
+            let lab = if k == 0 { tr("Agora") } else { hour_of(h.t, wy.off) };
+            text(&lab, tf("metric_sb"), rf(cx - cw * 0.5, r.top + 46.0, cx + cw * 0.5, r.top + 62.0), w_(0.94));
+            unsafe {
+                weather_glyph(h.code, h.day, cx, r.top + 78.0, 24.0);
+            }
+            text(&graus(h.temp), tf("hourv"), rf(cx - cw * 0.5, r.top + 96.0, cx + cw * 0.5, r.top + 118.0), rgb(255, 255, 255, 1.0));
+        }
+    }
+    hit(41, 0, r);
+}
+
+/// Golden Gate: cartao da lua 1x1 (fase atual e iluminacao)
+fn card_lua_gg(r: RectF, now: f64) {
+    glass_card(r);
+    let p = moon_phase(now);
+    let nome = moon_name(p);
+    let titulo = if is_ja_ui() { nome.clone() } else { nome.to_uppercase() };
+    unsafe {
+        hdr_icon("moon", r.left + 19.0, r.top + 17.0, w_(0.70));
+    }
+    text(&titulo, tf("hdrg"), rf(r.left + 28.0, r.top + 8.0, r.right - 10.0, r.top + 26.0), w_(0.74));
+    let cx = (r.left + r.right) * 0.5;
+    let cy = r.top + 34.0 + ((r.bottom - r.top - 62.0) * 0.5).max(18.0);
+    let rr = ((r.bottom - r.top - 66.0) * 0.5).clamp(18.0, 40.0).min((r.right - r.left) * 0.5 - 16.0);
+    unsafe {
+        moon_phase_glyph(cx, cy, rr, p);
+    }
+    let illum = (1.0 - (std::f32::consts::TAU * p).cos()) / 2.0;
+    text(&cf!(tr("Iluminada: %d%%"), (illum * 100.0).round() as i32), tf("tiny"), rf(r.left + 8.0, r.bottom - 24.0, r.right - 8.0, r.bottom - 8.0), w_(0.78));
+    hit(38, 0, r);
+}
+
 #[allow(unused_unsafe, dead_code)]
 fn card_temperatura(r: RectF, wy: &Wx, now: f64) {
     glass_card(r);
@@ -2293,22 +2367,25 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
     }
     // corpo de vidro escuro (a cor base cinza da referencia nao combina com o WacOS; manter a forma)
     unsafe {
-        let lg = linear(
-            rt(),
-            &[(0.0, col(0.15, 0.22, 0.37, 0.95)), (0.45, col(0.10, 0.15, 0.27, 0.96)), (1.0, col(0.06, 0.09, 0.18, 0.97))],
-            pt(r.left, r.top),
-            pt(r.left, r.bottom),
-        );
+        // Tahoe/Golden Gate (guia): vidro azul profundo rgb(17,60,100)->(8,36,116);
+        // Sequoia/Ventura (guia): cinza neutro ~#646464
+        let azul = pop_azul();
+        let (g0, g1, g2, gl_a) = if azul {
+            (col(0.067, 0.235, 0.392, 0.955), col(0.067, 0.251, 0.420, 0.965), col(0.031, 0.141, 0.455, 0.972), 0.10)
+        } else {
+            (col(0.415, 0.415, 0.415, 0.965), col(0.392, 0.392, 0.392, 0.972), col(0.365, 0.365, 0.365, 0.976), 0.06)
+        };
+        let lg = linear(rt(), &[(0.0, g0), (0.45, g1), (1.0, g2)], pt(r.left, r.top), pt(r.left, r.bottom));
         if let Some(lg) = lg {
             rt().FillRoundedRectangle(&rr(r, POP_R, POP_R), &lg);
         } else {
-            fill(r, col(0.08, 0.12, 0.23, 0.96), POP_R);
+            fill(r, g1, POP_R);
         }
-        if let Some(gl) = linear(rt(), &[(0.0, col(1.0, 1.0, 1.0, 0.08)), (1.0, col(1.0, 1.0, 1.0, 0.0))], pt(r.left, r.top), pt(r.left, r.top + 84.0)) {
+        if let Some(gl) = linear(rt(), &[(0.0, col(1.0, 1.0, 1.0, gl_a)), (1.0, col(1.0, 1.0, 1.0, 0.0))], pt(r.left, r.top), pt(r.left, r.top + 84.0)) {
             rt().FillRoundedRectangle(&rr(r, POP_R, POP_R), &gl);
         }
     }
-    stroke_rect(rf(r.left + 0.3, r.top + 0.3, r.right - 0.3, r.bottom - 0.3), rgb(255, 255, 255, 0.18), POP_R - 0.3, 0.8);
+    stroke_rect(rf(r.left + 0.3, r.top + 0.3, r.right - 0.3, r.bottom - 0.3), if pop_azul() { rgb(190, 220, 255, 0.26) } else { rgb(255, 255, 255, 0.16) }, POP_R - 0.3, 0.8);
     // bico no MEIO da aresta
     let ar = 10.0f32;
     let al = 13.0f32;
@@ -2324,10 +2401,24 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
         PopSide::Top => vec![pt(ax - ar, r.top + 1.0), pt(ax, ay - al), pt(ax + ar, r.top + 1.0)],
         PopSide::Bottom => vec![pt(ax - ar, r.bottom - 1.0), pt(ax, ay + al), pt(ax + ar, r.bottom - 1.0)],
     };
+    // o bico usa exatamente os mesmos pincéis (gradiente base + brilho) do corpo: cor sempre igual
     unsafe {
-        fill_poly(&tri, col(0.085, 0.125, 0.235, 0.955));
+        let ptop = pt(r.left, r.top);
+        let pbot = pt(r.left, r.bottom);
+        let azul = pop_azul();
+        let (g0, g1, g2, gl_a) = if azul {
+            (col(0.067, 0.235, 0.392, 0.955), col(0.067, 0.251, 0.420, 0.965), col(0.031, 0.141, 0.455, 0.972), 0.10)
+        } else {
+            (col(0.415, 0.415, 0.415, 0.965), col(0.392, 0.392, 0.392, 0.972), col(0.365, 0.365, 0.365, 0.976), 0.06)
+        };
+        if let Some(g) = linear(rt(), &[(0.0, g0), (0.45, g1), (1.0, g2)], ptop, pbot) {
+            fill_poly_b(&tri, &g);
+        }
+        if let Some(gl) = linear(rt(), &[(0.0, col(1.0, 1.0, 1.0, gl_a)), (1.0, col(1.0, 1.0, 1.0, 0.0))], ptop, pt(r.left, r.top + 84.0)) {
+            fill_poly_b(&tri, &gl);
+        }
     }
-    strokes(&[(tri[0], tri[1]), (tri[1], tri[2])], rgb(255, 255, 255, 0.18), 0.8);
+    strokes(&[(tri[0], tri[1]), (tri[1], tri[2])], if pop_azul() { rgb(190, 220, 255, 0.26) } else { rgb(255, 255, 255, 0.16) }, 0.8);
     a().g_pop_rect = Some(r);
 
     // cabecalho: icone + titulo centralizados
@@ -2341,10 +2432,9 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
 
     if with_strip {
         // faixa de 7 dias (espacamento 45.6 px como na referencia)
-        let n_show = n.min(7);
+        let n_show = n.min(8);
         let start = sel.saturating_sub(n_show / 2).min(n.saturating_sub(n_show));
-        let step = 45.6f32;
-        let base_x = r.left + 30.5;
+        let (step, base_x) = if n_show >= 8 { (35.5f32, r.left + 35.75) } else { (45.6f32, r.left + 30.5) };
         for i in 0..n_show {
             let k = start + i;
             let bt = wy.days.get(k).map(|d| d.t).unwrap_or_else(|| wy.days.first().map(|d| d.t).unwrap_or(0.0) + k as f64 * 86400.0);
@@ -2354,8 +2444,8 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
             text(&letter, tf("pop_week"), rf(cx - 22.0, r.top + 36.0, cx + 22.0, r.top + 51.0), w_(0.78));
             let cc = pt(cx, r.top + 70.5);
             if k == sel {
-                let c = if k == 0 { rgb(92, 196, 242, 1.0) } else { rgb(255, 255, 255, 0.96) };
-                circle(cc, 15.0, c, true, 0.0);
+                let c = if k == 0 { rgb(100, 190, 250, 1.0) } else { rgb(255, 255, 255, 0.96) };
+                circle(cc, if n_show >= 8 { 14.5 } else { 15.0 }, c, true, 0.0);
             }
             let tc = if k == sel {
                 rgb(26, 28, 34, 1.0)
@@ -2618,6 +2708,15 @@ fn extrema_marks(vals: &[f32; 25], hi_label: &str, lo_label: &str) -> Vec<(f32, 
         return vec![(imax as f32, hi_label.to_string())];
     }
     vec![(imin as f32, lo_label.to_string()), (imax as f32, hi_label.to_string())]
+}
+
+fn hour_dir(wy: &Wx, sel: usize, hr: f32) -> f32 {
+    let slots = hours_of_day(wy, sel);
+    let idx = (hr.round() as usize).min(23);
+    match slots[idx] {
+        Some(i) => wy.hours[i].dir,
+        None => wy.dir,
+    }
 }
 
 fn now_hour_local(wy: &Wx, now: f64) -> f32 {
@@ -2916,7 +3015,8 @@ fn pop_uv(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let ytop = r.top + ytop_off;
     let ybot = r.top + ybot_off;
     let xu = |h: f32| -> f32 { x0 + (h / 24.0).clamp(0.0, 1.0) * (x1 - x0) };
-    let yv = |v: f32| -> f32 { ybot - (v / 11.0).clamp(0.0, 1.0) * (ybot - ytop) };
+    let uv_max = if tema_atual() == comum::tema::Tema::Sequoia { 13.0 } else { 12.0 };
+    let yv = |v: f32| -> f32 { ybot - (v / uv_max).clamp(0.0, 1.0) * (ybot - ytop) };
     // linha de valores horarios (13 numeros: 0,2,...24 h)
     for i in 0..13 {
         let hh = i as f32 * 2.0;
@@ -2924,12 +3024,14 @@ fn pop_uv(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         text(&format!("{}", v.round() as i32), tf("pop_week"), rf(xu(hh) - 12.0, r.top + row_vals_y, xu(hh) + 12.0, r.top + row_vals_y + 14.0), w_(0.86));
     }
     // eixo Y a direita (0..11) e categorias a esquerda
-    for v in 0..=11 {
-        let y = yv(v as f32);
+    let mut vv = 0i32;
+    while vv as f32 <= uv_max + 0.01 {
+        let y = yv(vv as f32);
         line(pt(x0, y), pt(x1, y), rgb(255, 255, 255, 0.05), 0.6);
-        text(&format!("{v}"), tf("pop_axisr"), rf(x1 + 6.0, y - 6.0, r.right - 4.0, y + 7.0), w_(0.72));
+        text(&format!("{vv}"), tf("pop_axisr"), rf(x1 + 6.0, y - 6.0, r.right - 4.0, y + 7.0), w_(0.72));
+        vv += 1;
     }
-    for (val, catv) in [(0.8f32, 0.5f32), (4.4, 4.0), (6.9, 6.5), (9.0, 9.0), (10.8, 11.5)] {
+    for (val, catv) in [(0.9f32, 0.5f32), (4.5, 4.0), (7.0, 6.5), (9.2, 9.0), (11.2, 11.5)] {
         let y = yv(val);
         text(&uv_cat2(catv), tf("tiny_r"), rf(r.left + 4.0, y - 7.0, x0 - 4.0, y + 7.0), w_(0.62));
     }
@@ -3113,8 +3215,14 @@ fn pop_precip(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let pi = pop_begin(sz, wy, ph, "drop", &tr("PRECIPITAÇÃO"), sel as i32, true);
     let r = pi.r;
     let white = rgb(255, 255, 255, 1.0);
-    text(&big, tf("pop_bigleft"), rf(r.left + 20.0, r.top + 124.0, r.right - 16.0, r.top + 162.0), white);
-    text(&cap, tf("pop_caption"), rf(r.left + 20.0, r.top + 161.0, r.right - 16.0, r.top + 178.0), w_(0.72));
+    let hora = a().detalhe_hora;
+    if let Some(hr) = hora {
+        text(&hm_h(hr), tf("pop_captionc"), rf(r.left + 14.0, r.top + 121.0, r.right - 14.0, r.top + 137.0), w_(0.72));
+        text(&format!("{} mm", fmt_mm(val_at_hour(&vals, hr))), tf("pop_bigc"), rf(r.left + 14.0, r.top + 136.0, r.right - 14.0, r.top + 174.0), white);
+    } else {
+        text(&big, tf("pop_bigleft"), rf(r.left + 20.0, r.top + 124.0, r.right - 16.0, r.top + 162.0), white);
+        text(&cap, tf("pop_caption"), rf(r.left + 20.0, r.top + 161.0, r.right - 16.0, r.top + 178.0), w_(0.72));
+    }
     unsafe {
         pop_hourly_icons(wy, sel, day.code, r, r.top + 194.0);
     }
@@ -3140,7 +3248,6 @@ fn pop_precip(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     }
     let slot = (x1 - x0) / 24.0;
     let bw = (slot - 2.2).max(2.0);
-    let hora = a().detalhe_hora;
     for h in 0..24 {
         let val = vals[h];
         let x = x0 + h as f32 * slot + (slot - bw) * 0.5;
@@ -3239,8 +3346,15 @@ fn pop_wind(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let pi = pop_begin(sz, wy, ph, "wind", &tr("VENTO"), sel as i32, true);
     let r = pi.r;
     let white = rgb(255, 255, 255, 1.0);
-    text(&format!("{} {}", dir_s, spd(wy.wind)), tf("pop_bigleft"), rf(r.left + 20.0, r.top + 124.0, r.right - 16.0, r.top + 162.0), white);
-    text(&cf!(tr("Rajadas: %s"), spd(wy.gust)), tf("pop_caption"), rf(r.left + 20.0, r.top + 161.0, r.right - 16.0, r.top + 178.0), w_(0.72));
+    let hora = a().detalhe_hora;
+    if let Some(hr) = hora {
+        text(&hm_h(hr), tf("pop_captionc"), rf(r.left + 14.0, r.top + 121.0, r.right - 14.0, r.top + 137.0), w_(0.72));
+        text(&format!("{} {}", compass_dir16(hour_dir(wy, sel, hr)), spd(val_at_hour(&vals, hr))), tf("pop_bigc"), rf(r.left + 14.0, r.top + 136.0, r.right - 14.0, r.top + 174.0), white);
+        text(&cf!(tr("Rajadas: %s"), spd(val_at_hour(&gvals, hr))), tf("pop_captionc"), rf(r.left + 14.0, r.top + 172.0, r.right - 14.0, r.top + 188.0), w_(0.72));
+    } else {
+        text(&format!("{} {}", dir_s, spd(wy.wind)), tf("pop_bigleft"), rf(r.left + 20.0, r.top + 124.0, r.right - 16.0, r.top + 162.0), white);
+        text(&cf!(tr("Rajadas: %s"), spd(wy.gust)), tf("pop_caption"), rf(r.left + 20.0, r.top + 161.0, r.right - 16.0, r.top + 178.0), w_(0.72));
+    }
     // setas horarias (a cada 2 h)
     let slots = hours_of_day(wy, sel);
     for i in 0..12 {
@@ -3255,7 +3369,7 @@ fn pop_wind(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     }
     let now_h = now_hour_local(wy, now);
     let past_hour = if sel == 0 { Some(now_h) } else { None };
-    let now_dot = if sel == 0 { Some(now_h) } else { None };
+    let now_dot = if sel == 0 && hora.is_none() { Some(now_h) } else { None };
     let marks: Vec<(f32, String)> = Vec::new();
     draw_pop_chart(
         r,
@@ -3271,10 +3385,10 @@ fn pop_wind(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         ytop_off,
         past_hour,
         now_dot,
-        None,
+        hora,
         &marks,
         &|v| format!("{}", v.round() as i32),
-        false,
+        true,
         Some(&gvals),
         col(0.42, 0.62, 0.36, 0.90),
     );
@@ -3294,7 +3408,8 @@ fn pop_feels(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let vals = vals_for(wy, sel, |h| h.feels, |h| val_at_hour(&dv, h) + delta);
     let lo = vals.iter().cloned().fold(f32::INFINITY, f32::min);
     let hi = vals.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-    let _ = now;
+    let now_h = now_hour_local(wy, now);
+    let hora = a().detalhe_hora;
     let body = sensacao(wy);
     let lines = wrap_lines(tf("pop_body"), &body, POP_W - 40.0);
     let body_y = 448.0f32;
@@ -3302,8 +3417,13 @@ fn pop_feels(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let pi = pop_begin(sz, wy, ph, "feels", &tr("SENSAÇÃO"), sel as i32, true);
     let r = pi.r;
     let white = rgb(255, 255, 255, 1.0);
-    text(&graus(wy.feels), tf("pop_bigleft"), rf(r.left + 20.0, r.top + 126.0, r.right - 16.0, r.top + 164.0), white);
-    text(&cf!(tr("Temperatura atual: %d°"), tf_(wy.temp).round() as i32), tf("pop_caption"), rf(r.left + 20.0, r.top + 163.0, r.right - 16.0, r.top + 180.0), w_(0.72));
+    if let Some(hr) = hora {
+        text(&hm_h(hr), tf("pop_captionc"), rf(r.left + 14.0, r.top + 121.0, r.right - 14.0, r.top + 137.0), w_(0.72));
+        text(&graus(val_at_hour(&vals, hr)), tf("pop_bigc"), rf(r.left + 14.0, r.top + 136.0, r.right - 14.0, r.top + 174.0), white);
+    } else {
+        text(&graus(wy.feels), tf("pop_bigleft"), rf(r.left + 20.0, r.top + 126.0, r.right - 16.0, r.top + 164.0), white);
+        text(&cf!(tr("Temperatura atual: %d°"), tf_(wy.temp).round() as i32), tf("pop_caption"), rf(r.left + 20.0, r.top + 163.0, r.right - 16.0, r.top + 180.0), w_(0.72));
+    }
     let (vmin, vmax, tick) = temp_axis(lo.min(wy.feels), hi.max(wy.feels));
     let marks = extrema_marks(&vals, &tr("Pico de temperatura"), &tr("Vale de temperatura"));
     draw_pop_chart(
@@ -3318,12 +3438,12 @@ fn pop_feels(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         col(0.75, 0.48, 0.28, 0.45),
         col(0.40, 0.24, 0.20, 0.40),
         192.0,
-        None,
-        None,
-        None,
+        if sel == 0 { Some(now_h) } else { None },
+        if sel == 0 && hora.is_none() { Some(now_h) } else { None },
+        hora,
         &marks,
         &|v| format!("{}°", tf_(v).round() as i32),
-        false,
+        true,
         None,
         rgb(255, 186, 90, 1.0),
     );
@@ -3355,8 +3475,15 @@ fn pop_hum(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let pi = pop_begin(sz, wy, ph, "hum", &tr("UMIDADE"), sel as i32, true);
     let r = pi.r;
     let white = rgb(255, 255, 255, 1.0);
-    text(&format!("{}%", wy.hum.round() as i32), tf("pop_bigleft"), rf(r.left + 20.0, r.top + 126.0, r.right - 16.0, r.top + 164.0), white);
-    text(&cf!(tr("Ponto de orvalho: %d°"), tf_(dew).round() as i32), tf("pop_caption"), rf(r.left + 20.0, r.top + 163.0, r.right - 16.0, r.top + 180.0), w_(0.72));
+    let now_h = now_hour_local(wy, now);
+    let hora = a().detalhe_hora;
+    if let Some(hr) = hora {
+        text(&hm_h(hr), tf("pop_captionc"), rf(r.left + 14.0, r.top + 121.0, r.right - 14.0, r.top + 137.0), w_(0.72));
+        text(&format!("{}%", val_at_hour(&vals, hr).round() as i32), tf("pop_bigc"), rf(r.left + 14.0, r.top + 136.0, r.right - 14.0, r.top + 174.0), white);
+    } else {
+        text(&format!("{}%", wy.hum.round() as i32), tf("pop_bigleft"), rf(r.left + 20.0, r.top + 126.0, r.right - 16.0, r.top + 164.0), white);
+        text(&cf!(tr("Ponto de orvalho: %d°"), tf_(dew).round() as i32), tf("pop_caption"), rf(r.left + 20.0, r.top + 163.0, r.right - 16.0, r.top + 180.0), w_(0.72));
+    }
     let marks: Vec<(f32, String)> = Vec::new();
     draw_pop_chart(
         r,
@@ -3370,12 +3497,12 @@ fn pop_hum(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         col(0.35, 0.58, 0.75, 0.48),
         col(0.16, 0.24, 0.42, 0.42),
         192.0,
-        None,
-        None,
-        None,
+        if sel == 0 { Some(now_h) } else { None },
+        if sel == 0 && hora.is_none() { Some(now_h) } else { None },
+        hora,
         &marks,
         &|v| format!("{}%", v.round() as i32),
-        false,
+        true,
         None,
         rgb(110, 200, 240, 1.0),
     );
@@ -3573,8 +3700,15 @@ fn pop_press(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let pi = pop_begin(sz, wy, ph, "gauge", &tr("PRESSÃO"), sel as i32, true);
     let r = pi.r;
     let white = rgb(255, 255, 255, 1.0);
-    text(&format!("{} hPa", p.round() as i32), tf("pop_bigleft"), rf(r.left + 20.0, r.top + 126.0, r.right - 16.0, r.top + 164.0), white);
-    text(&tr(lab), tf("pop_caption"), rf(r.left + 20.0, r.top + 163.0, r.right - 16.0, r.top + 180.0), w_(0.72));
+    let now_h = now_hour_local(wy, now);
+    let hora = a().detalhe_hora;
+    if let Some(hr) = hora {
+        text(&hm_h(hr), tf("pop_captionc"), rf(r.left + 14.0, r.top + 121.0, r.right - 14.0, r.top + 137.0), w_(0.72));
+        text(&format!("{} hPa", val_at_hour(&vals, hr).round() as i32), tf("pop_bigc"), rf(r.left + 14.0, r.top + 136.0, r.right - 14.0, r.top + 174.0), white);
+    } else {
+        text(&format!("{} hPa", p.round() as i32), tf("pop_bigleft"), rf(r.left + 20.0, r.top + 126.0, r.right - 16.0, r.top + 164.0), white);
+        text(&tr(lab), tf("pop_caption"), rf(r.left + 20.0, r.top + 163.0, r.right - 16.0, r.top + 180.0), w_(0.72));
+    }
     let marks: Vec<(f32, String)> = Vec::new();
     draw_pop_chart(
         r,
@@ -3588,12 +3722,12 @@ fn pop_press(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         col(0.35, 0.48, 0.72, 0.45),
         col(0.15, 0.22, 0.38, 0.42),
         192.0,
-        None,
-        None,
-        None,
+        if sel == 0 { Some(now_h) } else { None },
+        if sel == 0 && hora.is_none() { Some(now_h) } else { None },
+        hora,
         &marks,
         &|v| format!("{}", v.round() as i32),
-        false,
+        true,
         None,
         rgb(160, 190, 245, 1.0),
     );
@@ -3624,15 +3758,16 @@ fn pop_vis(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let pi = pop_begin(sz, wy, ph, "eye", &tr("VISIBILIDADE"), sel as i32, true);
     let r = pi.r;
     let white = rgb(255, 255, 255, 1.0);
-    let big = if km >= 10.0 {
-        format!("{:.0} km", km)
-    } else if km > 0.0 {
-        format!("{:.1} km", km)
+    let now_h = now_hour_local(wy, now);
+    let hora = a().detalhe_hora;
+    let fm = |v: f32| if v >= 10.0 { format!("{:.0} km", v) } else if v > 0.0 { format!("{:.1} km", v) } else { "—".to_string() };
+    if let Some(hr) = hora {
+        text(&hm_h(hr), tf("pop_captionc"), rf(r.left + 14.0, r.top + 121.0, r.right - 14.0, r.top + 137.0), w_(0.72));
+        text(&fm(val_at_hour(&vals, hr)), tf("pop_bigc"), rf(r.left + 14.0, r.top + 136.0, r.right - 14.0, r.top + 174.0), white);
     } else {
-        "—".to_string()
-    };
-    text(&big, tf("pop_bigleft"), rf(r.left + 20.0, r.top + 126.0, r.right - 16.0, r.top + 164.0), white);
-    text(&desc, tf("pop_caption"), rf(r.left + 20.0, r.top + 163.0, r.right - 16.0, r.top + 180.0), w_(0.72));
+        text(&fm(km), tf("pop_bigleft"), rf(r.left + 20.0, r.top + 126.0, r.right - 16.0, r.top + 164.0), white);
+        text(&desc, tf("pop_caption"), rf(r.left + 20.0, r.top + 163.0, r.right - 16.0, r.top + 180.0), w_(0.72));
+    }
     let marks: Vec<(f32, String)> = Vec::new();
     draw_pop_chart(
         r,
@@ -3646,12 +3781,12 @@ fn pop_vis(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         col(0.35, 0.58, 0.68, 0.45),
         col(0.15, 0.24, 0.38, 0.42),
         192.0,
-        None,
-        None,
-        None,
+        if sel == 0 { Some(now_h) } else { None },
+        if sel == 0 && hora.is_none() { Some(now_h) } else { None },
+        hora,
         &marks,
         &|v| format!("{:.0}", v),
-        false,
+        true,
         None,
         rgb(150, 215, 235, 1.0),
     );
@@ -3969,6 +4104,7 @@ pub(super) fn paint_golden() {
 
         let now = now_unix();
         let wy = &pl.wx;
+        CARD_CLARO.store(wy.day || !wy.ok, std::sync::atomic::Ordering::Relaxed);
         // grade de tiles do Tempo (modelo Ventura): base 1x1 = 146x146, vao 14.
         // 4 colunas x 6 linhas (6x4) em janelas estreitas; 6 colunas x 4 linhas (4x6) quando cabe (>= 946)
         let grid_top = 204.0f32;
@@ -3992,7 +4128,25 @@ pub(super) fn paint_golden() {
             rf(x, y, x + w, y + h)
         };
         push_clip(rf(sbg, grid_top - 8.0, sz.width, sz.height));
-        if four_cols {
+        let gg = tema_atual() == comum::tema::Tema::GoldenGate;
+        if four_cols && gg {
+            // Golden Gate (guia): Ar 1x2 + Condicoes 1x2; Vento + Lua + 10 dias 2x2;
+            // Nascer + UV; sensacao/umidade/visibilidade/pressao; chuva 1x2 + mapa 2x2
+            card_ar(slot(0, 0, 2, 1), wy);
+            card_condicoes(slot(2, 0, 2, 1), wy, now);
+            card_vento(slot(0, 1, 1, 1), wy);
+            card_lua_gg(slot(1, 1, 1, 1), now);
+            card_diario(slot(2, 1, 2, 2), wy, now);
+            card_sol(slot(0, 2, 1, 1), wy, now);
+            card_uv(slot(1, 2, 1, 1), wy, now);
+            card_sensacao(slot(0, 3, 1, 1), wy);
+            card_umidade(slot(1, 3, 1, 1), wy, now);
+            card_visibilidade(slot(2, 3, 1, 1), wy, now);
+            card_pressao(slot(3, 3, 1, 1), wy, now);
+            card_precip(slot(0, 4, 2, 1), wy, now);
+            iniciar_mapa(&pl);
+            card_mapa(slot(2, 4, 2, 2), &pl);
+        } else if four_cols {
             // 6x4: hourly 1x4; 10 dias 3x2; mapa 2x2; ar 1x2; 8 cartoes 1x1
             hourly_card(slot(0, 0, 4, 1), wy, now);
             card_diario(slot(0, 1, 2, 3), wy, now);

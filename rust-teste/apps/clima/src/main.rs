@@ -1862,10 +1862,21 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                                 return LRESULT(0);
                             }
                         }
+                        // clicar em outro cartao/linha com o balao aberto troca direto de balao; repetir no mesmo fecha
+                        let abrir = a().hits.iter().find(|ht| (ht.kind == 5 || (30..=40).contains(&ht.kind)) && in_rect(&ht.r, x, y)).cloned();
+                        let atual = a().detalhe;
                         a().detalhe = None;
                         a().detalhe_hora = None;
                         a().pop_arrastando = false;
                         a().pop_scroll = 0.0;
+                        if let Some(ht) = abrir {
+                            let nk = if ht.kind == 5 { 31 } else { ht.kind };
+                            let nd = if ht.kind == 5 { ht.arg } else { 0 };
+                            if atual != Some((nk, nd)) {
+                                a().detalhe = Some((nk, nd));
+                                a().g_pop_tile = Some(ht.r);
+                            }
+                        }
                         invalidate();
                     }
                     return LRESULT(0);

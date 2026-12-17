@@ -1459,6 +1459,8 @@
 { L"O pico do índice UV é maior que o do dia anterior.", L"UV指数のピークは前日より高いです。" },
 { L"O pico do índice UV é menor que o do dia anterior.", L"UV指数のピークは前日より低いです。" },
 { L"Sun protection strongly recommended. Levels of Moderate or higher are reached from %s to %s.", L"日焼け止めの使用を強くおすすめします。%sから%sは中程度以上の紫外線になります。" },
+{ L"Condições", L"状況" },
+{ L"Temperatura (°C)", L"気温 (°C)" },
 { L"Previsão de %s mm nas próximas 24 horas.", L"今後24時間以内に%s mmが予想されます。" },
 { L"Sem chuva nas próximas 24 horas.", L"今後24時間以内に雨の予想はありません。" },
 { L"Nível: EUA (AQI)", L"等級: 米国 (AQI)" },
