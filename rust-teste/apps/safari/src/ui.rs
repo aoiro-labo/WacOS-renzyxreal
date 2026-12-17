@@ -494,7 +494,9 @@ fn linha(x0: f32, y0: f32, x1: f32, y1: f32, c: Cor, w_: f32) {
 fn sombra(r: RectF, rad: f32, forte: f32) {
     for k in 1..=3 {
         let k = k as f32;
-        fill(rf(r.left - k * 0.3, r.top + k * 0.5, r.right + k * 0.3, r.bottom + k), col(0.0, 0.0, 0.0, 0.025 * forte), rad + k);
+        unsafe {
+            comum::squircle::fill(rt(), br(), rf(r.left - k * 0.3, r.top + k * 0.5, r.right + k * 0.3, r.bottom + k), rad + k, col(0.0, 0.0, 0.0, 0.025 * forte));
+        }
     }
 }
 /// cápsula de vidro (Tahoe e Golden Gate) sobre a barra de cor `fundo`
@@ -1662,10 +1664,14 @@ fn lateral(l: &Layout) {
         if vidro {
             furar(r, rad);
         } else {
-            fill(r, fundo_l, rad);
+            unsafe {
+                comum::squircle::fill(rt(), br(), r, rad, fundo_l);
+            }
         }
-        stroke_rect(r, if e { col(1.0, 1.0, 1.0, 0.1) } else { col(0.0, 0.0, 0.0, 0.08) }, rad, 0.5);
-        stroke_rect(inflate(r, -0.75), col(1.0, 1.0, 1.0, if e { 0.12 } else { 0.85 }), rad - 0.75, 1.0);
+        unsafe {
+            comum::squircle::stroke(rt(), br(), r, rad, if e { col(1.0, 1.0, 1.0, 0.1) } else { col(0.0, 0.0, 0.0, 0.08) }, 0.5);
+            comum::squircle::stroke(rt(), br(), inflate(r, -0.75), rad - 0.75, col(1.0, 1.0, 1.0, if e { 0.12 } else { 0.85 }), 1.0);
+        }
         semaforos(26.0, 0.0);
     } else {
         // Sequoia/Golden Gate: painel colado na esquerda, de cima a baixo (gravação de referência).
@@ -5693,8 +5699,11 @@ pub fn vidro_tema() {
 fn furar(r: RectF, rad: f32) {
     unsafe {
         let Ok(dc) = comum::windows::core::Interface::cast::<ID2D1DeviceContext>(rt()) else { return };
+        let Ok(f) = rt().GetFactory() else { return };
+        let Some(g) = comum::squircle::squircle(&f, r, rad) else { return };
         dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
-        fill(r, col(0.0, 0.0, 0.0, 0.0), rad);
+        br().SetColor(&col(0.0, 0.0, 0.0, 0.0));
+        dc.FillGeometry(&g, br(), None);
         dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
     }
 }

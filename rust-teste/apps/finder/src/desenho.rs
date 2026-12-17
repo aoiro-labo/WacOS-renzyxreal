@@ -660,10 +660,10 @@ pub fn side_panel_rect() -> RectF {
         return rf(0.0, 0.0, s().lay.sidebar_w.floor(), h);
     }
     let m = 8.0;
-    rf(m, m, s().lay.sidebar_w.floor() - 1.0, (h - m).floor())
+    rf(m, m, s().lay.sidebar_w.floor() - 4.0, (h - m).floor())
 }
 pub fn side_panel_r() -> f32 {
-    19.0
+    18.0
 }
 /// PR #343: os ícones do Google Drive e do OneDrive (traço fino, como os outros da barra lateral), em SVG
 unsafe fn draw_cloud_brand(rt: &ID2D1RenderTarget, cloud: u8, cx: f32, cy: f32, modern: bool) -> bool {

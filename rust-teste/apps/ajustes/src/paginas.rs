@@ -245,6 +245,30 @@ pub unsafe fn stroke_rr(c: &Ctx, r: RectF, rad: f32, cor: Cor, w_: f32) {
     c.br.SetColor(&cor);
     c.rt.DrawRoundedRectangle(&comum::rr(r, rad, rad), &c.br, w_, None);
 }
+/// canto continuo (squircle): os paineis de vidro e seus contornos usam o mesmo canto dos demais apps
+pub unsafe fn fill_sq(c: &Ctx, r: RectF, rad: f32, cor: Cor) {
+    comum::squircle::fill(&c.rt, &c.br, r, rad, cor);
+}
+pub unsafe fn stroke_sq(c: &Ctx, r: RectF, rad: f32, cor: Cor, w_: f32) {
+    comum::squircle::stroke(&c.rt, &c.br, r, rad, cor, w_);
+}
+/// camada recortada no canto continuo (squircle)
+pub unsafe fn push_sq(c: &Ctx, r: RectF, rad: f32) -> bool {
+    let Ok(f) = c.rt.GetFactory() else { return false };
+    let Some(g) = comum::squircle::squircle(&f, r, rad) else { return false };
+    let lp = D2D1_LAYER_PARAMETERS {
+        contentBounds: rf(-1e7, -1e7, 1e7, 1e7),
+        geometricMask: std::mem::ManuallyDrop::new(Some(g.cast().unwrap())),
+        maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+        maskTransform: mat::ident(),
+        opacity: 1.0,
+        opacityBrush: std::mem::ManuallyDrop::new(None),
+        layerOptions: D2D1_LAYER_OPTIONS_NONE,
+    };
+    c.rt.PushLayer(&lp, None);
+    let _ = std::mem::ManuallyDrop::into_inner(lp.geometricMask);
+    true
+}
 pub unsafe fn gradient(c: &Ctx, stops: &[(f32, Cor)], a: Ponto, b: Ponto) -> Option<ID2D1LinearGradientBrush> {
     let st: Vec<D2D1_GRADIENT_STOP> = stops.iter().map(|(p, c)| D2D1_GRADIENT_STOP { position: *p, color: *c }).collect();
     let gs = c.rt.CreateGradientStopCollection(&st, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP).ok()?;

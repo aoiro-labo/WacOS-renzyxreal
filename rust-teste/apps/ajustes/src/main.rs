@@ -1353,10 +1353,10 @@ fn group_r() -> f32 {
     }
 }
 fn panel_r() -> f32 {
-    19.0
+    18.0
 }
 fn panel_rect(h: f32) -> RectF {
-    rf(7.0, 7.0, a().m.side_w - 1.0, (h - 7.0).floor())
+    rf(8.0, 8.0, a().m.side_w - 4.0, (h - 8.0).floor())
 }
 fn client_dip() -> (f32, f32) {
     if let Some(s) = a().foto {
@@ -2228,7 +2228,7 @@ fn draw_sidebar(c0: &Ctx, pal: &Pal, hh: f32) {
     };
     let cs = sdc.as_ref().map(|d| make_ctx(&d.cast().unwrap(), &c0.br, pal));
     let c = cs.as_ref().unwrap_or(c0);
-    let clipped = tahoe && !golden() && unsafe { push_round(c0, panel, panel_r()) };
+    let clipped = tahoe && !golden() && unsafe { push_sq(c0, panel, panel_r()) };
     unsafe {
         c.rt.PushAxisAlignedClip(&rf(0.0, if sdc.is_some() { panel.top } else { m.search_y + SEARCH_H + 6.0 }, m.side_w, hh - if tahoe && !golden() { 9.0 } else { 0.0 }), D2D1_ANTIALIAS_MODE_ALIASED);
     }
@@ -2884,12 +2884,12 @@ fn render_pagina(rt: &ID2D1RenderTarget) {
                 // Tahoe sem foco: painel flutuante opaco e neutro (sem o vidro do papel de parede)
                 comum::tahoe::set_panel(hw, rf(0.0, 0.0, 0.0, 0.0), 0.0);
                 rt.Clear(Some(&pal.content));
-                fill_rr(&c, panel, panel_r(), pal.side);
-                stroke_rr(&c, inflate(panel, -0.25), panel_r() - 0.25, if dark { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.07) }, 0.5);
+                fill_sq(&c, panel, panel_r(), pal.side);
+                stroke_sq(&c, inflate(panel, -0.25), panel_r() - 0.25, if dark { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.07) }, 0.5);
             } else {
                 rt.Clear(Some(&pal.content));
-                fill_rr(&c, panel, panel_r(), acrilico());
-                fill_rr(&c, panel, panel_r(), if dark { col(0.0, 0.0, 0.0, 0.1) } else { col(1.0, 1.0, 1.0, 0.18) });
+                fill_sq(&c, panel, panel_r(), acrilico());
+                fill_sq(&c, panel, panel_r(), if dark { col(0.0, 0.0, 0.0, 0.1) } else { col(1.0, 1.0, 1.0, 0.18) });
             }
         } else {
             // sem a Composição, ou no Windows 10 com os cantos desenhados (cantos_win10: sem o quadro do DWM não há mais
@@ -3088,8 +3088,8 @@ fn render_pagina(rt: &ID2D1RenderTarget) {
             comum::tahoe::panel(rt, &br, panel_rect(sh), panel_r(), dark);
         } else if tahoe && !golden() && main_dc.is_none() {
             // a borda de luz do painel de vidro (tahoe::Panel)
-            stroke_rr(&c, inflate(panel_rect(sh), -0.5), panel_r() - 0.5, if dark { col(1.0, 1.0, 1.0, 0.14) } else { col(1.0, 1.0, 1.0, 0.8) }, 1.0);
-            stroke_rr(&c, inflate(panel_rect(sh), 0.5), panel_r() + 0.5, if dark { col(0.0, 0.0, 0.0, 0.35) } else { col(0.0, 0.0, 0.0, 0.08) }, 1.0);
+            stroke_sq(&c, inflate(panel_rect(sh), -0.5), panel_r() - 0.5, if dark { col(1.0, 1.0, 1.0, 0.14) } else { col(1.0, 1.0, 1.0, 0.8) }, 1.0);
+            stroke_sq(&c, inflate(panel_rect(sh), 0.5), panel_r() + 0.5, if dark { col(0.0, 0.0, 0.0, 0.35) } else { col(0.0, 0.0, 0.0, 0.08) }, 1.0);
         }
         let max_s = max_scroll();
         if max_s > 0.0 && (GetTickCount() < a().barra_ate || a().barra_hover || a().barra_pega >= 0.0) && !a().sheet.open {

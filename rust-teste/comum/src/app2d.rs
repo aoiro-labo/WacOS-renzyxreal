@@ -1430,7 +1430,9 @@ pub fn side_backdrop(sb: f32, h: f32, dark: bool) -> RectF {
         }
         for i in (1..=4).rev() {
             let i = i as f32;
-            fill(rf(r.left - i * 0.5, r.top + i * 0.6, r.right + i * 0.5, r.bottom + i * 1.2), col(0.0, 0.0, 0.0, if dark { 0.10 } else { 0.03 }), k + i);
+            unsafe {
+                crate::squircle::fill(rt(), br(), rf(r.left - i * 0.5, r.top + i * 0.6, r.right + i * 0.5, r.bottom + i * 1.2), k + i, col(0.0, 0.0, 0.0, if dark { 0.10 } else { 0.03 }));
+            }
         }
         if ativo && vidro {
             // Tahoe ativo: painel e um furo transparente na swap chain; o vidro desfocado da Composicao aparece por baixo.
@@ -1441,13 +1443,11 @@ pub fn side_backdrop(sb: f32, h: f32, dark: bool) -> RectF {
             }
             return r;
         }
-        fill(r, sidebar_color(), k);
-        stroke_rect(
-            rf(r.left + 0.25, r.top + 0.25, r.right - 0.25, r.bottom - 0.25),
-            if dark { rgb(255, 255, 255, 0.12) } else { rgb(0, 0, 0, 0.07) },
-            k - 0.25,
-            0.5,
-        );
+        // o painel usa o mesmo canto continuo (squircle 18) dos demais paineis de vidro (ativo, Finder, Ajustes, Notas)
+        unsafe {
+            crate::squircle::fill(rt(), br(), r, k, sidebar_color());
+            crate::squircle::stroke(rt(), br(), rf(r.left + 0.25, r.top + 0.25, r.right - 0.25, r.bottom - 0.25), k - 0.25, if dark { rgb(255, 255, 255, 0.12) } else { rgb(0, 0, 0, 0.07) }, 0.5);
+        }
     } else {
         if vidro {
             crate::tahoe::set_panel(wnd(), rf(0.0, 0.0, 0.0, 0.0), 0.0);

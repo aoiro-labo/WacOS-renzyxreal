@@ -553,8 +553,7 @@ unsafe fn render_gfx(dc: &ID2D1DeviceContext) {
     } else if tahoe && s().win_active {
         comum::tahoe::panel(&rt, &b, side_panel_rect(), side_panel_r(), dark);
     } else if tahoe {
-        b.SetColor(&if dark { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.07) });
-        rt.DrawRoundedRectangle(&rr(inflate(side_panel_rect(), -0.5), side_panel_r() - 0.5, side_panel_r() - 0.5), &b, 0.5, None);
+        comum::squircle::stroke(&rt, &b, inflate(side_panel_rect(), -0.5), side_panel_r() - 0.5, if dark { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.07) }, 0.5);
     } else {
         b.SetColor(&if dark { col(0.0, 0.0, 0.0, 0.6) } else { col(0.0, 0.0, 0.0, 0.12) }); // divisas escuras
         rt.DrawLine(pt(sw + 0.5, 0.0), pt(sw + 0.5, h), &b, 1.0, None);
@@ -655,12 +654,11 @@ unsafe fn render(rt: &ID2D1RenderTarget) {
         let panel = side_panel_rect();
         let a = if dark { 0.74 } else { 0.71 };
         if !s().win_active {
-            fill_rr(rt, &b, panel, side_panel_r(), app2d::sidebar_inativa(dark));
-            b.SetColor(&if dark { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.07) });
-            rt.DrawRoundedRectangle(&rr(inflate(panel, -0.5), side_panel_r() - 0.5, side_panel_r() - 0.5), &b, 0.5, None);
+            comum::squircle::fill(rt, &b, panel, side_panel_r(), app2d::sidebar_inativa(dark));
+            comum::squircle::stroke(rt, &b, inflate(panel, -0.5), side_panel_r() - 0.5, if dark { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.07) }, 0.5);
         } else {
-            fill_rr(rt, &b, panel, side_panel_r(), if dark { col(0.176, 0.176, 0.185, a) } else { app2d::tinted(col(0.95, 0.95, 0.955, 1.0)) });
-            fill_rr(rt, &b, panel, side_panel_r(), if dark { col(0.0, 0.0, 0.0, 0.10) } else { col(1.0, 1.0, 1.0, 0.18) });
+            comum::squircle::fill(rt, &b, panel, side_panel_r(), if dark { col(0.176, 0.176, 0.185, a) } else { app2d::tinted(col(0.95, 0.95, 0.955, 1.0)) });
+            comum::squircle::fill(rt, &b, panel, side_panel_r(), if dark { col(0.0, 0.0, 0.0, 0.10) } else { col(1.0, 1.0, 1.0, 0.18) });
         }
     } else {
         b.SetColor(&if leo { pal.side } else if dark { col(0.16, 0.16, 0.17, 1.0) } else { app2d::tinted(col(0.925, 0.925, 0.93, 1.0)) });
@@ -693,7 +691,7 @@ unsafe fn render(rt: &ID2D1RenderTarget) {
         rt.DrawLine(pt(sw + 0.5, s().lay.toolbar_h), pt(sw + 0.5, h), &b, 1.0, None);
     } else if golden() {
     } else if s().tahoe {
-        stroke_rr(rt, &b, inflate(side_panel_rect(), -0.5), side_panel_r() - 0.5, if dark { col(1.0, 1.0, 1.0, 0.12) } else { col(1.0, 1.0, 1.0, 0.7) }, 1.0);
+        comum::squircle::stroke(rt, &b, inflate(side_panel_rect(), -0.5), side_panel_r() - 0.5, if dark { col(1.0, 1.0, 1.0, 0.12) } else { col(1.0, 1.0, 1.0, 0.7) }, 1.0);
     } else {
         b.SetColor(&if dark { col(0.0, 0.0, 0.0, 0.6) } else { col(0.0, 0.0, 0.0, 0.12) }); // divisas escuras
         rt.DrawLine(pt(sw + 0.5, 0.0), pt(sw + 0.5, h), &b, 1.0, None);

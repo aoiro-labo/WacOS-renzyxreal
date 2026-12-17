@@ -1754,7 +1754,7 @@ unsafe fn render(rt: &ID2D1RenderTarget) {
             // sombra curta ao redor do painel (como no app2d/Finder)
             for k in (1..=4).rev() {
                 let kf = k as f32;
-                fill_rr(rt, &br, rf(pr.left - kf * 0.5, pr.top + kf * 0.6, pr.right + kf * 0.5, pr.bottom + kf * 1.2), 18.0 + kf, col(0.0, 0.0, 0.0, if a().dark { 0.10 } else { 0.03 }));
+                comum::squircle::fill(rt, &br, rf(pr.left - kf * 0.5, pr.top + kf * 0.6, pr.right + kf * 0.5, pr.bottom + kf * 1.2), 18.0 + kf, col(0.0, 0.0, 0.0, if a().dark { 0.10 } else { 0.03 }));
             }
             // o painel de vidro usa o mesmo canto continuo (squircle 18) do furo e dos apps do app2d/Finder
             if let (Some(body), Some(linha)) = (comum::squircle::squircle(&f, pr, 18.0), comum::squircle::squircle(&f, inflate(pr, -0.5), 17.5)) {

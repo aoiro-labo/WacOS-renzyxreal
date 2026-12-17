@@ -1246,13 +1246,10 @@ fn paint() {
             if th {
                 for k in (1..=4).rev() {
                     let k = k as f32;
-                    br.SetColor(&col(0.0, 0.0, 0.0, if dark { 0.10 } else { 0.03 }));
-                    rt.FillRoundedRectangle(&rr(rf(panel.left - k * 0.5, panel.top + k * 0.6, panel.right + k * 0.5, panel.bottom + k * 1.2), 18.0 + k, 18.0 + k), &br);
+                    comum::squircle::fill(&rt, &br, rf(panel.left - k * 0.5, panel.top + k * 0.6, panel.right + k * 0.5, panel.bottom + k * 1.2), 18.0 + k, col(0.0, 0.0, 0.0, if dark { 0.10 } else { 0.03 }));
                 }
-                br.SetColor(&side_c);
-                rt.FillRoundedRectangle(&rr(panel, 18.0, 18.0), &br);
-                br.SetColor(&c2(dark, col(1.0, 1.0, 1.0, 0.12), col(0.0, 0.0, 0.0, 0.07)));
-                rt.DrawRoundedRectangle(&rr(rf(panel.left + 0.25, panel.top + 0.25, panel.right - 0.25, panel.bottom - 0.25), 17.75, 17.75), &br, 0.5, None);
+                comum::squircle::fill(&rt, &br, panel, 18.0, side_c);
+                comum::squircle::stroke(&rt, &br, rf(panel.left + 0.25, panel.top + 0.25, panel.right - 0.25, panel.bottom - 0.25), 17.75, c2(dark, col(1.0, 1.0, 1.0, 0.12), col(0.0, 0.0, 0.0, 0.07)), 0.5);
             } else {
                 br.SetColor(&side_c);
                 rt.FillRectangle(&rf(0.0, 0.0, xs, full_h), &br);

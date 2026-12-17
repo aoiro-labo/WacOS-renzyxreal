@@ -1051,12 +1051,14 @@ fn paint_lateral(h: f32) {
         Visual::Tahoe => {
             // a barra lateral flutuante de vidro do macOS 26
             let r = rf(8.0, 8.0, sb - 4.0, h - 8.0);
-            for k in (1..=4).rev() {
-                let k = k as f32;
-                fill(rf(r.left - k * 0.5, r.top + k * 0.6, r.right + k * 0.5, r.bottom + k * 1.2), col(0.0, 0.0, 0.0, if d { 0.10 } else { 0.03 }), 18.0 + k);
+            unsafe {
+                for k in (1..=4).rev() {
+                    let k = k as f32;
+                    comum::squircle::fill(rt(), br(), rf(r.left - k * 0.5, r.top + k * 0.6, r.right + k * 0.5, r.bottom + k * 1.2), 18.0 + k, col(0.0, 0.0, 0.0, if d { 0.10 } else { 0.03 }));
+                }
+                comum::squircle::fill(rt(), br(), r, 18.0, if d { rgb(44, 44, 46, 0.97) } else { rgb(246, 246, 248, 0.98) });
+                comum::squircle::stroke(rt(), br(), rf(r.left + 0.25, r.top + 0.25, r.right - 0.25, r.bottom - 0.25), 17.75, if d { rgb(255, 255, 255, 0.12) } else { rgb(0, 0, 0, 0.07) }, 0.5);
             }
-            fill(r, if d { rgb(44, 44, 46, 0.97) } else { rgb(246, 246, 248, 0.98) }, 18.0);
-            stroke_rect(rf(r.left + 0.25, r.top + 0.25, r.right - 0.25, r.bottom - 0.25), if d { rgb(255, 255, 255, 0.12) } else { rgb(0, 0, 0, 0.07) }, 17.75, 0.5);
             (r, r.top + 12.0, r.left + 10.0, r.right - 10.0)
         }
         Visual::Golden => {

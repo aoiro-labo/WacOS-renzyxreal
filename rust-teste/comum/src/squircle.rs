@@ -133,6 +133,20 @@ pub unsafe fn squircle(f: &ID2D1Factory, r: RectF, radius: f32) -> Option<ID2D1P
     s.Close().ok()?;
     Some(g)
 }
+/// preenche um retangulo com o canto continuo (squircle) de raio `radius` na cor `c` (paineis de vidro, capsulas)
+pub unsafe fn fill(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, r: RectF, radius: f32, c: crate::Cor) {
+    let Ok(f) = rt.GetFactory() else { return };
+    let Some(g) = squircle(&f, r, radius) else { return };
+    br.SetColor(&c);
+    rt.FillGeometry(&g, br, None);
+}
+/// contorno de um retangulo com o canto continuo (squircle) de raio `radius` na cor `c` e espessura `w`
+pub unsafe fn stroke(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, r: RectF, radius: f32, c: crate::Cor, w: f32) {
+    let Ok(f) = rt.GetFactory() else { return };
+    let Some(g) = squircle(&f, r, radius) else { return };
+    br.SetColor(&c);
+    rt.DrawGeometry(&g, br, w, None);
+}
 
 /// Windows 11 (build 22000 ou maior): o DWM já arredonda as janelas (DWMWA_WINDOW_CORNER_PREFERENCE); no Windows 10
 /// esse atributo não existe e o app precisa desenhar os cantos
