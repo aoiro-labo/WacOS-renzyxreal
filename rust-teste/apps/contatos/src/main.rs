@@ -204,8 +204,9 @@ fn paint_golden() {
     let top = mix(base, neutral, 0.78);
     let bottom = mix(base, if dark { rgb(40, 38, 36, 1.0) } else { rgb(150, 143, 132, 1.0) }, 0.85);
     unsafe {
+        // o fundo cobre a janela toda (inclusive a margem ao redor do painel de vidro flutuante)
         if let Some(lb) = linear(app2d::rt(), &[(0.0, top), (1.0, bottom)], pt(0.0, 0.0), pt(0.0, sz.height)) {
-            app2d::rt().FillRectangle(&rf(sbw, 0.0, sz.width, sz.height), &lb);
+            app2d::rt().FillRectangle(&rf(0.0, 0.0, sz.width, sz.height), &lb);
         }
     }
     let white = rgb(255, 255, 255, 1.0);
