@@ -425,18 +425,21 @@ fn view_title(i: usize) -> String {
 
 fn paint_side_golden(sz: (f32, f32), dark: bool, text_c: Cor, gray: Cor, pink: Cor) {
     let sb = a().sb;
-    fill(rf(0.0, 0.0, sb, sz.1), sidebar_color(), 0.0);
-    fill(rf(sb - 0.5, 0.0, sb, sz.1), if dark { rgb(0, 0, 0, 0.5) } else { rgb(0, 0, 0, 0.08) }, 0.0);
-    text(&tr("Biblioteca"), tf("sec"), rf(16.0, 58.0, sb, 74.0), gray);
+    let pr = side_backdrop(sb, sz.1, dark);
+    let th = side_tahoe();
+    let py = if th { 8.0 } else { 0.0 };
+    let lx = if th { pr.left + 8.0 } else { 16.0 };
+    let rx = |pad: f32| if th { pr.right - pad } else { sb - pad };
+    text(&tr("Biblioteca"), tf("sec"), rf(lx, 58.0 + py, pr.right, 74.0 + py), gray);
     for i in 0..4 {
-        let cy = 92.0 + i as f32 * 32.0;
-        let r = rf(10.0, cy - 16.0, sb - 10.0, cy + 16.0);
+        let cy = 92.0 + py + i as f32 * 32.0;
+        let r = rf(if th { pr.left + 6.0 } else { 10.0 }, cy - 16.0, rx(if th { 6.0 } else { 10.0 }), cy + 16.0);
         let on = i as i32 == a().view;
         if on {
             fill(r, if dark { rgb(255, 255, 255, 0.10) } else { rgb(0, 0, 0, 0.07) }, 9.0);
         }
-        text(ICONS[i], tf("icon"), rf(26.0, r.top, 48.0, r.bottom), pink);
-        text(&view_title(i), tf(if on { "sideb" } else { "side" }), rf(55.0, r.top, r.right - 6.0, r.bottom), text_c);
+        text(ICONS[i], tf("icon"), rf(r.left + 16.0, r.top, r.left + 38.0, r.bottom), pink);
+        text(&view_title(i), tf(if on { "sideb" } else { "side" }), rf(r.left + 45.0, r.top, r.right - 6.0, r.bottom), text_c);
         hit(1, i as i32, r);
     }
 }

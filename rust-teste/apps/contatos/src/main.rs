@@ -285,26 +285,30 @@ fn paint_golden() {
         }
     }
     if sbw > 0.0 {
-        fill(rf(0.0, 0.0, sbw, sz.height), if dark { rgb(30, 30, 30, 1.0) } else { rgb(255, 255, 255, 1.0) }, 0.0);
-        fill(rf(sbw - 0.5, 0.0, sbw, sz.height), if dark { rgb(0, 0, 0, 0.5) } else { rgb(0, 0, 0, 0.12) }, 0.0);
-        let sb = rf(114.0 - 18.5, 26.0 - 18.5, 114.0 + 18.5, 26.0 + 18.5);
+        let pr = side_backdrop(sbw, sz.height, dark);
+        let th = side_tahoe();
+        let sy = if th { 8.0 } else { 0.0 };
+        let sb = rf(114.0 - 18.5, 26.0 - 18.5 + sy, 114.0 + 18.5, 26.0 + 18.5 + sy);
         glass_button(sb, dark, false);
-        icon_sidebar(pt(114.0, 26.0), text_c);
+        icon_sidebar(pt(114.0, 26.0 + sy), text_c);
         hit(8, 0, sb);
         bar_button(sb);
-        let add = rf(397.0 - 18.5, 26.0 - 18.5, 397.0 + 18.5, 26.0 + 18.5);
+        let ax = if th { pr.right - 28.0 } else { 397.0 };
+        let add = rf(ax - 18.5, 26.0 - 18.5 + sy, ax + 18.5, 26.0 + 18.5 + sy);
         glass_button(add, dark, false);
-        icon_plus(pt(397.0, 26.0), text_c, 7.0);
+        icon_plus(pt(ax, 26.0 + sy), text_c, 7.0);
         hit(3, 0, add);
         bar_button(add);
-        let sr = rf(8.0, 53.0, 415.0, 89.0);
+        let sr = rf(if th { pr.left + 10.0 } else { 8.0 }, 53.0 + sy, if th { pr.right - 10.0 } else { 415.0 }, 89.0 + sy);
         glass_field(sr, dark);
-        icon_search(pt(30.0, 71.0), gray, 1.0);
+        icon_search(pt(sr.left + 22.0, sr.top + 18.0), gray, 1.0);
         let q = a().query.clone();
         text(&if q.is_empty() { tr("Buscar") } else { q.clone() }, tf!(search), rf(sr.left + 38.0, sr.top, sr.right - 12.0, sr.bottom), if q.is_empty() { gray } else { text_c });
         hit(4, 0, sr);
-        push_clip(rf(0.0, 92.0, sbw, sz.height));
-        let mut y = G_LIST - a().scroll;
+        let lx = if th { pr.left + 6.0 } else { 10.0 };
+        let rx = if th { pr.right - 6.0 } else { 413.0 };
+        push_clip(rf(if th { pr.left + 4.0 } else { 0.0 }, 92.0 + sy, if th { pr.right - 4.0 } else { sbw }, sz.height));
+        let mut y = G_LIST + sy - a().scroll;
         for id in shown() {
             let p = find(id).unwrap().clone();
             let n = sem_nome(&p.f[F_NAME]);
@@ -315,25 +319,26 @@ fn paint_golden() {
             } else {
                 p.f[F_EMAIL].clone()
             };
-            let r = rf(10.0, y, 413.0, y + G_ROW);
+            let r = rf(lx, y, rx, y + G_ROW);
             let on = p.id == a().sel;
             if on {
                 fill(r, if semaforo::aqua() { rgb(0, 136, 255, 1.0) } else { rgb(10, 132, 255, 1.0) }, 10.0);
             }
-            let av = pt(34.0, y + G_ROW / 2.0);
+            let av = pt(r.left + 24.0, y + G_ROW / 2.0);
             circle(av, 18.0, avatar_color(&p.f[F_NAME]), true, 1.5);
             text(&initials(&p.f[F_NAME]), tf!(init_small), rf(av.x - 18.0, av.y - 18.0, av.x + 18.0, av.y + 18.0), white);
             let two = !sub.is_empty();
-            text(&n, tf!(row_b), rf(60.0, if two { y + 7.0 } else { y }, r.right - 8.0, if two { y + 26.0 } else { y + G_ROW }), if on { white } else { text_c });
+            let tx = r.left + 50.0;
+            text(&n, tf!(row_b), rf(tx, if two { y + 7.0 } else { y }, r.right - 8.0, if two { y + 26.0 } else { y + G_ROW }), if on { white } else { text_c });
             if two {
-                text(&sub, tf!(sub), rf(60.0, y + 26.0, r.right - 8.0, y + 44.0), if on { rgb(255, 255, 255, 0.78) } else { gray });
+                text(&sub, tf!(sub), rf(tx, y + 26.0, r.right - 8.0, y + 44.0), if on { rgb(255, 255, 255, 0.78) } else { gray });
             }
             hit(1, p.id, r);
             y += G_ROW;
         }
         pop_clip();
         if a().c.is_empty() {
-            text(&tr("Nenhum Contato"), tf!(center), rf(0.0, G_LIST, sbw, sz.height * 0.6), gray);
+            text(&tr("Nenhum Contato"), tf!(center), rf(if th { pr.left } else { 0.0 }, G_LIST + sy, if th { pr.right } else { sbw }, sz.height * 0.6), gray);
         }
     } else {
         // sem a barra lateral, o botão abre o canto: com os três botões à esquerda (faixa de 79 pt) ficava a 114; com

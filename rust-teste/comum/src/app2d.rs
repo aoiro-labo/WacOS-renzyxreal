@@ -1077,6 +1077,45 @@ pub fn sidebar_color() -> Cor {
     }
     tinted(if dark() { rgb(40, 40, 42, 1.0) } else { rgb(242, 242, 245, 1.0) })
 }
+/// Painel esquerdo dos apps: Sequoia (coluna inteira translucida), Tahoe (painel flutuante de canto 18, margem 8)
+/// e Golden Gate (coluna inteira de cor cheia). O fundo de cada app decide se o vidro mostra a area de trabalho,
+/// o conteudo do app (Mapas) ou uma cor propria; aqui ficam so a geometria e o fundo padrao dos apps app2d.
+pub fn side_tahoe() -> bool {
+    crate::tema::atual() == crate::tema::Tema::Tahoe
+}
+pub fn side_golden() -> bool {
+    crate::tema::atual() == crate::tema::Tema::GoldenGate
+}
+/// Retangulo do painel liquido (Tahoe/Golden). No Tahoe flutua com 8 px de margem; no Golden/Sequoia vai ate a borda.
+pub fn side_panel_rect(sb: f32, h: f32) -> RectF {
+    if side_tahoe() {
+        rf(8.0, 8.0, sb - 4.0, h - 8.0)
+    } else {
+        rf(0.0, 0.0, sb, h)
+    }
+}
+/// Desenha o fundo do painel esquerdo no estilo liquido (Tahoe/Golden) e devolve o retangulo do painel.
+pub fn side_backdrop(sb: f32, h: f32, dark: bool) -> RectF {
+    let r = side_panel_rect(sb, h);
+    if side_tahoe() {
+        let k = 18.0;
+        for i in (1..=4).rev() {
+            let i = i as f32;
+            fill(rf(r.left - i * 0.5, r.top + i * 0.6, r.right + i * 0.5, r.bottom + i * 1.2), col(0.0, 0.0, 0.0, if dark { 0.10 } else { 0.03 }), k + i);
+        }
+        fill(r, sidebar_color(), k);
+        stroke_rect(
+            rf(r.left + 0.25, r.top + 0.25, r.right - 0.25, r.bottom - 0.25),
+            if dark { rgb(255, 255, 255, 0.12) } else { rgb(0, 0, 0, 0.07) },
+            k - 0.25,
+            0.5,
+        );
+    } else {
+        fill(rf(0.0, 0.0, sb, h), sidebar_color(), 0.0);
+        fill(rf(sb - 0.5, 0.0, sb, h), if dark { rgb(0, 0, 0, 0.5) } else { rgb(0, 0, 0, 0.08) }, 0.0);
+    }
+    r
+}
 
 /// Grava um ajuste (pelo Shell, se estiver aberto; senão direto no arquivo)
 pub fn set_app_setting(key: &str, v: &str) {

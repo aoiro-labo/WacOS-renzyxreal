@@ -639,33 +639,36 @@ fn paint_golden() {
         let dark = dark();
         let text_c = if dark { rgb(245, 245, 247, 1.0) } else { rgb(29, 29, 31, 1.0) };
         let gray = if dark { rgb(152, 152, 157, 1.0) } else { rgb(134, 134, 139, 1.0) };
-        fill(rf(0.0, 0.0, sbg, sz.height), sidebar_color(), 0.0);
-        fill(rf(sbg - 0.5, 0.0, sbg, sz.height), if dark { rgb(0, 0, 0, 0.5) } else { rgb(0, 0, 0, 0.12) }, 0.0);
-        let tb = rf(226.0, 8.0, 262.0, 44.0);
+        let pr = side_backdrop(sbg, sz.height, dark);
+        let th = side_tahoe();
+        let sy = if th { 8.0 } else { 0.0 };
+        let sx0 = if th { pr.left + 9.0 } else { 9.0 };
+        let sx1 = if th { pr.right - 8.0 } else { 262.0 };
+        let tb = rf(if th { pr.right - 44.0 } else { 226.0 }, 8.0 + sy, if th { pr.right - 8.0 } else { 262.0 }, 44.0 + sy);
         glass_button(tb, dark, false);
-        icon_sidebar(pt(244.0, 26.0), text_c);
+        icon_sidebar(pt((tb.left + tb.right) / 2.0, (tb.top + tb.bottom) / 2.0), text_c);
         bar_button(tb);
         hit(3, 0, tb);
-        let sr = rf(9.0, 63.0, 262.0, 97.0);
+        let sr = rf(sx0, 63.0 + sy, sx1, 97.0 + sy);
         glass_field(sr, dark);
-        icon_search(pt(27.0, 80.0), gray, 0.9);
+        icon_search(pt(sr.left + 18.0, sr.top + 17.0), gray, 0.9);
         if app2d::s().field.h.0.is_null() {
-            text(&tr("Buscar"), tf("searchg"), rf(40.0, sr.top, sr.right - 10.0, sr.bottom), gray);
+            text(&tr("Buscar"), tf("searchg"), rf(sr.left + 31.0, sr.top, sr.right - 10.0, sr.bottom), gray);
         }
         hit(2, 0, sr);
-        let mut y = 108.0;
-        push_clip(rf(0.0, 100.0, sbg, sz.height));
+        let mut y = 108.0 + sy;
+        push_clip(rf(pr.left + 4.0, 100.0 + sy, pr.right - 4.0, sz.height));
         if a().achados.is_empty() {
             for i in 0..a().places.len() {
-                city_card(i, rf(9.0, y, 262.0, y + 70.0), true, dark, text_c, gray);
+                city_card(i, rf(sx0, y, sx1, y + 70.0), true, dark, text_c, gray);
                 y += 76.0;
             }
         } else {
-            lista(y, 9.0, 262.0, text_c, gray);
+            lista(y, sx0, sx1, text_c, gray);
         }
         pop_clip();
         if !a().status.is_empty() {
-            text(&a().status.clone(), tf("small"), rf(12.0, sz.height - 30.0, sbg - 10.0, sz.height - 8.0), gray);
+            text(&a().status.clone(), tf("small"), rf(pr.left + 12.0, sz.height - 30.0 - sy, pr.right - 10.0, sz.height - 8.0 - sy), gray);
         }
     }
     let add_x = if side { 297.0 } else { comum::semaforo::faixa_esq() + 67.0 };

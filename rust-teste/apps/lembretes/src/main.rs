@@ -349,10 +349,11 @@ fn paint_golden() {
     let sb = a().sb;
     let s0 = if a().hide_side { 0.0 } else { sb };
     if !a().hide_side {
-        fill(rf(0.0, 0.0, sb, sz.height), if dark { rgb(43, 41, 40, 1.0) } else { rgb(237, 237, 236, 1.0) }, 0.0);
-        fill(rf(sb - 0.5, 0.0, sb, sz.height), if dark { rgb(0, 0, 0, 0.5) } else { rgb(0, 0, 0, 0.08) }, 0.0);
-        let nl = rf(271.0, 8.0, 307.0, 44.0);
-        let tg = rf(315.0, 8.0, 351.0, 44.0);
+        let pr = side_backdrop(sb, sz.height, dark);
+        let th = side_tahoe();
+        let sy = if th { 8.0 } else { 0.0 };
+        let nl = rf(if th { pr.right - 86.0 } else { 271.0 }, 8.0 + sy, if th { pr.right - 50.0 } else { 307.0 }, 44.0 + sy);
+        let tg = rf(if th { pr.right - 42.0 } else { 315.0 }, 8.0 + sy, if th { pr.right - 6.0 } else { 351.0 }, 44.0 + sy);
         glass_button(nl, dark, false);
         glass_button(tg, dark, false);
         unsafe {
@@ -377,8 +378,8 @@ fn paint_golden() {
         let cores: [(u32, u32); 5] = [(0x6EB6EB, 0x4A96DE), (0xEE8C8C, 0xE1696E), (0x737373, 0x505050), (0xF3BE8C, 0xE8A064), (0xA5AAAF, 0x82878E)];
         let cc = |c: u32| rgb(((c >> 16) & 255) as i32, ((c >> 8) & 255) as i32, (c & 255) as i32, 1.0);
         for (i, t) in TILES.iter().enumerate() {
-            let x = if i % 2 == 1 { 186.5 } else { 17.5 };
-            let y = 53.5 + (i / 2) as f32 * 66.0;
+            let x = if i % 2 == 1 { if th { pr.right - 168.0 } else { 186.5 } } else if th { pr.left + 10.0 } else { 17.5 };
+            let y = 53.5 + sy + (i / 2) as f32 * 66.0;
             let r = rf(x, y, x + 162.5, y + 59.0);
             unsafe {
                 if let Some(lb) = linear(app2d::rt(), &[(0.0, cc(cores[i].0)), (1.0, cc(cores[i].1))], pt(r.left, r.top), pt(r.right, r.bottom)) {
@@ -394,11 +395,11 @@ fn paint_golden() {
             text(&tile_name(t), tf("cardg"), rf(x + 10.0, y + 28.0, x + 158.0, y + 52.0), w);
             hit(1, t.sel, r);
         }
-        let mut y = 53.5 + 3.0 * 66.0 + 12.0;
-        text(&tr("Minhas Listas"), tf("headg"), rf(25.0, y, sb - 10.0, y + 22.0), gray);
+        let mut y = 53.5 + sy + 3.0 * 66.0 + 12.0;
+        text(&tr("Minhas Listas"), tf("headg"), rf(if th { pr.left + 14.0 } else { 25.0 }, y, if th { pr.right - 6.0 } else { sb - 10.0 }, y + 22.0), gray);
         y += 26.0;
         for l in a().lists.clone() {
-            let r = rf(13.0, y, sb - 6.0, y + 36.0);
+            let r = rf(if th { pr.left + 6.0 } else { 13.0 }, y, if th { pr.right - 6.0 } else { sb - 6.0 }, y + 36.0);
             let on = a().sel == l.id;
             if on {
                 fill(r, if dark { rgb(255, 255, 255, 0.10) } else { rgb(0, 0, 0, 0.075) }, 10.0);
@@ -414,7 +415,7 @@ fn paint_golden() {
             hit(2, l.id, r);
             y += 36.0;
         }
-        let add = rf(17.5, sz.height - 40.0, sb - 10.0, sz.height - 10.0);
+        let add = rf(if th { pr.left + 10.0 } else { 17.5 }, sz.height - 40.0 - sy, if th { pr.right - 10.0 } else { sb - 10.0 }, sz.height - 10.0 - sy);
         text(&format!("+  {}", tr("Adicionar Lista")), tf("infog"), add, gray);
         hit(3, 0, add);
     }

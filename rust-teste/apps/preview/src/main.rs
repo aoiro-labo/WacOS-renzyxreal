@@ -1238,13 +1238,28 @@ fn paint() {
         rt.PopAxisAlignedClip();
         a().thumb_hits.clear();
         if xs > 0.0 {
-            // coluna das miniaturas
+            // coluna das miniaturas: Tahoe flutua (margem 8, canto 18); Golden Gate fica colada de cima a baixo
             let side_c = c2(dark, col(0.17, 0.165, 0.16, 1.0), col(0.93, 0.93, 0.925, 1.0));
-            br.SetColor(&side_c);
-            rt.FillRectangle(&rf(0.0, 0.0, xs, tb + vh), &br);
-            br.SetColor(&c2(dark, col(0.0, 0.0, 0.0, 0.5), col(0.0, 0.0, 0.0, 0.10)));
-            rt.FillRectangle(&rf(xs - 0.5, 0.0, xs, tb + vh), &br);
-            rt.PushAxisAlignedClip(&rf(0.0, TOOLH, xs, tb + vh), D2D1_ANTIALIAS_MODE_ALIASED);
+            let th = app2d::side_tahoe();
+            let full_h = tb + vh;
+            let panel = if th { rf(8.0, TOOLH + 8.0, xs - 4.0, full_h - 8.0) } else { rf(0.0, 0.0, xs, full_h) };
+            if th {
+                for k in (1..=4).rev() {
+                    let k = k as f32;
+                    br.SetColor(&col(0.0, 0.0, 0.0, if dark { 0.10 } else { 0.03 }));
+                    rt.FillRoundedRectangle(&rr(rf(panel.left - k * 0.5, panel.top + k * 0.6, panel.right + k * 0.5, panel.bottom + k * 1.2), 18.0 + k, 18.0 + k), &br);
+                }
+                br.SetColor(&side_c);
+                rt.FillRoundedRectangle(&rr(panel, 18.0, 18.0), &br);
+                br.SetColor(&c2(dark, col(1.0, 1.0, 1.0, 0.12), col(0.0, 0.0, 0.0, 0.07)));
+                rt.DrawRoundedRectangle(&rr(rf(panel.left + 0.25, panel.top + 0.25, panel.right - 0.25, panel.bottom - 0.25), 17.75, 17.75), &br, 0.5, None);
+            } else {
+                br.SetColor(&side_c);
+                rt.FillRectangle(&rf(0.0, 0.0, xs, full_h), &br);
+                br.SetColor(&c2(dark, col(0.0, 0.0, 0.0, 0.5), col(0.0, 0.0, 0.0, 0.10)));
+                rt.FillRectangle(&rf(xs - 0.5, 0.0, xs, full_h), &br);
+            }
+            rt.PushAxisAlignedClip(&rf(if th { panel.left + 2.0 } else { 0.0 }, if th { panel.top } else { TOOLH }, if th { panel.right - 2.0 } else { xs }, full_h), D2D1_ANTIALIAS_MODE_ALIASED);
             let cur = current_page();
             let mut y = TOOLH + 8.0 - a().thumb_scroll;
             let tw2 = xs - 62.0;
@@ -1294,7 +1309,7 @@ fn paint() {
         let wd = vw + xs;
         br.SetColor(&c2(dark, col(0.17, 0.17, 0.18, 1.0), col(0.965, 0.965, 0.965, 1.0)));
         rt.FillRectangle(&rf(xs, 0.0, wd, TOOLH), &br);
-        if xs > 0.0 {
+        if xs > 0.0 && !app2d::side_tahoe() {
             br.SetColor(&c2(dark, col(0.17, 0.165, 0.16, 1.0), col(0.93, 0.93, 0.925, 1.0)));
             rt.FillRectangle(&rf(0.0, 0.0, xs - 0.5, TOOLH), &br);
         }

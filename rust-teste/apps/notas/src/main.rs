@@ -368,8 +368,13 @@ fn colors_normal() -> Pal {
 fn colors() -> Pal {
     let mut p = colors_normal();
     if mac26() && !semaforo::leopard() {
-        // um véu na cor medida na foto (claro 236,236,240; escuro 32,34,38) a 72 % sobre o acrílico
-        p.side = if a().dark { rgb(32, 34, 38, 0.72) } else { rgb(236, 236, 240, 0.72) };
+        if app2d::side_golden() {
+            // Golden Gate: a barra lateral e uma coluna de cor cheia, de cima a baixo
+            p.side = if a().dark { rgb(43, 41, 40, 1.0) } else { rgb(237, 237, 236, 1.0) };
+        } else {
+            // Tahoe: painel flutuante de vidro; um veu na cor medida na foto (claro 236,236,240; escuro 32,34,38) a 72 %
+            p.side = if a().dark { rgb(32, 34, 38, 0.72) } else { rgb(236, 236, 240, 0.72) };
+        }
     }
     p
 }
@@ -508,12 +513,15 @@ fn build_side() {
 }
 fn side_row_rect(s: &SideItem) -> RectF {
     let inn = if mac26() { 0.5 } else { 1.0 };
-    let y = s.y - a().side_scroll;
-    rf(10.0, y + inn, side_w() - 10.0, y + side_row_h() - inn)
+    let th = app2d::side_tahoe();
+    let y = s.y - a().side_scroll + if th { 8.0 } else { 0.0 };
+    let (l, r) = if th { (16.0, side_w() - 12.0) } else { (10.0, side_w() - 10.0) };
+    rf(l, y + inn, r, y + side_row_h() - inn)
 }
 fn new_folder_rect() -> RectF {
     let (_, h) = client_dip();
-    rf(10.0, h - 34.0, side_w() - 10.0, h - 8.0)
+    let th = app2d::side_tahoe();
+    rf(10.0, h - 34.0 - if th { 8.0 } else { 0.0 }, side_w() - 10.0, h - 8.0 - if th { 8.0 } else { 0.0 })
 }
 fn hit_side(p: Ponto) -> i32 {
     if a().side_hidden || p.x >= side_w() || p.y < TOOLBAR_H || p.y >= client_dip().1 - 40.0 {
@@ -988,12 +996,14 @@ unsafe fn draw_sidebar(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &
     }
     let (_, ch) = client_dip();
     let (dark, m26) = (a().dark, mac26());
-    rt.PushAxisAlignedClip(&rf(0.0, TOOLBAR_H, side_w(), ch - 40.0), D2D1_ANTIALIAS_MODE_ALIASED);
+    let th = app2d::side_tahoe();
+    let sx = if th { 8.0 } else { 0.0 };
+    rt.PushAxisAlignedClip(&rf(if th { 14.0 } else { 0.0 }, TOOLBAR_H, if th { side_w() - 8.0 } else { side_w() }, if th { ch - 12.0 } else { ch - 40.0 }), D2D1_ANTIALIAS_MODE_ALIASED);
     let folder_c = if dark { col(1.0, 0.8, 0.04, 1.0) } else { col(0.95, 0.7, 0.0, 1.0) };
     for s in a().side.clone() {
-        let y = s.y - a().side_scroll;
+        let y = s.y - a().side_scroll + if th { 8.0 } else { 0.0 };
         if s.header {
-            text(rt, br, &s.name, &a().f.f11b, rf(if m26 { 16.0 } else { 18.0 }, y + 10.0, side_w() - 12.0, y + SIDE_HDR_H - 2.0), pal.text3);
+            text(rt, br, &s.name, &a().f.f11b, rf(sx + if m26 { 16.0 } else { 18.0 }, y + 10.0, side_w() - 12.0, y + SIDE_HDR_H - 2.0), pal.text3);
             continue;
         }
         let r = side_row_rect(&s);
@@ -1009,7 +1019,7 @@ unsafe fn draw_sidebar(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &
         }
         let cy = (r.top + r.bottom) / 2.0;
         // macOS 26: a pasta é um contorno azul-ardósia, e o texto vem 4 pt mais perto
-        let (gx, nx) = if m26 { (25.0, 40.0) } else { (29.0, 44.0) };
+        let (gx, nx) = if m26 { (25.0 + sx, 40.0 + sx) } else { (29.0 + sx, 44.0 + sx) };
         let gc = if m26 {
             if dark {
                 rgb(139, 168, 199, 1.0)
@@ -1035,7 +1045,7 @@ unsafe fn draw_sidebar(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &
         let cnt = if s.count > 0 { text_w(&a().f.count, &s.count.to_string()) } else { 0.0 };
         text(rt, br, &s.name, if sel && m26 { &a().f.f13b } else { &a().f.f13 }, rf(nx, r.top, r.right - cnt - 14.0, r.bottom), pal.text);
         if s.count > 0 {
-            text(rt, br, &s.count.to_string(), &a().f.count, rf(r.right - 60.0, r.top, r.right - 8.0, r.bottom), pal.text2);
+            text(rt, br, &s.count.to_string(), &a().f.count, rf(if th { r.right - 52.0 } else { r.right - 60.0 }, r.top, if th { r.right - 4.0 } else { r.right - 8.0 }, r.bottom), pal.text2);
         }
     }
     rt.PopAxisAlignedClip();
@@ -1044,8 +1054,9 @@ unsafe fn draw_sidebar(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &
     }
     let nr = new_folder_rect();
     let cy = (nr.top + nr.bottom) / 2.0;
-    glyph(rt, br, "plus.circle", 27.0, cy, 15.0, 15.0, pal.text2);
-    text(rt, br, &tr("Nova Pasta"), &a().f.f13, rf(42.0, nr.top, nr.right, nr.bottom), pal.text2);
+    let nfx = if th { 8.0 } else { 0.0 };
+    glyph(rt, br, "plus.circle", 27.0 + nfx, cy, 15.0, 15.0, pal.text2);
+    text(rt, br, &tr("Nova Pasta"), &a().f.f13, rf(42.0 + nfx, nr.top, nr.right, nr.bottom), pal.text2);
 }
 unsafe fn draw_toolbar_buttons(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, pal: &Pal) {
     let dark = a().dark;
@@ -1724,14 +1735,39 @@ unsafe fn render(rt: &ID2D1RenderTarget) {
     let (cw, ch) = client_dip();
     let Ok(br) = rt.CreateSolidColorBrush(&pal.text, None) else { return };
     layout_buttons();
-    // a lateral: o acrílico do DWM (com a Composição; sem ela, chapado) com o véu por cima; lista e editor sólidos
-    // (Windows 10: sem o quadro do DWM não há acrílico atrás da lateral, que ficava preta; chapado também)
+    // a lateral: no Sequoia e no Golden Gate ocupa a coluna inteira; no Tahoe e um painel flutuante de vidro
+    // (margem 8, canto 18), com a lista/base atras das margens. No Golden Gate a coluna e de cor cheia.
+    let th = app2d::side_tahoe();
+    let sw = side_w();
+    let pr = if th { rf(8.0, 0.0, sw - 4.0, ch - 8.0) } else { rf(0.0, 0.0, sw, ch) };
     if GFX.get().is_none() || cantos_win10() {
         br.SetColor(&acrilico());
-        rt.FillRectangle(&rf(0.0, 0.0, side_w(), ch), &br);
+        rt.FillRectangle(&rf(0.0, 0.0, sw, ch), &br);
     }
-    br.SetColor(&pal.side);
-    rt.FillRectangle(&rf(0.0, 0.0, side_w(), ch), &br);
+    if th {
+        let mut furou = false;
+        if let Ok(f) = rt.GetFactory() {
+            let hole = comum::squircle::squircle(&f, pr, 18.0);
+            if let (Ok(all), Some(hole), Ok(rest)) = (f.CreateRectangleGeometry(&rf(0.0, 0.0, sw, ch)), &hole, f.CreatePathGeometry()) {
+                if let Ok(sk) = rest.Open() {
+                    if all.CombineWithGeometry(hole, D2D1_COMBINE_MODE_EXCLUDE, None, 0.25, &sk).is_ok() && sk.Close().is_ok() {
+                        br.SetColor(&pal.list);
+                        rt.FillGeometry(&rest, &br, None);
+                        furou = true;
+                    }
+                }
+            }
+        }
+        if !furou {
+            br.SetColor(&pal.list);
+            rt.FillRectangle(&rf(0.0, 0.0, sw, ch), &br);
+        }
+        fill_rr(rt, &br, pr, 18.0, pal.side);
+        stroke_rr(rt, &br, inflate(pr, -0.5), 17.5, if a().dark { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.08) }, 1.0);
+    } else {
+        br.SetColor(&pal.side);
+        rt.FillRectangle(&rf(0.0, 0.0, sw, ch), &br);
+    }
     let gal = a().gallery;
     if gal {
         br.SetColor(&pal.editor);

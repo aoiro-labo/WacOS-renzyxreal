@@ -634,26 +634,29 @@ fn paint_golden(sz: D2D_SIZE_F, dark: bool) {
     }
     let sb = a().sb;
     if !a().sb_hidden {
-        fill(rf(0.0, 0.0, sb, sz.height), sidebar_color(), 0.0);
-        fill(rf(sb - 0.5, 0.0, sb, sz.height), if dark { rgb(0, 0, 0, 0.5) } else { rgb(0, 0, 0, 0.08) }, 0.0);
-        let tbtn = rf(172.0, cy - 18.0, 208.0, cy + 18.0);
+        let pr = side_backdrop(sb, sz.height, dark);
+        let th = side_tahoe();
+        let sy = if th { 8.0 } else { 0.0 };
+        let lx = if th { pr.left + 8.0 } else { 10.0 };
+        let rx = if th { pr.right - 8.0 } else { sb - 10.0 };
+        let tbtn = rf(if th { pr.right - 44.0 } else { 172.0 }, cy - 18.0 + sy, if th { pr.right - 8.0 } else { 208.0 }, cy + 18.0 + sy);
         glass_button(tbtn, dark, false);
-        icon_sidebar(pt(190.0, cy), text_c);
+        icon_sidebar(pt((tbtn.left + tbtn.right) / 2.0, (tbtn.top + tbtn.bottom) / 2.0), text_c);
         a().gh.push((2, 0, tbtn));
         bar_button(tbtn);
         let icons = ["\u{E8B9}", "\u{EB51}", "\u{E823}", "\u{E714}", "\u{E722}"];
         let order = [0, 1, 2, 4, 3];
         let ys = [68.0, 132.0, 164.0, 196.0, 228.0];
-        text(&tr("Fixados"), tf("sec"), rf(16.0, 98.0, sb, 114.0), gray);
+        text(&tr("Fixados"), tf("sec"), rf(lx, 98.0 + sy, pr.right, 114.0 + sy), gray);
         for k in 0..5 {
             let v = order[k];
-            let r = rf(10.0, ys[k] - 16.0, sb - 10.0, ys[k] + 16.0);
+            let r = rf(lx, ys[k] - 16.0 + sy, rx, ys[k] + 16.0 + sy);
             let on = v == a().view;
             if on {
                 fill(r, if dark { rgb(255, 255, 255, 0.10) } else { rgb(0, 0, 0, 0.07) }, 9.0);
             }
-            glyph(icons[k], rf(26.0, r.top, 48.0, r.bottom), accent);
-            text(&tr(NAMES[v as usize]), tf(if on { "sideb" } else { "side" }), rf(55.0, r.top, r.right - 6.0, r.bottom), text_c);
+            glyph(icons[k], rf(r.left + 16.0, r.top, r.left + 38.0, r.bottom), accent);
+            text(&tr(NAMES[v as usize]), tf(if on { "sideb" } else { "side" }), rf(r.left + 45.0, r.top, r.right - 6.0, r.bottom), text_c);
             a().gh.push((1, v, r));
         }
     } else {

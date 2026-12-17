@@ -697,8 +697,9 @@ fn check(box_: RectF) {
 }
 
 fn sidebar_list_bounds(height: f32, golden: bool) -> (f32, f32) {
-    let top = if golden { 84.5 } else { a().tb + 36.0 };
-    let footer = if golden { (height - 272.0).max(top + 30.0) } else { (height - 49.0).max(top + 30.0) };
+    let sy = if golden && side_tahoe() { 8.0 } else { 0.0 };
+    let top = if golden { 84.5 + sy } else { a().tb + 36.0 };
+    let footer = if golden { (height - 272.0 - sy).max(top + 30.0) } else { (height - 49.0).max(top + 30.0) };
     (top, footer)
 }
 
@@ -744,9 +745,10 @@ fn paint_golden() {
     let tb = a().tb;
     fill(rf(x0, 0.0, sz.width, tb), if dark { rgb(30, 30, 30, 1.0) } else { rgb(255, 255, 255, 1.0) }, 0.0);
     if a().side {
-        fill(rf(0.0, 0.0, side_w, sz.height), if dark { rgb(43, 41, 40, 1.0) } else { rgb(237, 237, 236, 1.0) }, 0.0);
-        fill(rf(side_w - 0.5, 0.0, side_w, sz.height), if dark { rgb(0, 0, 0, 0.5) } else { rgb(0, 0, 0, 0.08) }, 0.0);
-        let grp = rf(133.5, 8.0, 211.0, 44.0);
+        let pr = side_backdrop(side_w, sz.height, dark);
+        let th = side_tahoe();
+        let sy = if th { 8.0 } else { 0.0 };
+        let grp = rf(if th { 131.5 } else { 133.5 }, 8.0 + sy, if th { 209.0 } else { 211.0 }, 44.0 + sy);
         glass_button(grp, dark, false);
         let b1 = rf(grp.left + 4.0, 12.0, grp.left + 35.0, 40.0);
         let b2 = rf(grp.right - 35.0, 12.0, grp.right - 4.0, 40.0);
@@ -763,14 +765,16 @@ fn paint_golden() {
         }
         hit(5, 0, 0, b1);
         bar_button(grp);
-        text(&tr("Calendários"), tf("secg"), rf(20.0, 58.0, side_w - 14.0, 78.0), gray);
+        text(&tr("Calendários"), tf("secg"), rf(if th { pr.left + 12.0 } else { 20.0 }, 58.0 + sy, if th { pr.right - 8.0 } else { side_w - 14.0 }, 78.0 + sy), gray);
         let (list_top, footer) = sidebar_list_bounds(sz.height, true);
         a().calendar_scroll = a().calendar_scroll.min(sidebar_scroll_max(sz.height, true));
         let mut y = list_top - a().calendar_scroll;
-        push_clip(rf(0.0, list_top, side_w, footer));
+        push_clip(rf(if th { pr.left + 4.0 } else { 0.0 }, list_top, if th { pr.right - 4.0 } else { side_w }, footer));
+        let lx = if th { pr.left + 8.0 } else { 10.0 };
+        let rx = if th { pr.right - 6.0 } else { side_w - 10.0 };
         for (i, c) in a().cals.clone().iter().enumerate() {
-            let r = rf(10.0, y, side_w - 10.0, y + 31.5);
-            let box_ = rf(17.5, y + 9.25, 30.5, y + 22.25);
+            let r = rf(lx, y, rx, y + 31.5);
+            let box_ = rf(lx + 7.5, y + 9.25, lx + 20.5, y + 22.25);
             let cc = ev_color(c.color);
             if c.on {
                 fill(box_, cc, 3.0);
@@ -778,16 +782,16 @@ fn paint_golden() {
             } else {
                 stroke_rect(box_, cc, 3.0, 1.3);
             }
-            text(&c.name, tf("sideg"), rf(41.5, r.top, r.right, r.bottom), text_c);
+            text(&c.name, tf("sideg"), rf(lx + 31.5, r.top, r.right, r.bottom), text_c);
             clipped_sidebar_hit(6, i as i32, r, list_top, footer);
             y += 31.5;
         }
-        let add = rf(17.5, y + 2.0, side_w - 14.0, y + 30.0);
+        let add = rf(lx + 7.5, y + 2.0, rx, y + 30.0);
         text(&format!("+  {}", tr("Novo Calendário")), tf("sideg"), add, gray);
         clipped_sidebar_hit(7, 0, add, list_top, footer);
         pop_clip();
         google_footer(side_w, footer, text_c, gray, true);
-        mini_month(0.0, sz.height, dark, text_c);
+        mini_month(if th { pr.left } else { 0.0 }, sz.height - sy, dark, text_c);
     }
     let (cl, cr) = (x0, sz.width);
     // semaforos_direita=1: sem os três botões à esquerda, o botão da barra lateral e o + voltam para a margem de sempre
