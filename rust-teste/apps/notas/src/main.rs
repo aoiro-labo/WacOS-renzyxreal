@@ -1085,6 +1085,10 @@ unsafe fn draw_toolbar_buttons(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush
                 cap_ids(&[b], 18.0);
                 continue;
             }
+            // em cima do painel de vidro (Tahoe) o botao fica so com o glifo, sem a base de vidro (como no Reminders)
+            if app2d::side_tahoe() {
+                continue;
+            }
             let q = rf(cx - 18.0, TOOL_CY - 18.0, cx + 18.0, TOOL_CY + 18.0);
             fill_rr(rt, br, q, 18.0, if dark { col(1.0, 1.0, 1.0, 0.1) } else { col(1.0, 1.0, 1.0, 0.38) });
             stroke_rr(rt, br, inflate(q, -0.5), 17.5, if dark { col(1.0, 1.0, 1.0, 0.12) } else { col(1.0, 1.0, 1.0, 0.65) }, 1.0);
@@ -1728,13 +1732,14 @@ unsafe fn render(rt: &ID2D1RenderTarget) {
     // (margem 8, canto 18), com a lista/base atras das margens. No Golden Gate a coluna e de cor cheia.
     let th = app2d::side_tahoe();
     let sw = side_w();
-    let pr = if th { rf(8.0, 0.0, sw - 4.0, ch - 8.0) } else { rf(0.0, 0.0, sw, ch) };
+    let pr = if th { rf(8.0, 8.0, sw - 4.0, ch - 8.0) } else { rf(0.0, 0.0, sw, ch) };
     if GFX.get().is_none() || cantos_win10() {
         br.SetColor(&acrilico());
         rt.FillRectangle(&rf(0.0, 0.0, sw, ch), &br);
     }
     if th {
         let mut furou = false;
+        let mut pintou = false;
         if let Ok(f) = rt.GetFactory() {
             let hole = comum::squircle::squircle(&f, pr, 18.0);
             if let (Ok(all), Some(hole), Ok(rest)) = (f.CreateRectangleGeometry(&rf(0.0, 0.0, sw, ch)), &hole, f.CreatePathGeometry()) {
@@ -1746,13 +1751,28 @@ unsafe fn render(rt: &ID2D1RenderTarget) {
                     }
                 }
             }
+            // sombra curta ao redor do painel (como no app2d/Finder)
+            for k in (1..=4).rev() {
+                let kf = k as f32;
+                fill_rr(rt, &br, rf(pr.left - kf * 0.5, pr.top + kf * 0.6, pr.right + kf * 0.5, pr.bottom + kf * 1.2), 18.0 + kf, col(0.0, 0.0, 0.0, if a().dark { 0.10 } else { 0.03 }));
+            }
+            // o painel de vidro usa o mesmo canto continuo (squircle 18) do furo e dos apps do app2d/Finder
+            if let (Some(body), Some(linha)) = (comum::squircle::squircle(&f, pr, 18.0), comum::squircle::squircle(&f, inflate(pr, -0.5), 17.5)) {
+                br.SetColor(&pal.side);
+                rt.FillGeometry(&body, &br, None);
+                br.SetColor(&if a().dark { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.08) });
+                rt.DrawGeometry(&linha, &br, 1.0, None);
+                pintou = true;
+            }
         }
         if !furou {
             br.SetColor(&pal.list);
             rt.FillRectangle(&rf(0.0, 0.0, sw, ch), &br);
         }
-        fill_rr(rt, &br, pr, 18.0, pal.side);
-        stroke_rr(rt, &br, inflate(pr, -0.5), 17.5, if a().dark { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.08) }, 1.0);
+        if !pintou {
+            fill_rr(rt, &br, pr, 18.0, pal.side);
+            stroke_rr(rt, &br, inflate(pr, -0.5), 17.5, if a().dark { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.08) }, 1.0);
+        }
     } else {
         br.SetColor(&pal.side);
         rt.FillRectangle(&rf(0.0, 0.0, sw, ch), &br);
