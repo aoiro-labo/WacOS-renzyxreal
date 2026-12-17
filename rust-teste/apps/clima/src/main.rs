@@ -1093,31 +1093,6 @@ fn cond_text_dia(c: i32, day: bool) -> String {
     };
     tr(key)
 }
-fn cond_emoji(c: i32, day: bool) -> &'static str {
-    match c {
-        0 => {
-            if day {
-                "☀️"
-            } else {
-                "\u{1F319}"
-            }
-        }
-        1 | 2 => {
-            if day {
-                "⛅"
-            } else {
-                "☁️"
-            }
-        }
-        3 => "☁️",
-        45 | 48 => "\u{1F32B}\u{FE0F}",
-        51..=57 => "\u{1F326}\u{FE0F}",
-        61..=67 | 80..=82 => "\u{1F327}\u{FE0F}",
-        71..=77 | 85 | 86 => "❄️",
-        x if x >= 95 => "⛈️",
-        _ => "☁️",
-    }
-}
 fn reduced_motion() -> bool {
     let wacos = ajustes::ler_padrao().get("reduzir_movimento").is_some_and(|value| value == "1");
     wacos || weather_sky::windows_reduces_motion()
@@ -1329,7 +1304,9 @@ fn paint() {
         let h = &w.hours[start + k];
         let x = hr.left + 10.0 + k as f32 * cw;
         text(&if k == 0 { tr("Agora") } else { hour_of(h.t, w.off) }, tf("card"), rf(x, hr.top + 30.0, x + cw, hr.top + 50.0), white);
-        text(cond_emoji(h.code, h.day), tf("emojismall"), rf(x, hr.top + 52.0, x + cw, hr.top + 84.0), white);
+        unsafe {
+            tahoe_ui::weather_glyph(h.code, h.day, x + cw * 0.5, hr.top + 69.0, 26.0);
+        }
         text(&graus(h.temp), tf("cardbig"), rf(x, hr.top + 88.0, x + cw, hr.top + 114.0), white);
     }
     let col_w = (ww - 3.0 * pad) / 2.0;
@@ -1345,7 +1322,9 @@ fn paint() {
             break;
         }
         text(&if k == 0 { tr("Hoje") } else { weekday_short(wday_of(d.t + 12.0 * 3600.0, w.off)) }, tf("card"), rf(dr.left + 14.0, yy, dr.left + 70.0, yy + row_h), white);
-        text(cond_emoji(d.code, true), tf("emojismall"), rf(dr.left + 64.0, yy, dr.left + 100.0, yy + row_h), white);
+        unsafe {
+            tahoe_ui::weather_glyph(d.code, true, dr.left + 81.0, yy + row_h * 0.5, 23.0);
+        }
         text(&graus(d.lo), tf("rowr"), rf(dr.left + 96.0, yy, dr.left + 136.0, yy + row_h), dim);
         let (bx0, bx1, by) = (dr.left + 146.0, dr.right - 56.0, yy + row_h / 2.0);
         fill(rf(bx0, by - 2.5, bx1, by + 2.5), rgb(0, 0, 0, 0.18), 2.5);

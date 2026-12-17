@@ -247,7 +247,582 @@ fn card_title(r: RectF, icon: &str, title: &str) {
     text(title, tf("hdrg"), rf(r.left + 32.0, r.top + 8.0, r.right - 12.0, r.top + 26.0), w_(0.78));
 }
 
-// ---------------------------------------------------------------- glifos do tempo (SF Symbols-like)
+// ---------------------------------------------------------------- glifos do tempo (simbolos multicor)
+// Formas proprias desenhadas em canvas 24x24 conforme symbol-map.json / symbols-usage.md do pacote de
+// porte: nuvem com base em y~15, precipitacao/raio/neve em y15-22, sol/lua no alto a direita, linhas
+// com pontas arredondadas. Cores multicor: sol #FFCC00, nuvem/lua/neve/raio #FFFFFF, chuva #55BEF0,
+// azul/tint #007AFF, vermelho #FF3B30. Nenhum SVG/path da Apple e usado.
+
+fn col_sun() -> Cor {
+    rgb(255, 204, 0, 1.0)
+}
+fn ic_white() -> Cor {
+    rgb(255, 255, 255, 1.0)
+}
+fn ic_cyan() -> Cor {
+    rgb(85, 190, 240, 1.0)
+}
+#[allow(dead_code)]
+fn ic_red() -> Cor {
+    rgb(255, 59, 48, 1.0)
+}
+
+/// canvas de simbolo: mapeia coordenadas 24x24 (y para baixo) para a tela
+#[derive(Clone, Copy)]
+struct Ig {
+    cx: f32,
+    cy: f32,
+    u: f32,
+}
+impl Ig {
+    fn new(cx: f32, cy: f32, s: f32) -> Self {
+        Self { cx, cy, u: s / 24.0 }
+    }
+    #[inline]
+    fn p(&self, x: f32, y: f32) -> Ponto {
+        pt(self.cx + (x - 12.0) * self.u, self.cy + (y - 12.0) * self.u)
+    }
+    /// sub-canvas cujo ponto (12,12) cai em (tx,ty) do canvas pai, escalado por sc
+    fn sub(&self, tx: f32, ty: f32, sc: f32) -> Self {
+        Self { cx: self.cx + (tx - 12.0) * self.u, cy: self.cy + (ty - 12.0) * self.u, u: self.u * sc }
+    }
+    #[inline]
+    fn w(&self, w: f32) -> f32 {
+        (w * self.u).max(0.8)
+    }
+}
+
+unsafe fn ic_style() -> Option<ID2D1StrokeStyle> {
+    let f = rt().GetFactory().ok()?;
+    let props = D2D1_STROKE_STYLE_PROPERTIES {
+        startCap: D2D1_CAP_STYLE_ROUND,
+        endCap: D2D1_CAP_STYLE_ROUND,
+        dashCap: D2D1_CAP_STYLE_ROUND,
+        lineJoin: D2D1_LINE_JOIN_ROUND,
+        miterLimit: 10.0,
+        ..Default::default()
+    };
+    f.CreateStrokeStyle(&props, None).ok()
+}
+
+unsafe fn ic_stroke_segs(segs: &[(Ponto, Ponto)], c: Cor, w: f32) {
+    if segs.is_empty() {
+        return;
+    }
+    br().SetColor(&c);
+    let st = ic_style();
+    comum::draw_strokes(rt(), br(), segs, w, st.as_ref());
+}
+
+#[allow(dead_code)]
+unsafe fn ic_stroke_poly(pts: &[Ponto], c: Cor, w: f32) {
+    if pts.len() < 2 {
+        return;
+    }
+    br().SetColor(&c);
+    let st = ic_style();
+    comum::draw_polyline(rt(), br(), pts, w, false, st.as_ref());
+}
+
+unsafe fn ic_line(v: &Ig, x0: f32, y0: f32, x1: f32, y1: f32, c: Cor, w: f32) {
+    ic_stroke_segs(&[(v.p(x0, y0), v.p(x1, y1))], c, v.w(w));
+}
+
+#[allow(dead_code)]
+fn ic_arc_pts(v: &Ig, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, n: usize) -> Vec<Ponto> {
+    let mut pts = Vec::with_capacity(n + 1);
+    for k in 0..=n {
+        let a = a0 + (a1 - a0) * k as f32 / n as f32;
+        pts.push(v.p(cx + a.cos() * r, cy + a.sin() * r));
+    }
+    pts
+}
+
+/// silhueta da nuvem: 3 lobulos + base reta em y=15 (x 2.8..20.6)
+unsafe fn ic_cloud(v: &Ig, c: Cor) {
+    let fill = |x: f32, y: f32, r: f32| {
+        rt().FillEllipse(&ell(v.p(x, y), r * v.u, r * v.u), br());
+    };
+    br().SetColor(&c);
+    fill(6.7, 11.2, 3.8);
+    fill(11.9, 8.9, 4.9);
+    fill(16.9, 11.5, 3.4);
+    let a = v.p(2.9, 10.3);
+    let b = v.p(20.4, 15.0);
+    rt().FillRoundedRectangle(&rr(rf(a.x, a.y, b.x, b.y), 2.4 * v.u, 2.4 * v.u), br());
+}
+
+/// sol.max.fill: disco + 8 raios curtos amarelos
+unsafe fn ic_sun(v: &Ig, c: Cor) {
+    circle(v.p(12.0, 12.0), 4.2 * v.u, c, true, 0.0);
+    let mut segs = Vec::with_capacity(8);
+    for k in 0..8 {
+        let a = k as f32 * PIF / 4.0;
+        let (s_, c_) = (a.sin(), a.cos());
+        segs.push((v.p(12.0 + c_ * 6.1, 12.0 + s_ * 6.1), v.p(12.0 + c_ * 8.7, 12.0 + s_ * 8.7)));
+    }
+    ic_stroke_segs(&segs, c, v.w(1.9));
+}
+
+/// estrela de 4 pontas (brilho) usada em moon.stars.fill
+unsafe fn ic_star4(v: &Ig, x: f32, y: f32, r: f32, c: Cor) {
+    let mut pts = Vec::with_capacity(8);
+    for k in 0..8 {
+        let a = k as f32 * PIF / 4.0 - PIF / 2.0;
+        let rr_ = if k % 2 == 0 { r } else { r * 0.30 };
+        pts.push(v.p(x + a.cos() * rr_, y + a.sin() * rr_));
+    }
+    fill_poly(&pts, c);
+}
+
+unsafe fn ic_crescent(v: &Ig, cx: f32, cy: f32, r: f32, dx: f32, dy: f32, rc: f32, c: Cor) {
+    let pts = crescent(v.p(cx, cy).x, v.p(cx, cy).y, r * v.u, dx * v.u, dy * v.u, rc * v.u);
+    fill_poly(&pts, c);
+}
+
+/// lua crescente + estrelas (branco)
+unsafe fn ic_moon_stars(v: &Ig) {
+    let c = ic_white();
+    ic_crescent(v, 11.0, 12.4, 6.0, 3.0, -2.2, 5.2, c);
+    ic_star4(v, 17.5, 6.9, 2.5, c);
+    ic_star4(v, 19.7, 10.7, 1.4, c);
+}
+
+/// crescente do canto superior direito (cloud.moon.*)
+unsafe fn ic_moon_back(v: &Ig) {
+    let m = v.sub(17.2, 7.3, 0.62);
+    ic_crescent(&m, 12.0, 12.0, 6.0, 2.8, -2.2, 5.2, ic_white());
+}
+
+/// sol do canto superior direito (cloud.sun.*)
+unsafe fn ic_sun_back(v: &Ig) {
+    let s = v.sub(17.3, 7.2, 0.62);
+    ic_sun(&s, col_sun());
+}
+
+fn ic_drop_segs(v: &Ig, xs: &[f32], y0: f32, y1: f32) -> Vec<(Ponto, Ponto)> {
+    xs.iter().map(|&x| (v.p(x, y0), v.p(x - 0.95, y1))).collect()
+}
+
+/// floco de neve em asterisco de 6 bracos (com raminhos)
+unsafe fn ic_snow_arm(v: &Ig, x: f32, y: f32, r: f32, c: Cor, w: f32) {
+    let mut segs: Vec<(Ponto, Ponto)> = Vec::with_capacity(18);
+    for k in 0..3 {
+        let a = k as f32 * PIF / 3.0 + PIF / 2.0;
+        let (s_, c_) = (a.sin(), a.cos());
+        segs.push((v.p(x - c_ * r, y - s_ * r), v.p(x + c_ * r, y + s_ * r)));
+    }
+    if r >= 1.7 {
+        let br_len = r * 0.34;
+        for k in 0..6 {
+            let a = k as f32 * PIF / 3.0;
+            let (s_, c_) = (a.sin(), a.cos());
+            let bx = x + c_ * r * 0.62;
+            let by = y + s_ * r * 0.62;
+            for sg in [-1.0f32, 1.0] {
+                let aa = a + sg * 0.95;
+                segs.push((v.p(bx, by), v.p(bx + aa.cos() * br_len, by + aa.sin() * br_len)));
+            }
+        }
+    }
+    ic_stroke_segs(&segs, c, v.w(w));
+}
+
+/// raio branco (deslocamento vertical opcional em unidades 24)
+unsafe fn ic_bolt(v: &Ig, dy: f32) {
+    let raw: [(f32, f32); 7] = [
+        (13.5, 14.3),
+        (10.2, 18.4),
+        (12.2, 18.4),
+        (10.4, 22.6),
+        (15.1, 17.3),
+        (12.8, 17.3),
+        (14.9, 14.3),
+    ];
+    let pts: Vec<Ponto> = raw.iter().map(|(x, y)| v.p(*x, *y + dy)).collect();
+    fill_poly(&pts, ic_white());
+}
+
+/// raio branco menor para as variantes com sol/lua (a nuvem fica menor e mais acima)
+#[allow(dead_code)]
+unsafe fn ic_bolt_compact(v: &Ig) {
+    let raw: [(f32, f32); 7] = [
+        (13.2, 13.4),
+        (10.6, 17.0),
+        (12.3, 17.0),
+        (10.8, 21.4),
+        (14.7, 16.0),
+        (12.8, 16.0),
+        (14.5, 13.4),
+    ];
+    let pts: Vec<Ponto> = raw.iter().map(|(x, y)| v.p(*x, *y)).collect();
+    fill_poly(&pts, ic_white());
+}
+
+unsafe fn ic_cloud_fill(v: &Ig) {
+    ic_cloud(v, ic_white());
+}
+
+unsafe fn ic_cloud_sun(v: &Ig) {
+    ic_sun_back(v);
+    ic_cloud(&v.sub(10.4, 13.1, 0.84), ic_white());
+}
+
+unsafe fn ic_cloud_moon(v: &Ig) {
+    ic_moon_back(v);
+    ic_cloud(&v.sub(10.4, 13.1, 0.84), ic_white());
+}
+
+unsafe fn ic_cloud_rain(v: &Ig) {
+    ic_cloud(v, ic_white());
+    let segs = ic_drop_segs(v, &[7.6, 11.7, 15.8], 16.3, 20.4);
+    ic_stroke_segs(&segs, ic_cyan(), v.w(1.8));
+}
+
+unsafe fn ic_cloud_heavyrain(v: &Ig) {
+    ic_cloud(&v.sub(12.0, 11.3, 0.92), ic_white());
+    let segs = ic_drop_segs(v, &[5.6, 8.8, 12.0, 15.2, 18.4], 16.4, 21.3);
+    ic_stroke_segs(&segs, ic_cyan(), v.w(1.8));
+}
+
+unsafe fn ic_cloud_drizzle(v: &Ig) {
+    ic_cloud(v, ic_white());
+    let segs = [
+        (v.p(7.4, 16.6), v.p(6.9, 17.7)),
+        (v.p(11.5, 16.6), v.p(11.0, 17.7)),
+        (v.p(15.6, 16.6), v.p(15.1, 17.7)),
+        (v.p(13.4, 19.2), v.p(12.9, 20.3)),
+        (v.p(9.4, 19.2), v.p(8.9, 20.3)),
+    ];
+    ic_stroke_segs(&segs, ic_cyan(), v.w(1.8));
+}
+
+unsafe fn ic_cloud_sleet(v: &Ig) {
+    ic_cloud(v, ic_white());
+    let segs = [
+        (v.p(7.2, 16.6), v.p(6.3, 20.2)),
+        (v.p(17.4, 16.6), v.p(16.5, 20.2)),
+    ];
+    ic_stroke_segs(&segs, ic_cyan(), v.w(1.8));
+    ic_snow_arm(v, 11.9, 18.6, 2.1, ic_white(), 1.6);
+}
+
+unsafe fn ic_cloud_snow(v: &Ig) {
+    ic_cloud(v, ic_white());
+    ic_snow_arm(v, 7.6, 18.2, 2.0, ic_white(), 1.55);
+    ic_snow_arm(v, 12.1, 19.4, 2.2, ic_white(), 1.6);
+    ic_snow_arm(v, 16.5, 18.1, 2.0, ic_white(), 1.55);
+}
+
+unsafe fn ic_cloud_hail(v: &Ig) {
+    ic_cloud(v, ic_white());
+    for (x, y) in [(8.1f32, 18.2f32), (12.0, 19.7), (15.9, 18.2)] {
+        circle(v.p(x, y), 1.4 * v.u, ic_white(), true, 0.0);
+    }
+}
+
+unsafe fn ic_cloud_fog(v: &Ig) {
+    ic_cloud(&v.sub(12.0, 10.6, 0.86), ic_white());
+    let a = ic_white();
+    let l1 = rgb(255, 255, 255, 0.72);
+    let segs = [
+        (v.p(6.5, 16.4), v.p(17.5, 16.4)),
+        (v.p(4.2, 18.5), v.p(19.8, 18.5)),
+        (v.p(7.6, 20.6), v.p(16.4, 20.6)),
+    ];
+    let _ = a;
+    ic_stroke_segs(&segs, l1, v.w(1.7));
+}
+
+#[allow(dead_code)]
+unsafe fn ic_sun_haze(v: &Ig) {
+    let s = v.sub(12.0, 9.6, 0.80);
+    ic_sun(&s, col_sun());
+    let segs = [
+        (v.p(3.4, 16.0), v.p(20.6, 16.0)),
+        (v.p(5.6, 18.2), v.p(18.4, 18.2)),
+        (v.p(7.6, 20.4), v.p(16.4, 20.4)),
+    ];
+    ic_stroke_segs(&segs, ic_white(), v.w(1.75));
+}
+
+unsafe fn ic_cloud_sun_rain(v: &Ig) {
+    ic_sun_back(v);
+    ic_cloud(&v.sub(10.4, 13.1, 0.84), ic_white());
+    let segs = ic_drop_segs(v, &[8.3, 12.1, 15.9], 16.7, 20.5);
+    ic_stroke_segs(&segs, ic_cyan(), v.w(1.75));
+}
+
+unsafe fn ic_cloud_moon_rain(v: &Ig) {
+    ic_moon_back(v);
+    ic_cloud(&v.sub(10.4, 13.1, 0.84), ic_white());
+    let segs = ic_drop_segs(v, &[8.3, 12.1, 15.9], 16.7, 20.5);
+    ic_stroke_segs(&segs, ic_cyan(), v.w(1.75));
+}
+
+unsafe fn ic_cloud_bolt(v: &Ig) {
+    ic_cloud(&v.sub(12.0, 11.2, 0.90), ic_white());
+    ic_bolt(v, -0.6);
+}
+
+unsafe fn ic_cloud_bolt_rain(v: &Ig) {
+    ic_cloud(&v.sub(12.0, 11.2, 0.90), ic_white());
+    let segs = [
+        (v.p(6.0, 16.0), v.p(5.1, 19.1)),
+        (v.p(8.4, 16.0), v.p(7.5, 19.1)),
+        (v.p(16.0, 16.0), v.p(15.1, 19.1)),
+        (v.p(18.4, 16.0), v.p(17.5, 19.1)),
+    ];
+    ic_stroke_segs(&segs, ic_cyan(), v.w(1.75));
+    ic_bolt(v, -0.4);
+}
+
+#[allow(dead_code)]
+unsafe fn ic_cloud_sun_bolt(v: &Ig) {
+    ic_sun_back(v);
+    ic_cloud(&v.sub(10.4, 13.1, 0.84), ic_white());
+    ic_bolt_compact(v);
+}
+
+#[allow(dead_code)]
+unsafe fn ic_cloud_moon_bolt(v: &Ig) {
+    ic_moon_back(v);
+    ic_cloud(&v.sub(10.4, 13.1, 0.84), ic_white());
+    ic_bolt_compact(v);
+}
+
+#[allow(dead_code)]
+unsafe fn ic_wind(v: &Ig) {
+    let c = ic_white();
+    // linha de cima com volta espiralada a direita
+    let mut p1: Vec<Ponto> = vec![v.p(2.8, 8.6), v.p(14.6, 8.6)];
+    p1.extend(ic_arc_pts(v, 14.6, 6.4, 2.2, PIF / 2.0, -PIF * 0.65, 18));
+    ic_stroke_poly(&p1, c, v.w(2.0));
+    // linha do meio com volta menor
+    let mut p2: Vec<Ponto> = vec![v.p(4.4, 12.7), v.p(16.8, 12.7)];
+    p2.extend(ic_arc_pts(v, 16.8, 14.5, 1.8, -PIF / 2.0, PIF * 0.62, 16));
+    ic_stroke_poly(&p2, c, v.w(2.0));
+    // linha de baixo ondulada
+    let mut p3 = Vec::new();
+    for k in 0..=16 {
+        let x = 3.6 + (18.0 - 3.6) * k as f32 / 16.0;
+        let y = 17.0 + (k as f32 * 0.55).sin() * 0.85;
+        p3.push(v.p(x, y));
+    }
+    ic_stroke_poly(&p3, c, v.w(2.0));
+}
+
+#[allow(dead_code)]
+unsafe fn ic_wind_snow(v: &Ig) {
+    let c = ic_white();
+    let mut p1: Vec<Ponto> = vec![v.p(2.8, 9.4), v.p(13.4, 9.4)];
+    p1.extend(ic_arc_pts(v, 13.4, 7.4, 2.0, PIF / 2.0, -PIF * 0.65, 16));
+    ic_stroke_poly(&p1, c, v.w(2.0));
+    let mut p2: Vec<Ponto> = vec![v.p(4.2, 13.2), v.p(15.2, 13.2)];
+    p2.extend(ic_arc_pts(v, 15.2, 14.9, 1.7, -PIF / 2.0, PIF * 0.62, 14));
+    ic_stroke_poly(&p2, c, v.w(2.0));
+    let mut p3 = Vec::new();
+    for k in 0..=14 {
+        let x = 3.6 + (14.4 - 3.6) * k as f32 / 14.0;
+        let y = 17.4 + (k as f32 * 0.55).sin() * 0.8;
+        p3.push(v.p(x, y));
+    }
+    ic_stroke_poly(&p3, c, v.w(2.0));
+    ic_snow_arm(v, 17.6, 5.6, 1.7, c, 1.5);
+    ic_snow_arm(v, 19.6, 17.6, 1.5, c, 1.45);
+}
+
+#[allow(dead_code)]
+unsafe fn ic_smoke(v: &Ig) {
+    for (i, (x, alpha)) in [(8.0f32, 1.0f32), (12.2, 0.86), (16.3, 0.70)].iter().enumerate() {
+        let mut pts = Vec::new();
+        for k in 0..=20 {
+            let y = 4.6 + 14.8 * k as f32 / 20.0;
+            let ph = k as f32 * 0.52 + i as f32 * 0.9;
+            let xx = x + ph.sin() * 1.35;
+            pts.push(v.p(xx, y));
+        }
+        ic_stroke_poly(&pts, rgb(255, 255, 255, *alpha), v.w(1.9));
+    }
+}
+
+#[allow(dead_code)]
+unsafe fn ic_sun_dust(v: &Ig) {
+    let s = v.sub(12.0, 9.4, 0.82);
+    ic_sun(&s, col_sun());
+    // pontinhos de poeira (deterministicos)
+    for k in 0..16u32 {
+        let x = 3.4 + h2_ic(k, 11) * 17.2;
+        let y = 14.6 + h2_ic(k, 23) * 6.6;
+        circle(v.p(x, y), (0.42 + 0.22 * h2_ic(k, 37)) * v.u, ic_white(), true, 0.0);
+    }
+}
+
+#[allow(dead_code)]
+unsafe fn ic_moon_haze(v: &Ig) {
+    let m = v.sub(12.0, 9.2, 0.80);
+    ic_crescent(&m, 12.0, 12.0, 6.0, 2.8, -2.2, 5.2, ic_white());
+    let segs = [
+        (v.p(3.8, 16.2), v.p(20.2, 16.2)),
+        (v.p(6.0, 18.3), v.p(18.0, 18.3)),
+        (v.p(8.0, 20.4), v.p(16.0, 20.4)),
+    ];
+    ic_stroke_segs(&segs, ic_white(), v.w(1.75));
+}
+
+#[allow(dead_code)]
+fn h2_ic(i: u32, salt: u32) -> f32 {
+    let mut x = i.wrapping_mul(0x9e37_79b1) ^ salt.wrapping_mul(0x85eb_ca6b);
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^= x >> 16;
+    (x >> 8) as f32 / 16_777_216.0
+}
+
+/// termometro (corpo branco em contorno, liquido na cor dada) + opcional floco de neve ou sol
+unsafe fn ic_thermometer(v: &Ig, fluid: Cor, extra: u8) {
+    let white = ic_white();
+    let tube = rf(v.p(7.2, 3.6).x, v.p(7.2, 3.6).y, v.p(10.8, 16.6).x, v.p(10.8, 16.6).y);
+    br().SetColor(&white);
+    rt().DrawRoundedRectangle(&rr(tube, 1.8 * v.u, 1.8 * v.u), br(), v.w(1.55), None);
+    let bc = pt(v.p(9.0, 18.5).x, v.p(9.0, 18.5).y);
+    br().SetColor(&white);
+    rt().DrawEllipse(&ell(bc, 2.95 * v.u, 2.95 * v.u), br(), v.w(1.55), None);
+    // liquido
+    br().SetColor(&fluid);
+    let liq = rf(v.p(8.15, 6.8).x, v.p(8.15, 6.8).y, v.p(9.85, 18.4).x, v.p(9.85, 18.4).y);
+    rt().FillRoundedRectangle(&rr(liq, 0.85 * v.u, 0.85 * v.u), br());
+    rt().FillEllipse(&ell(bc, 1.8 * v.u, 1.8 * v.u), br());
+    match extra {
+        1 => ic_snow_arm(v, 17.3, 7.6, 2.9, white, 1.55),
+        2 => {
+            let s = v.sub(17.2, 7.4, 0.54);
+            ic_sun(&s, col_sun());
+        }
+        _ => {}
+    }
+}
+
+/// sunrise.fill / sunset.fill: meia-sol amarelo + linha do horizonte branca + seta branca
+unsafe fn ic_sunrise_sunset(v: &Ig, rising: bool) {
+    let yel = col_sun();
+    let white = ic_white();
+    let hy = 19.3f32;
+    let r = 4.5f32;
+    // meia-sol acima da linha
+    let mut pts = Vec::with_capacity(24);
+    for k in 0..=22 {
+        let a = PIF + PIF * k as f32 / 22.0;
+        pts.push(v.p(12.0 + a.cos() * r, hy + a.sin() * r));
+    }
+    fill_poly(&pts, yel);
+    // raios superiores
+    let mut segs = Vec::new();
+    for k in 0..5 {
+        let a = PIF + 0.32 + (PIF - 0.64) * k as f32 / 4.0;
+        let (s_, c_) = (a.sin(), a.cos());
+        segs.push((v.p(12.0 + c_ * 6.3, hy + s_ * 6.3), v.p(12.0 + c_ * 8.9, hy + s_ * 8.9)));
+    }
+    ic_stroke_segs(&segs, yel, v.w(1.85));
+    // horizonte
+    ic_line(v, 2.8, hy + 1.05, 21.2, hy + 1.05, white, 2.0);
+    // seta
+    if rising {
+        ic_line(v, 12.0, 11.4, 12.0, 6.2, white, 2.2);
+        let tri = [v.p(12.0, 3.4), v.p(8.4, 7.7), v.p(15.6, 7.7)];
+        fill_poly(&tri, white);
+    } else {
+        ic_line(v, 12.0, 3.8, 12.0, 9.0, white, 2.2);
+        let tri = [v.p(12.0, 11.8), v.p(8.4, 7.5), v.p(15.6, 7.5)];
+        fill_poly(&tri, white);
+    }
+}
+
+/// snowflake isolado
+#[allow(dead_code)]
+unsafe fn ic_snowflake(v: &Ig) {
+    ic_snow_arm(v, 12.0, 12.0, 7.6, ic_white(), 1.9);
+}
+
+/// simbolo de condicao a partir do codigo WMO (e dia/noite)
+pub(super) unsafe fn weather_glyph(code: i32, day: bool, cx: f32, cy: f32, s: f32) {
+    let v = Ig::new(cx, cy, s);
+    match code {
+        0 | 1 => {
+            if day {
+                ic_sun(&v, col_sun());
+            } else {
+                ic_moon_stars(&v);
+            }
+        }
+        2 => {
+            if day {
+                ic_cloud_sun(&v);
+            } else {
+                ic_cloud_moon(&v);
+            }
+        }
+        3 => ic_cloud_fill(&v),
+        45 | 48 => ic_cloud_fog(&v),
+        51 | 53 | 55 => ic_cloud_drizzle(&v),
+        56 | 57 => ic_cloud_sleet(&v),
+        61 | 80 => ic_cloud_rain(&v),
+        63 | 81 => ic_cloud_heavyrain(&v),
+        65 | 82 => {
+            if day {
+                ic_cloud_sun_rain(&v);
+            } else {
+                ic_cloud_moon_rain(&v);
+            }
+        }
+        66 | 67 => ic_thermometer(&v, ic_cyan(), 1),
+        68 | 69 => ic_cloud_hail(&v),
+        71 | 73 | 75 | 77 | 85 | 86 => ic_cloud_snow(&v),
+        95 => ic_cloud_bolt(&v),
+        96 | 99 => ic_cloud_bolt_rain(&v),
+        _ => ic_cloud_fill(&v),
+    }
+}
+
+/// simbolo do marcador de nascer/por do sol na faixa por hora
+unsafe fn sunrise_glyph(cx: f32, cy: f32, s: f32) {
+    ic_sunrise_sunset(&Ig::new(cx, cy, s), true);
+}
+
+unsafe fn sunset_glyph(cx: f32, cy: f32, s: f32) {
+    ic_sunrise_sunset(&Ig::new(cx, cy, s), false);
+}
+
+unsafe fn moon_phase_glyph(cx: f32, cy: f32, r: f32, phase: f32) {
+    let p = phase.rem_euclid(1.0);
+    let cosw = (std::f32::consts::TAU * p).cos();
+    circle(pt(cx, cy), r, rgb(44, 52, 74, 0.72), true, 0.0);
+    let n = 30;
+    let mut pts = Vec::new();
+    if p <= 0.5 {
+        for k in 0..=n {
+            let t = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * k as f32 / n as f32;
+            pts.push(pt(cx + r * t.cos(), cy + r * t.sin()));
+        }
+        for k in (0..=n).rev() {
+            let t = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * k as f32 / n as f32;
+            pts.push(pt(cx + cosw * r * t.cos(), cy + r * t.sin()));
+        }
+    } else {
+        for k in 0..=n {
+            let t = std::f32::consts::FRAC_PI_2 - std::f32::consts::PI * k as f32 / n as f32;
+            pts.push(pt(cx - r * t.cos(), cy + r * t.sin()));
+        }
+        for k in (0..=n).rev() {
+            let t = std::f32::consts::FRAC_PI_2 - std::f32::consts::PI * k as f32 / n as f32;
+            pts.push(pt(cx - cosw * r * t.cos(), cy + r * t.sin()));
+        }
+    }
+    fill_poly(&pts, rgb(255, 255, 255, 1.0));
+    circle(pt(cx, cy), r, w_(0.16), false, 1.0);
+}
 
 fn crescent(cx: f32, cy: f32, r: f32, dx: f32, dy: f32, rc: f32) -> Vec<Ponto> {
     use std::f32::consts::TAU;
@@ -301,203 +876,6 @@ fn crescent(cx: f32, cy: f32, r: f32, dx: f32, dy: f32, rc: f32) -> Vec<Ponto> {
         pts.push(pt(cx + dx + ang.cos() * rc, cy + dy + ang.sin() * rc));
     }
     pts
-}
-
-unsafe fn sun_at(cx: f32, cy: f32, u: f32) {
-    let c = rgb(255, 204, 0, 1.0);
-    circle(pt(cx, cy), 4.8 * u, c, true, 0.0);
-    let mut segs = Vec::new();
-    for k in 0..8 {
-        let an = k as f32 * PIF / 4.0;
-        let (s_, c_) = (an.sin(), an.cos());
-        segs.push((pt(cx + s_ * 6.9 * u, cy + c_ * 6.9 * u), pt(cx + s_ * 9.5 * u, cy + c_ * 9.5 * u)));
-    }
-    strokes(&segs, c, (1.9 * u).max(1.3));
-}
-
-unsafe fn moon_at(cx: f32, cy: f32, u: f32) {
-    let pts = crescent(cx, cy, 7.4 * u, 3.9 * u, -1.5 * u, 6.8 * u);
-    fill_poly(&pts, rgb(255, 236, 173, 1.0));
-    circle(pt(cx + 6.6 * u, cy - 6.8 * u), 0.85 * u, w_(0.9), true, 0.0);
-    circle(pt(cx + 8.8 * u, cy + 1.0 * u), 0.65 * u, w_(0.75), true, 0.0);
-}
-
-unsafe fn cloud_at(cx: f32, cy: f32, u: f32, c: Cor) {
-    br().SetColor(&c);
-    rt().FillEllipse(&ell(pt(cx - 5.2 * u, cy + 2.2 * u), 4.9 * u, 4.9 * u), br());
-    rt().FillEllipse(&ell(pt(cx + 0.8 * u, cy - 1.6 * u), 6.4 * u, 6.4 * u), br());
-    rt().FillEllipse(&ell(pt(cx + 6.3 * u, cy + 2.6 * u), 4.2 * u, 4.2 * u), br());
-    rt().FillRoundedRectangle(&rr(rf(cx - 9.6 * u, cy + 1.4 * u, cx + 10.0 * u, cy + 6.8 * u), 2.7 * u, 2.7 * u), br());
-}
-
-unsafe fn rain_drops(cx: f32, cy: f32, u: f32, n: usize, len: f32, c: Cor, wd: f32) {
-    let xs = [-5.2f32, 0.0, 4.8, -2.8, 2.6];
-    let mut segs = Vec::new();
-    for k in 0..n.min(5) {
-        let x = cx + xs[k] * u;
-        let y = cy + (if k % 2 == 0 { 3.6 } else { 4.4 }) * u;
-        segs.push((pt(x, y), pt(x - 1.3 * u, y + (len + if k > 2 { 0.5 } else { 0.0 }) * u)));
-    }
-    strokes(&segs, c, (wd * u).max(1.2));
-}
-
-unsafe fn snowflakes(cx: f32, cy: f32, u: f32) {
-    let c = rgb(238, 247, 255, 1.0);
-    let r = 2.1 * u;
-    let mut segs = Vec::new();
-    for (dx, dy) in [(-5.0f32, 6.4f32), (0.2, 7.4), (5.2, 6.2)] {
-        let (x, y) = (cx + dx * u, cy + dy * u);
-        for k in 0..3 {
-            let an = k as f32 * PIF / 3.0;
-            let (s_, c_) = (an.sin(), an.cos());
-            segs.push((pt(x - s_ * r, y - c_ * r), pt(x + s_ * r, y + c_ * r)));
-        }
-    }
-    strokes(&segs, c, (1.3 * u).max(1.1));
-}
-
-pub(super) unsafe fn weather_glyph(code: i32, day: bool, cx: f32, cy: f32, s: f32) {
-    let u = s / 24.0;
-    let cloud_c = rgb(248, 250, 255, 1.0);
-    let cloud_back = rgb(196, 208, 226, 1.0);
-    match code {
-        0 => {
-            if day {
-                sun_at(cx, cy, u);
-            } else {
-                moon_at(cx, cy, u);
-            }
-        }
-        1 => {
-            if day {
-                sun_at(cx - 5.0 * u, cy - 4.8 * u, u * 0.66);
-            } else {
-                moon_at(cx - 4.0 * u, cy - 4.4 * u, u * 0.62);
-            }
-            cloud_at(cx + 1.8 * u, cy + 2.8 * u, u * 0.74, cloud_c);
-        }
-        2 => {
-            if day {
-                sun_at(cx - 5.4 * u, cy - 5.2 * u, u * 0.66);
-            } else {
-                moon_at(cx - 4.6 * u, cy - 4.8 * u, u * 0.62);
-            }
-            cloud_at(cx + 0.8 * u, cy + 2.4 * u, u * 0.88, cloud_c);
-        }
-        3 => {
-            cloud_at(cx - 2.4 * u, cy - 4.2 * u, u * 0.74, cloud_back);
-            cloud_at(cx + 0.8 * u, cy + 2.2 * u, u * 0.88, cloud_c);
-        }
-        45 | 48 => {
-            cloud_at(cx, cy - 4.2 * u, u * 0.86, cloud_c);
-            strokes(
-                &[
-                    (pt(cx - 8.0 * u, cy + 4.8 * u), pt(cx + 5.0 * u, cy + 4.8 * u)),
-                    (pt(cx - 5.5 * u, cy + 8.0 * u), pt(cx + 8.5 * u, cy + 8.0 * u)),
-                    (pt(cx - 7.0 * u, cy + 11.0 * u), pt(cx + 3.5 * u, cy + 11.0 * u)),
-                ],
-                w_(0.85),
-                (1.8 * u).max(1.3),
-            );
-        }
-        51..=57 => {
-            cloud_at(cx, cy - 4.4 * u, u * 0.86, cloud_c);
-            rain_drops(cx, cy, u, 3, 1.5, rgb(120, 220, 255, 1.0), 1.9);
-        }
-        61..=67 | 80..=82 => {
-            let heavy = matches!(code, 65 | 66 | 67 | 82);
-            if heavy {
-                // HeavyRain na Apple = cloud.sun.rain (dia) / cloud.moon.rain (noite)
-                if day {
-                    sun_at(cx - 5.8 * u, cy - 5.6 * u, u * 0.58);
-                } else {
-                    moon_at(cx - 4.8 * u, cy - 5.2 * u, u * 0.54);
-                }
-            }
-            cloud_at(cx, cy - 4.8 * u, u * 0.86, cloud_c);
-            rain_drops(cx, cy, u, if heavy { 5 } else { 3 }, if heavy { 3.6 } else { 3.0 }, rgb(90, 200, 255, 1.0), 1.8);
-        }
-        71..=77 | 85 | 86 => {
-            cloud_at(cx, cy - 4.8 * u, u * 0.86, cloud_c);
-            snowflakes(cx, cy, u);
-        }
-        x if x >= 95 => {
-            cloud_at(cx, cy - 5.4 * u, u * 0.82, rgb(226, 233, 246, 1.0));
-            if x >= 96 {
-                // tempestade severa (cloud.bolt.rain): gotas dos dois lados do raio
-                strokes(
-                    &[
-                        (pt(cx - 5.6 * u, cy + 3.8 * u), pt(cx - 6.8 * u, cy + 7.2 * u)),
-                        (pt(cx + 5.6 * u, cy + 3.8 * u), pt(cx + 4.4 * u, cy + 7.2 * u)),
-                    ],
-                    rgb(90, 200, 255, 1.0),
-                    (1.8 * u).max(1.2),
-                );
-            }
-            let bolt = [
-                pt(cx + 1.6 * u, cy + 0.4 * u),
-                pt(cx - 3.0 * u, cy + 5.6 * u),
-                pt(cx - 0.4 * u, cy + 5.6 * u),
-                pt(cx - 1.6 * u, cy + 11.4 * u),
-                pt(cx + 3.8 * u, cy + 4.4 * u),
-                pt(cx + 1.0 * u, cy + 4.4 * u),
-                pt(cx + 3.0 * u, cy + 0.4 * u),
-            ];
-            fill_poly(&bolt, rgb(255, 209, 48, 1.0));
-        }
-        _ => cloud_at(cx, cy, u, cloud_c),
-    }
-}
-
-unsafe fn sunset_glyph(cx: f32, cy: f32, s: f32) {
-    let u = s / 24.0;
-    let c = rgb(255, 204, 0, 1.0);
-    let yy = cy + 2.8 * u;
-    let r = 4.5 * u;
-    let mut pts = Vec::new();
-    for k in 0..=18 {
-        let a = PIF + PIF * k as f32 / 18.0;
-        pts.push(pt(cx + a.cos() * r, yy + a.sin() * r));
-    }
-    fill_poly(&pts, c);
-    let mut segs = Vec::new();
-    for k in 0..5 {
-        let a = PIF + 0.35 + (PIF - 0.7) * k as f32 / 4.0;
-        let (s_, c_) = (a.sin(), a.cos());
-        segs.push((pt(cx + c_ * 6.5 * u, yy + s_ * 6.5 * u), pt(cx + c_ * 9.2 * u, yy + s_ * 9.2 * u)));
-    }
-    strokes(&segs, c, (1.8 * u).max(1.3));
-    line(pt(cx - 10.0 * u, yy + 0.5 * u), pt(cx + 10.0 * u, yy + 0.5 * u), w_(0.92), (1.7 * u).max(1.4));
-    line(pt(cx - 3.6 * u, yy + 3.2 * u), pt(cx + 3.6 * u, yy + 3.2 * u), w_(0.55), (1.5 * u).max(1.2));
-}
-
-unsafe fn moon_phase_glyph(cx: f32, cy: f32, r: f32, phase: f32) {
-    let p = phase.rem_euclid(1.0);
-    let cosw = (std::f32::consts::TAU * p).cos();
-    circle(pt(cx, cy), r, rgb(44, 52, 74, 0.72), true, 0.0);
-    let n = 30;
-    let mut pts = Vec::new();
-    if p <= 0.5 {
-        for k in 0..=n {
-            let t = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * k as f32 / n as f32;
-            pts.push(pt(cx + r * t.cos(), cy + r * t.sin()));
-        }
-        for k in (0..=n).rev() {
-            let t = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * k as f32 / n as f32;
-            pts.push(pt(cx + cosw * r * t.cos(), cy + r * t.sin()));
-        }
-    } else {
-        for k in 0..=n {
-            let t = std::f32::consts::FRAC_PI_2 - std::f32::consts::PI * k as f32 / n as f32;
-            pts.push(pt(cx - r * t.cos(), cy + r * t.sin()));
-        }
-        for k in (0..=n).rev() {
-            let t = std::f32::consts::FRAC_PI_2 - std::f32::consts::PI * k as f32 / n as f32;
-            pts.push(pt(cx - cosw * r * t.cos(), cy + r * t.sin()));
-        }
-    }
-    fill_poly(&pts, rgb(244, 240, 226, 1.0));
-    circle(pt(cx, cy), r, w_(0.14), false, 1.0);
 }
 
 // ---------------------------------------------------------------- utilidades
@@ -846,30 +1224,26 @@ fn hourly_card(hc: RectF, wy: &Wx, now: f64) {
     let view = (view_r - view_l).max(60.0);
     let cw = 54.0;
     let start = wy.hours.iter().rposition(|h| h.t <= now).unwrap_or(0);
-    let mut cols: Vec<(f64, Option<usize>, bool)> = Vec::new(); // (t, idx da hora, primeiro)
-    let mut sun_posto = false;
-    // pôr do sol dentro da janela de 24 h (o de hoje se ainda não passou; senão o de amanhã)
-    let prox_por = wy.days.iter().find(|d| d.set > now).map(|d| d.set);
-    if let Some(sp) = prox_por {
-        if sp <= now + 1800.0 {
-            cols.push((sp, None, cols.is_empty()));
-            sun_posto = true;
-        }
-    }
+    // (t, idx da hora, marcador 0=nenhum 1=por do sol 2=nascer do sol)
+    let mut cols: Vec<(f64, Option<usize>, u8)> = Vec::new();
     for k in 0..24 {
         if let Some(h) = wy.hours.get(start + k) {
-            let first = cols.is_empty();
-            if !sun_posto {
-                if let Some(sp) = prox_por {
-                    if sp <= h.t {
-                        cols.push((sp, None, false));
-                        sun_posto = true;
-                    }
-                }
-            }
-            cols.push((h.t, Some(start + k), first && cols.is_empty()));
+            cols.push((h.t, Some(start + k), 0));
         }
     }
+    // nascer e pôr do sol dentro da janela de 24 h, inseridos na coluna certa
+    let limite = now + 24.0 * 3600.0;
+    if let Some(sp) = wy.days.iter().find(|d| d.set > now).map(|d| d.set) {
+        if sp <= limite {
+            cols.push((sp, None, 1));
+        }
+    }
+    if let Some(sr) = wy.days.iter().find(|d| d.rise > now).map(|d| d.rise) {
+        if sr <= limite {
+            cols.push((sr, None, 2));
+        }
+    }
+    cols.sort_by(|a, b| a.0.total_cmp(&b.0));
     let total = cols.len() as f32 * cw + 12.0;
     let max_scroll = (total - view).max(0.0);
     if a().h_scroll > max_scroll {
@@ -879,15 +1253,18 @@ fn hourly_card(hc: RectF, wy: &Wx, now: f64) {
     a().g_hourly_max = max_scroll;
     let off = a().h_scroll;
     push_clip(rf(view_l, hc.top + 58.0, view_r, hc.bottom - 4.0));
-    for (k, (t, idx, first)) in cols.iter().enumerate() {
+    let mut visto_hora = false;
+    for (k, (t, idx, marker)) in cols.iter().enumerate() {
         let x = view_l + 6.0 - off + k as f32 * cw;
         if x + cw < view_l - 16.0 || x > view_r + 16.0 {
             continue;
         }
         let ccx = x + cw / 2.0;
         if let Some(hi) = idx {
+            let first = !visto_hora;
+            visto_hora = true;
             let h = &wy.hours[*hi];
-            let label = if *first { tr("Agora") } else { hour_of(h.t, wy.off) };
+            let label = if first { tr("Agora") } else { hour_of(h.t, wy.off) };
             text(&label, tf("hourt"), rf(x, hc.top + 62.0, x + cw, hc.top + 82.0), w_(0.96));
             unsafe {
                 weather_glyph(h.code, h.day, ccx, hc.top + 99.0, 27.0);
@@ -899,9 +1276,14 @@ fn hourly_card(hc: RectF, wy: &Wx, now: f64) {
         } else {
             text(&hm_of(*t, wy.off), tf("hourt"), rf(x, hc.top + 62.0, x + cw, hc.top + 82.0), w_(0.96));
             unsafe {
-                sunset_glyph(ccx, hc.top + 99.0, 26.0);
+                if *marker == 2 {
+                    sunrise_glyph(ccx, hc.top + 99.0, 27.0);
+                } else {
+                    sunset_glyph(ccx, hc.top + 99.0, 27.0);
+                }
             }
-            text(&tr("Pôr do sol"), tf("hourp"), rf(x - 8.0, hc.top + 117.0, x + cw + 8.0, hc.top + 136.0), w_(0.86));
+            let lab = if *marker == 2 { tr("Nascer do sol") } else { tr("Pôr do sol") };
+            text(&lab, tf("hourp"), rf(x - 8.0, hc.top + 117.0, x + cw + 8.0, hc.top + 136.0), w_(0.86));
         }
     }
     pop_clip();
