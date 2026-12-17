@@ -1200,9 +1200,9 @@ pub fn ativo() -> bool {
 /// Cor do painel esquerdo quando a janela nao esta em foco: neutra, opaca (sem o tinte do papel de parede).
 pub fn sidebar_inativa(escuro: bool) -> Cor {
     if escuro {
-        rgb(44, 44, 46, 1.0)
+        rgb(50, 50, 52, 1.0)
     } else {
-        rgb(236, 236, 239, 1.0)
+        rgb(226, 226, 229, 1.0)
     }
 }
 
