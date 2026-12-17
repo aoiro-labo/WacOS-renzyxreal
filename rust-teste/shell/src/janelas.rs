@@ -673,12 +673,97 @@ fn carregadora(file: &str) -> String {
 }
 /// cópia com nome próprio em bin\janelas (pela data do arquivo, legível: WacOSWindow-20261201-215518-123.dll): os apps
 /// que já têm uma versão antiga presa carregam esta como outro módulo; reabrir o Shell reaproveita a mesma cópia
+/// Impressão da DLL sem os campos que mudam a cada link (hora do COFF, hora/GUID do diretório de depuração): duas
+/// compilações do mesmo código dão a mesma impressão, mesmo que os arquivos não sejam iguais byte a byte.
+fn impressao_dll(src: &[u8]) -> u64 {
+    let mut b = src.to_vec();
+    let rd32 = |b: &[u8], o: usize| b.get(o..o + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]));
+    let rd16 = |b: &[u8], o: usize| b.get(o..o + 2).map(|s| u16::from_le_bytes([s[0], s[1]]));
+    let mut zeros: Vec<(usize, usize)> = Vec::new();
+    if let Some(e) = rd32(&b, 0x3c).map(|v| v as usize) {
+        if let Some(o) = e.checked_add(8).filter(|&o| o + 4 <= b.len()) {
+            zeros.push((o, 4));
+        }
+        if let (Some(magic), Some(nsec), Some(so)) = (rd16(&b, e + 24), rd16(&b, e + 6), rd16(&b, e + 20)) {
+            let dd = e + 24 + if magic == 0x20b { 112 } else { 96 };
+            let sec = e + 24 + so as usize;
+            let mapeia = |rva: u32| -> Option<usize> {
+                for k in 0..nsec as usize {
+                    let o = sec + k * 40;
+                    let va = rd32(&b, o + 12)?;
+                    let vs = rd32(&b, o + 8)?;
+                    let ro = rd32(&b, o + 20)?;
+                    let rs = rd32(&b, o + 16)?;
+                    if rva >= va && rva < va + vs.max(rs) {
+                        return Some(ro as usize + (rva - va) as usize);
+                    }
+                }
+                None
+            };
+            if let (Some(drva), Some(dsz)) = (rd32(&b, dd + 6 * 8), rd32(&b, dd + 6 * 8 + 4)) {
+                if let Some(doff) = mapeia(drva) {
+                    let mut p = doff;
+                    while p + 28 <= b.len() && (p - doff) as u32 + 28 <= dsz {
+                        zeros.push((p + 4, 4));
+                        let typ = rd32(&b, p + 12).unwrap_or(0);
+                        let sz = rd32(&b, p + 16).unwrap_or(0) as usize;
+                        let ptr = rd32(&b, p + 24).unwrap_or(0) as usize;
+                        if typ == 2 && sz >= 24 && ptr + 24 <= b.len() && &b[ptr..ptr + 4] == b"RSDS" {
+                            zeros.push((ptr + 4, 16));
+                        }
+                        p += 28;
+                    }
+                }
+            }
+        }
+    }
+    for (o, n) in zeros {
+        if o + n <= b.len() {
+            b[o..o + n].fill(0);
+        }
+    }
+    let mut h = 0xcbf29ce484222325u64;
+    for &x in &b {
+        h ^= x as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
 fn own_copy(file: &str, prefix: &str) -> String {
     let copies = copias_dir();
     let src = format!("{}\\{file}", shell::dir());
     let mut fa = WIN32_FILE_ATTRIBUTE_DATA::default();
     if unsafe { GetFileAttributesExW(pc(&wz(&src)), GetFileExInfoStandard, &mut fa as *mut _ as *mut _) }.is_err() {
         return String::new();
+    }
+    let pre = format!("{}-", prefix.to_lowercase());
+    // se já existe uma cópia do MESMO código (o instalador recopia o arquivo em bin\ e o link muda a hora e o GUID,
+    // mas o código é o mesmo), reaproveita ela: criar outra carregava mais um módulo em cada programa a cada
+    // atualização e deixava janelas presas a versões antigas por mais tempo (umas com a barra nova, outras com a velha)
+    let Ok(src_bytes) = std::fs::read(&src) else { return String::new() };
+    let src_imp = impressao_dll(&src_bytes);
+    let mut igual: Option<std::path::PathBuf> = None;
+    if let Ok(rd) = std::fs::read_dir(&copies) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n.to_lowercase().starts_with(&pre) && n.to_lowercase().ends_with(".dll") && std::fs::read(e.path()).map(|b| impressao_dll(&b) == src_imp).unwrap_or(false) {
+                igual = Some(e.path());
+                break;
+            }
+        }
+    }
+    if let Some(p) = igual {
+        if let Ok(rd) = std::fs::read_dir(&copies) {
+            for e in rd.flatten() {
+                if e.path() != p {
+                    let n = e.file_name().to_string_lossy().to_string();
+                    if n.to_lowercase().starts_with(&pre) && n.to_lowercase().ends_with(".dll") {
+                        let _ = std::fs::remove_file(e.path()); // as em uso ficam
+                    }
+                }
+            }
+        }
+        return p.to_string_lossy().to_string();
     }
     let mut t = comum::windows::Win32::Foundation::SYSTEMTIME::default();
     if unsafe { comum::windows::Win32::System::Time::FileTimeToSystemTime(&fa.ftLastWriteTime, &mut t) }.is_err() {
@@ -688,7 +773,7 @@ fn own_copy(file: &str, prefix: &str) -> String {
     if let Ok(rd) = std::fs::read_dir(&copies) {
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().to_string();
-            if n.to_lowercase().starts_with(&format!("{}-", prefix.to_lowercase())) && n.to_lowercase().ends_with(".dll") && !n.eq_ignore_ascii_case(&name) {
+            if n.to_lowercase().starts_with(&pre) && n.to_lowercase().ends_with(".dll") && !n.eq_ignore_ascii_case(&name) {
                 let _ = std::fs::remove_file(e.path()); // as em uso ficam
             }
         }

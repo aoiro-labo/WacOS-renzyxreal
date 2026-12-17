@@ -44,7 +44,7 @@ pub fn classe_barra_propria(cls: &str) -> bool {
     // sem o ApplicationFrameWindow (UWP, 07/12/2026): os botões do Windows do quadro ficam por cima da faixa
     // sem o Windows Terminal (CASCADIA_HOSTING_WINDOW_CLASS, 07/12/2026, o usuário preferiu): fica com a barra e os botões
     // do Windows; as abas na barra brigavam com os semáforos e a ilha XAML não aceita cliques repassados
-    matches!(cls, "WinUIDesktopWin32WindowClass" | "Notepad" | "OpusApp" | "XLMAIN" | "PPTFrameClass" | "MozillaWindowClass")
+    matches!(cls, "WinUIDesktopWin32WindowClass" | "Notepad" | "OpusApp" | "XLMAIN" | "PPTFrameClass" | "MozillaWindowClass") || cls.starts_with("HwndWrapper[")
 }
 /// Discord novo em Rust ("Phoenix"): a janela é do GPUI (a classe do editor Zed), com a mesma barra do Discord antigo
 /// (setas à esquerda, botões do Windows à direita). Só o Discord: os outros apps do GPUI não foram conferidos

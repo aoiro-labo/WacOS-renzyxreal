@@ -697,7 +697,7 @@ pub fn mode(h: HWND, showing: bool) -> i32 {
         // Zen Browser: diálogos com barra própria sem redimensionar (ex. Zen Settings = MozillaDialogClass, resizable=no) também ganham os semáforos do Mac
         let zen_dialog = matches!(cls.as_str(), "MozillaWindowClass" | "MozillaDialogClass") && exe_name() == "zen.exe" && ex & WS_EX_TOPMOST.0 == 0 && wr.right - wr.left >= 400 && wr.bottom - wr.top >= 300;
         let redim = st & WS_THICKFRAME.0 != 0 && st & WS_MAXIMIZEBOX.0 != 0;
-        if ((redim && ((cls == "Chrome_WidgetWin_1" && processo_chromium()) || jogos::classe_barra_propria(&cls) || jogos::discord_phoenix(&cls, &exe_name()))) || zen_dialog) && wr.right - wr.left >= 300 && wr.bottom - wr.top >= 200 {
+        if ((redim && ((cls == "Chrome_WidgetWin_1" && processo_chromium()) || jogos::classe_barra_propria(&cls) || jogos::discord_phoenix(&cls, &exe_name()) || cls.starts_with("HwndWrapper["))) || zen_dialog) && wr.right - wr.left >= 300 && wr.bottom - wr.top >= 200 {
             return 2;
         }
     }
@@ -1484,7 +1484,12 @@ pub fn paint(i: &mut Info) {
                     add(w_ - (pr * sc).ceil() as i32, 0, w_, if i.bar_h > 0 && abas { h.min(i.bar_h.max(i.botoes_h)) } else { h });
                 }
                 if i.chunk_w > 0 {
-                    add(ox + i.chunk_dst, oy + i.chunk_top, ox + i.chunk_dst + i.chunk_w, oy + i.chunk_top + i.chunk_h);
+                    if titulo_padrao_custom(i) {
+                        // o titulo padrao do Mac e desenhado no centro da barra
+                        add(ox + (80.0 * sc) as i32, oy, ox + w_ - (80.0 * sc) as i32, oy + h);
+                    } else {
+                        add(ox + i.chunk_dst, oy + i.chunk_top, ox + i.chunk_dst + i.chunk_w, oy + i.chunk_top + i.chunk_h);
+                    }
                 }
                 if i.seta_w > 0 {
                     let x0 = w_ - (8.0 * sc).round() as i32 - i.seta_w;
@@ -1529,6 +1534,11 @@ pub fn paint(i: &mut Info) {
 }
 unsafe fn line(rt: &ID2D1RenderTarget, b: &ID2D1SolidColorBrush, x1: f32, y1: f32, x2: f32, y2: f32, w_: f32) {
     rt.DrawLine(pt(x1, y1), pt(x2, y2), b, w_, None);
+}
+/// app de barra propria fora do Chromium/Electron (WinUI, WPF, ...) com um titulo/icone medido na barra: em vez de
+/// copiar o desenho do app para depois dos semaforos, a faixa cobre ele e desenha o titulo padrao do Mac centralizado
+fn titulo_padrao_custom(i: &Info) -> bool {
+    i.custom && !i.cromo && !i.phoenix && !i.tool && i.chunk_w > 0
 }
 /// o conteúdo da faixa (pt): o fundo da barra própria, o metal do Leopard, a barra das janelas pela placa de vídeo, os
 /// três botões e o título
@@ -1642,7 +1652,7 @@ unsafe fn paint_conteudo(i: &mut Info, rt: &ID2D1RenderTarget, b: &ID2D1SolidCol
                     rt.FillRoundedRectangle(&rr(rf(x0, dy + 1.0, x1, dy + ih as f32 / sc - 1.0), 6.0, 6.0), b);
                 }
             };
-            if i.chunk_w > 0 {
+            if i.chunk_w > 0 && !titulo_padrao_custom(i) {
                 img(&i.img_grupo, i.chunk_w, i.chunk_h, ox + i.chunk_dst as f32 / sc, oy + i.chunk_top as f32 / sc, false);
             }
             if i.seta_w > 0 {
@@ -1791,7 +1801,7 @@ unsafe fn paint_conteudo(i: &mut Info, rt: &ID2D1RenderTarget, b: &ID2D1SolidCol
             b.SetColor(&col(1.0, 1.0, 1.0, if i.active { 0.62 } else { 0.38 }));
             rt.DrawText(&tw, tf, &rf(70.0, 0.0, ww - 70.0, hh), b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
         }
-    } else if !t.is_empty() && !i.custom && !((semaforo::aqua() || unified_bar(i.owner) > 0) && own_app()) {
+    } else if !t.is_empty() && (!i.custom || titulo_padrao_custom(i)) && !((semaforo::aqua() || unified_bar(i.owner) > 0) && own_app()) {
         // macOS 27, e os nossos apps de barra unificada em qualquer tema (Tahoe, Clima no Sequoia): sem o título
         if let Some(tf) = &f.tf {
             let tfl = if leo { f.tf_leo.as_ref().unwrap_or(tf) } else { tf };
