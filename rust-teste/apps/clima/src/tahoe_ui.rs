@@ -1500,7 +1500,7 @@ fn card_vento(r: RectF, wy: &Wx) {
     if tema_atual() != comum::tema::Tema::GoldenGate {
         // guias Sequoia/Tahoe: linhas (vento, rajadas, direcao) a esquerda e bussola a direita
         let l = r.left + 14.0;
-        let dial_r = ((r.bottom - r.top - 34.0) * 0.5).clamp(22.0, 38.0).min((r.right - r.left) * 0.30);
+        let dial_r = ((r.bottom - r.top - 34.0) * 0.5).clamp(22.0, 33.0).min((r.right - r.left) * 0.25);
         let cx = r.right - 10.0 - dial_r;
         let cy = r.top + 26.0 + (r.bottom - r.top - 32.0) * 0.5;
         let c = pt(cx, cy);
@@ -1555,7 +1555,7 @@ fn card_vento(r: RectF, wy: &Wx) {
                 fill(rf(l, y - 4.0, tx1, y - 3.6), w_(0.16), 0.0);
             }
             text(lab, tf("tiny_l"), rf(l, y, tx1, y + 12.0), w_(0.64));
-            text(val, tf("metric_sb_l"), rf(l, y + 10.0, tx1 + 4.0, y + 27.0), rgb(255, 255, 255, 0.98));
+            text(val, tf("metric"), rf(l, y + 10.0, tx1 + 4.0, y + 27.0), rgb(255, 255, 255, 0.98));
         }
         hit(34, 0, r);
         return;
@@ -1851,7 +1851,7 @@ fn card_visibilidade(r: RectF, wy: &Wx, now: f64) {
     } else {
         tr("Visibilidade reduzida.")
     };
-    let desc = if is_ja_ui() { format!("現在、{base}") } else { base };
+    let desc = if is_ja_ui() && !base.starts_with("現在") { format!("現在、{base}") } else { base };
     text(&desc, tf("desc"), rf(r.left + 14.0, r.top + 80.0, r.right - 14.0, r.bottom - 6.0), w_(0.86));
 }
 
