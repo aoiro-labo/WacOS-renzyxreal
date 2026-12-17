@@ -620,35 +620,23 @@ pub unsafe fn draw_document(rt: &ID2D1RenderTarget, bx: RectF, name: &str, b: &I
 }
 pub unsafe fn draw_lights(rt: &ID2D1RenderTarget, b: &ID2D1SolidColorBrush) {
     // cores do macOS medidas na referência: preenchimento e aro de 0,5 pt um tom abaixo
-    let fill = semaforo::pick([col(1.0, 0.373, 0.345, 1.0), col(0.996, 0.737, 0.18, 1.0), col(0.157, 0.784, 0.251, 1.0)], semaforo::Kind::Fill);
-    let ring = semaforo::pick([col(0.886, 0.275, 0.247, 1.0), col(0.882, 0.631, 0.086, 1.0), col(0.071, 0.675, 0.157, 1.0)], semaforo::Kind::Ring);
-    let gl = semaforo::pick([col(0.302, 0.0, 0.0, 1.0), col(0.6, 0.341, 0.0, 1.0), col(0.0, 0.396, 0.0, 1.0)], semaforo::Kind::Glyph);
-    let lit = s().win_active || s().hover_lights;
     let dark = s().dark;
+    let lz = semaforo::luzes(dark);
+    let lit = s().win_active || s().hover_lights;
     let bb = br(b);
     for k in 0..3 {
         let c = light_center(k as i32);
         // issue #169: no Abrir/Salvar (modal) o minimizar fica apagado, como numa folha do Mac
         let lit = lit && !(k == 1 && s().pick.on);
-        b.SetColor(&if lit {
-            fill[k]
-        } else {
-            semaforo::apagado(dark)
-        });
+        b.SetColor(&lz.face(lit, k));
         rt.FillEllipse(&ell(c, 7.0, 7.0), b);
         semaforo::gloss(rt, c, 7.0, b);
-        b.SetColor(&if lit {
-            ring[k]
-        } else if dark {
-            col(0.0, 0.0, 0.0, 0.3)
-        } else {
-            col(0.729, 0.729, 0.737, 1.0)
-        });
+        b.SetColor(&lz.aro(lit, k));
         rt.DrawEllipse(&ell(c, 6.75, 6.75), b, 0.5, None);
         if !s().hover_lights || !lit {
             continue;
         }
-        b.SetColor(&gl[k]);
+        b.SetColor(&lz.glyph[k]);
         match k {
             0 => {
                 let a_ = 2.5;

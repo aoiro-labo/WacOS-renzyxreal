@@ -1261,7 +1261,13 @@ fn colors() -> Pal {
     if golden() {
         // medido: claro = barra (236,235,236), conteúdo branco, caixas 247; escuro = conteúdo (29,28,29), caixas (49,48,48),
         // barra lateral (43,41,40); seleção na cor de destaque pura
-        p.side = if dark { rgb(43, 41, 40, 1.0) } else { rgb(236, 235, 236, 1.0) };
+        p.side = if !a().win_active {
+            app2d::sidebar_inativa(dark)
+        } else if dark {
+            rgb(43, 41, 40, 1.0)
+        } else {
+            rgb(236, 235, 236, 1.0)
+        };
         p.content = if dark { rgb(29, 28, 29, 1.0) } else { col(1.0, 1.0, 1.0, 1.0) };
         p.group = if dark { col(1.0, 1.0, 1.0, 0.088) } else { col(0.0, 0.0, 0.0, 0.031) };
         p.divider = if dark { col(0.0, 0.0, 0.0, 0.5) } else { col(0.0, 0.0, 0.0, 0.06) };
@@ -1292,6 +1298,9 @@ fn colors() -> Pal {
         p.line = col(0.0, 0.0, 0.0, 0.047);
         p.side = rgb(225, 224, 223, 1.0); // a lateral do Sequoia claro na mesma captura
         p.content = rgb(237, 237, 236, 1.0);
+    }
+    if !a().win_active && !leo_theme() {
+        p.side = app2d::sidebar_inativa(dark);
     }
     p
 }
@@ -2115,21 +2124,17 @@ fn faixa_x(p: Ponto, x0: f32, x1: f32) -> bool {
     }
 }
 fn draw_lights(c: &Ctx) {
-    let on = semaforo::pick([col(1.0, 0.373, 0.341, 1.0), col(0.996, 0.737, 0.18, 1.0), col(0.157, 0.784, 0.251, 1.0)], semaforo::Kind::Fill);
     let lit = a().win_active || a().hover_lights;
     let dark = a().dark;
+    let lz = semaforo::luzes(dark);
     let (cw, _) = client_dip();
     for k in 0..3 {
         // padrão do projeto: 14 pt, 23 entre centros; semaforos_direita=1 espelha para a direita
         let p = pt(semaforo::luz_x(k as i32, cw, 23.0, 23.0), 25.0);
         unsafe {
-            fill_ellipse(c, p, 7.0, if lit {
-                on[k]
-            } else {
-                semaforo::apagado(dark)
-            });
+            fill_ellipse(c, p, 7.0, lz.face(lit, k as usize));
             semaforo::gloss(&c.rt, p, 7.0, &c.br);
-            c.br.SetColor(&col(0.0, 0.0, 0.0, 0.14));
+            c.br.SetColor(&lz.aro(lit, k as usize));
             c.rt.DrawEllipse(&ell(p, 6.75, 6.75), &c.br, 0.5, None);
         }
         a().hits.push(hit(H::Light, rf(p.x - 9.0, p.y - 9.0, p.x + 9.0, p.y + 9.0), k as i32, -1));
@@ -2685,11 +2690,11 @@ fn render_leopard(rt: &ID2D1RenderTarget) {
     let lf_t = a().f.lf_t.clone();
     let title = if all { tr("Preferências do Sistema") } else { tr(&a().page.title) };
     leo_text(&c, &title, rf(80.0, 0.0, sw - 80.0, 22.0), &lf_t, col(0.0, 0.0, 0.0, if a().win_active { 0.85 } else { 0.45 }), true);
-    let on = semaforo::pick([col(1.0, 0.373, 0.341, 1.0), col(0.996, 0.737, 0.18, 1.0), col(0.157, 0.784, 0.251, 1.0)], semaforo::Kind::Fill);
+    let lz = semaforo::luzes(a().dark);
     for k in 0..3 {
         let p = pt(semaforo::luz_x(k as i32, sw, 14.5, 21.0), 11.0);
         unsafe {
-            fill_ellipse(&c, p, 7.0, if a().win_active || a().hover_lights { on[k] } else { col(0.75, 0.75, 0.75, 1.0) });
+            fill_ellipse(&c, p, 7.0, lz.face(a().win_active || a().hover_lights, k as usize));
             semaforo::gloss(rt, p, 7.0, &br);
         }
         a().hits.push(hit(H::Light, rf(p.x - 9.0, p.y - 9.0, p.x + 9.0, p.y + 9.0), k as i32, -1));

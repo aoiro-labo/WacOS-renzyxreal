@@ -617,18 +617,17 @@ unsafe fn paint(inf: &mut Info, rt: &ID2D1RenderTarget) {
     let text2 = if dark { col(1.0, 1.0, 1.0, 0.55) } else { col(0.0, 0.0, 0.0, 0.50) };
     let line_c = if dark { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.10) };
     // bolinhas: fechar e minimizar ativas; ampliar desligada (a janela tem tamanho fixo)
-    let fill = semaforo::pick([col(1.0, 0.373, 0.345, 1.0), col(0.996, 0.737, 0.18, 1.0), col(0.157, 0.784, 0.251, 1.0)], semaforo::Kind::Fill);
-    let ring = semaforo::pick([col(0.886, 0.275, 0.247, 1.0), col(0.882, 0.631, 0.086, 1.0), col(0.071, 0.675, 0.157, 1.0)], semaforo::Kind::Ring);
+    let lz = semaforo::luzes(dark);
     for k in 0..3 {
         let c = pt(light_cx(k), light_cy());
         let lit = k < 2 && (inf.active || inf.hover_lights);
-        b.SetColor(&if lit { fill[k as usize] } else if dark { col(0.30, 0.30, 0.31, 1.0) } else { col(0.84, 0.84, 0.84, 1.0) });
+        b.SetColor(&lz.face(lit, k as usize));
         rt.FillEllipse(&ell(c, 7.0, 7.0), &b);
         semaforo::gloss(rt, c, 7.0, &b);
-        b.SetColor(&if lit { ring[k as usize] } else if dark { col(0.0, 0.0, 0.0, 0.3) } else { col(0.73, 0.73, 0.74, 1.0) });
+        b.SetColor(&lz.aro(lit, k as usize));
         rt.DrawEllipse(&ell(c, 6.75, 6.75), &b, 0.5, None);
         if inf.hover_lights && k < 2 {
-            b.SetColor(&if semaforo::grafite() { col(0.20, 0.20, 0.21, 1.0) } else if k == 0 { col(0.302, 0.0, 0.0, 1.0) } else { col(0.6, 0.341, 0.0, 1.0) });
+            b.SetColor(&lz.glyph[k as usize]);
             if k == 0 {
                 crate::desenho::strokes(rt, &crate::desenho::br(&b), &[(pt(c.x - 2.5, c.y - 2.5), pt(c.x + 2.5, c.y + 2.5)), (pt(c.x - 2.5, c.y + 2.5), pt(c.x + 2.5, c.y - 2.5))], 1.1);
             } else {

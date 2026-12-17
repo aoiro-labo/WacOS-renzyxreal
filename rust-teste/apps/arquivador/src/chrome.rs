@@ -152,21 +152,14 @@ pub(super) unsafe fn hit_test(h: HWND, lp: LPARAM) -> LRESULT {
 pub(super) fn lights() {
     let (dark, golden, _, leopard) = s().appearance;
     let lit = s().active || s().lights_hot;
-    let fills = semaforo::pick(
-        [
-            rgb(255, 95, 87, 1.0),
-            rgb(254, 188, 46, 1.0),
-            rgb(40, 200, 64, 1.0),
-        ],
-        semaforo::Kind::Fill,
-    );
+    let lz = semaforo::luzes(dark);
     // semaforos_direita=1: os três botões vão para o canto direito, na ordem do Windows; a conta é a do projeto
     let (mut rcc, h) = (RECT::default(), ui::wnd());
     unsafe {
         let _ = GetClientRect(h, &mut rcc);
     }
     let cw = rcc.right as f32 / (unsafe { GetDpiForWindow(h) }.max(96) as f32 / 96.0);
-    for (i, fill) in fills.into_iter().enumerate() {
+    for i in 0..3 {
         let x = semaforo::luz_x(i as i32, cw, 20.0, 20.0);
         let c = comum::pt(x, 25.0);
         let radius = if golden { 7.0 } else { 6.5 };
@@ -185,15 +178,9 @@ pub(super) fn lights() {
                 }
             }
         } else {
-            let face = if lit {
-                fill
-            } else if dark {
-                rgb(86, 86, 89, 1.0)
-            } else {
-                rgb(202, 202, 205, 1.0)
-            };
+            let face = lz.face(lit, i);
             ui::circle(c, radius, face, true, 0.0);
-            ui::circle(c, radius - 0.3, col(0.0, 0.0, 0.0, 0.17), false, 0.6);
+            ui::circle(c, radius - 0.3, lz.aro(lit, i), false, 0.6);
         }
         let action = [Action::Close, Action::Minimize, Action::Zoom][i];
         s().hits.push((rf(x - 9.0, 15.0, x + 9.0, 35.0), action));

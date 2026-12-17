@@ -1735,20 +1735,14 @@ unsafe fn paint_conteudo(i: &mut Info, rt: &ID2D1RenderTarget, b: &ID2D1SolidCol
         rt.PopAxisAlignedClip();
     }
     // os três botões no tamanho padrão do projeto: 14 pt, 23 pt entre centros
-    let on = semaforo::pick([col(1.0, 0.373, 0.341, 1.0), col(0.996, 0.737, 0.18, 1.0), col(0.157, 0.784, 0.251, 1.0)], semaforo::Kind::Fill);
+    let lz = semaforo::luzes(i.dark);
     let st = i.style as u32;
     let can = [true, st & WS_MINIMIZEBOX.0 != 0, st & WS_MAXIMIZEBOX.0 != 0];
     let (_, _, lr) = lights_layout(i);
     for k in 0..3 {
         let c = pt(light_x(i, k, ww), lights_y(i, hh));
         let lit = (i.active || i.hover_lights) && can[k];
-        b.SetColor(&if lit {
-            on[k]
-        } else if i.dark {
-            col(1.0, 1.0, 1.0, 0.22)
-        } else {
-            col(0.0, 0.0, 0.0, 0.18)
-        });
+        b.SetColor(&lz.face(lit, k));
         // Golden Gate: a imagem do botão já traz a borda; o disco liso por baixo e o aro escuro por cima apareciam na
         // borda semitransparente dela (contorno escuro, "anti-aliasing errado" no Chrome)
         let gg = semaforo::aqua() && !leopard::on();
@@ -1757,7 +1751,7 @@ unsafe fn paint_conteudo(i: &mut Info, rt: &ID2D1RenderTarget, b: &ID2D1SolidCol
         }
         semaforo::gloss(rt, c, lr, b);
         if !gg {
-            b.SetColor(&col(0.0, 0.0, 0.0, 0.12));
+            b.SetColor(&if lit { col(0.0, 0.0, 0.0, 0.12) } else { lz.aro_apagado });
             rt.DrawEllipse(&ell(c, lr - 0.25, lr - 0.25), b, 0.5, None);
         }
         if !i.hover_lights || !can[k] {

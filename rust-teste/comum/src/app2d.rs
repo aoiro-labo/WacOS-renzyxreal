@@ -1071,7 +1071,34 @@ pub fn tinted(base: Cor) -> Cor {
     let cl = |v: f32| v.clamp(0.0, 1.0);
     col(cl(base.r + dr * k), cl(base.g + dg * k), cl(base.b + db * k), base.a)
 }
+/// A janela do app esta em foco? (no modo foto conta como ativa)
+pub fn ativo() -> bool {
+    if modo_foto() {
+        return true;
+    }
+    unsafe {
+        let w = wnd();
+        if w.0.is_null() {
+            return true;
+        }
+        let fg = GetForegroundWindow();
+        fg == w || GetAncestor(fg, GA_ROOT) == w
+    }
+}
+
+/// Cor do painel esquerdo quando a janela nao esta em foco: neutra, opaca (sem o tinte do papel de parede).
+pub fn sidebar_inativa(escuro: bool) -> Cor {
+    if escuro {
+        rgb(44, 44, 46, 1.0)
+    } else {
+        rgb(236, 236, 239, 1.0)
+    }
+}
+
 pub fn sidebar_color() -> Cor {
+    if !ativo() {
+        return sidebar_inativa(dark());
+    }
     if semaforo::aqua() {
         return if dark() { rgb(43, 41, 40, 1.0) } else { rgb(237, 237, 236, 1.0) };
     }
@@ -1160,6 +1187,7 @@ pub fn run() -> i32 {
             SetTimer(None, 0, 300, Some(foto_pre));
         }
         let mut m = MSG::default();
+        let mut ultimo_ativo = ativo();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             // tema trocado nos Ajustes (comum::tema::avisar): fonte e cores do tema novo sem reabrir o app
             if crate::tema::mudou(m.message) {
@@ -1168,6 +1196,13 @@ pub fn run() -> i32 {
             }
             let _ = TranslateMessage(&m);
             DispatchMessageW(&m);
+            let agora_ativo = ativo();
+            if agora_ativo != ultimo_ativo {
+                ultimo_ativo = agora_ativo;
+                if !wnd().0.is_null() {
+                    let _ = InvalidateRect(wnd(), None, FALSE);
+                }
+            }
         }
     }
     0

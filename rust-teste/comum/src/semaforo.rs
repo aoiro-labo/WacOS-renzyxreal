@@ -275,6 +275,49 @@ pub fn apagado(escuro: bool) -> Cor {
     }
 }
 
+/// Aro das luzes apagadas (janela inativa), o mesmo em todo o sistema.
+pub fn aro_apagado(escuro: bool) -> Cor {
+    if escuro {
+        col(0.0, 0.0, 0.0, 0.30)
+    } else {
+        col(0.729, 0.729, 0.737, 1.0)
+    }
+}
+
+/// Cores das tres luzes da janela (botoes vermelho/amarelo/verde), com o estado apagado comum.
+pub struct Luzes {
+    pub fill: [Cor; 3],
+    pub ring: [Cor; 3],
+    pub glyph: [Cor; 3],
+    pub apagada: Cor,
+    pub aro_apagado: Cor,
+}
+
+impl Luzes {
+    pub fn face(&self, aceso: bool, k: usize) -> Cor {
+        if aceso {
+            self.fill[k]
+        } else {
+            self.apagada
+        }
+    }
+    pub fn aro(&self, aceso: bool, k: usize) -> Cor {
+        if aceso {
+            self.ring[k]
+        } else {
+            self.aro_apagado
+        }
+    }
+}
+
+/// Paleta unica das luzes (o mesmo par aceso/apagado em todos os apps e na WacOSWindow.dll).
+pub fn luzes(escuro: bool) -> Luzes {
+    let fill = pick([col(1.0, 0.373, 0.345, 1.0), col(0.996, 0.737, 0.180, 1.0), col(0.157, 0.784, 0.251, 1.0)], Kind::Fill);
+    let ring = pick([col(0.886, 0.275, 0.247, 1.0), col(0.882, 0.631, 0.086, 1.0), col(0.071, 0.675, 0.157, 1.0)], Kind::Ring);
+    let glyph = pick([col(0.302, 0.0, 0.0, 1.0), col(0.6, 0.341, 0.0, 1.0), col(0.0, 0.396, 0.0, 1.0)], Kind::Glyph);
+    Luzes { fill, ring, glyph, apagada: apagado(escuro), aro_apagado: aro_apagado(escuro) }
+}
+
 pub fn close() -> Cor {
     pick([col(1.0, 0.373, 0.341, 1.0), col(0.0, 0.0, 0.0, 0.0), col(0.0, 0.0, 0.0, 0.0)], Kind::Fill)[0]
 }

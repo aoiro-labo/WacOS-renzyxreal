@@ -1236,23 +1236,21 @@ unsafe fn render_into(rt: &ID2D1RenderTarget) {
     rt.FillRectangle(&rf(0.0, 0.0, sw, TITLE_H), &br);
     br.SetColor(&col(0.0, 0.0, 0.0, 0.55));
     ln(rt, &br, 0.0, TITLE_H - 0.5, sw, TITLE_H - 0.5, 1.0);
-    let fill = semaforo::pick([col(1.0, 0.373, 0.345, 1.0), col(0.996, 0.737, 0.180, 1.0), col(0.157, 0.784, 0.251, 1.0)], semaforo::Kind::Fill);
-    let ring = semaforo::pick([col(0.886, 0.275, 0.247, 1.0), col(0.882, 0.631, 0.086, 1.0), col(0.071, 0.675, 0.157, 1.0)], semaforo::Kind::Ring);
-    let glyph = semaforo::pick([col(0.302, 0.0, 0.0, 1.0), col(0.6, 0.341, 0.0, 1.0), col(0.0, 0.396, 0.0, 1.0)], semaforo::Kind::Glyph);
+    let lz = semaforo::luzes(true);
     let lit = active || a().hover_lights;
     for k in 0..3 {
         // padrão do projeto: 14 pt, 23 entre centros; barra fina: o primeiro em 19
         // semaforos_direita=1: os três botões vão para o canto direito, como os da DLL
         let c = pt(semaforo::luz_x(k as i32, sw, 19.0, 23.0), TITLE_H / 2.0);
-        br.SetColor(&if lit { fill[k] } else { col(0.30, 0.30, 0.31, 1.0) });
+        br.SetColor(&lz.face(lit, k));
         rt.FillEllipse(&ell(c, 7.0, 7.0), &br);
         semaforo::gloss(rt, c, 7.0, &br);
-        br.SetColor(&if lit { ring[k] } else { col(0.0, 0.0, 0.0, 0.3) });
+        br.SetColor(&lz.aro(lit, k));
         rt.DrawEllipse(&ell(c, 6.75, 6.75), &br, 0.5, None);
         if !a().hover_lights {
             continue;
         }
-        br.SetColor(&glyph[k]);
+        br.SetColor(&lz.glyph[k]);
         match k {
             0 => {
                 ln(rt, &br, c.x - 2.5, c.y - 2.5, c.x + 2.5, c.y + 2.5, 1.1);

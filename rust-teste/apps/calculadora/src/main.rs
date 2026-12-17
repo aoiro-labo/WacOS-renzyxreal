@@ -2179,24 +2179,21 @@ fn ln(rt: &ID2D1RenderTarget, b: &ID2D1SolidColorBrush, x1: f32, y1: f32, x2: f3
     unsafe { rt.DrawLine(pt(x1, y1), pt(x2, y2), b, wd, a().round.as_ref()) }
 }
 unsafe fn draw_lights(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush) {
-    let fill_c = semaforo::pick([col(1.0, 0.373, 0.345, 1.0), col(0.996, 0.737, 0.180, 1.0), col(0.157, 0.784, 0.251, 1.0)], semaforo::Kind::Fill);
-    let ring_c = semaforo::pick([col(0.886, 0.275, 0.247, 1.0), col(0.882, 0.631, 0.086, 1.0), col(0.071, 0.675, 0.157, 1.0)], semaforo::Kind::Ring);
-    let glyph_c = semaforo::pick([col(0.302, 0.0, 0.0, 1.0), col(0.6, 0.341, 0.0, 1.0), col(0.0, 0.396, 0.0, 1.0)], semaforo::Kind::Glyph);
+    let lz = semaforo::luzes(a().dark);
     let lit = a().active || a().hover_lights;
-    let off = if a().dark { rgb(71, 76, 80, 1.0) } else { rgb(208, 208, 210, 1.0) };
-    let off_ring = if a().dark { col(0.0, 0.0, 0.0, 0.3) } else { rgb(186, 186, 189, 1.0) };
     for k in 0..3 {
         let c = light_center(k);
         let en = k < 2;
-        br.SetColor(&if lit && en { fill_c[k as usize] } else { off });
+        let aceso = lit && en;
+        br.SetColor(&lz.face(aceso, k as usize));
         rt.FillEllipse(&ell(c, 7.0, 7.0), br);
         semaforo::gloss(rt, c, 7.0, br);
-        br.SetColor(&if lit && en { ring_c[k as usize] } else { off_ring });
+        br.SetColor(&lz.aro(aceso, k as usize));
         rt.DrawEllipse(&ell(c, 6.75, 6.75), br, 0.5, None);
         if !a().hover_lights || !en {
             continue;
         }
-        br.SetColor(&glyph_c[k as usize]);
+        br.SetColor(&lz.glyph[k as usize]);
         if k == 0 {
             ln(rt, br, c.x - 2.5, c.y - 2.5, c.x + 2.5, c.y + 2.5, 1.1);
             ln(rt, br, c.x - 2.5, c.y + 2.5, c.x + 2.5, c.y - 2.5, 1.1);

@@ -746,17 +746,17 @@ fn semaforos_ajustes(cy: f32) {
     let luzes = a().luzes;
     // janela sem NSToolbar (Tahoe): centro vermelho em (16,16), 14pt/23pt; Sequoia fixo em (25.5,25.5), 12pt/20pt
     let (raio, passo, x1) = if a().tema == Tema::Sequoia { (6.0f32, 20.0f32, 25.5f32) } else { (7.0f32, 23.0f32, 16.0f32) };
-    let cores = semaforo::pick([rgb(255, 95, 87, 1.0), rgb(254, 188, 46, 1.0), rgb(40, 200, 64, 1.0)], semaforo::Kind::Fill);
-    for (i, c) in cores.into_iter().enumerate() {
+    let lz = semaforo::luzes(e);
+    for (i, _c) in lz.fill.into_iter().enumerate() {
         let x = x1 + i as f32 * passo;
         let p = pt(x, cy);
         let aceso = luzes || (ativo && i == 0);
         if aceso && golden {
             unsafe { semaforo::draw_mac27(rt(), i, p, raio, if e { 0.14 } else { 0.0 }) };
         } else {
-            let face = if aceso { c } else if e { rgb(86, 86, 89, 1.0) } else { rgb(202, 202, 205, 1.0) };
+            let face = lz.face(aceso, i);
             circle(p, raio, face, true, 0.0);
-            circle(p, raio - 0.3, col(0.0, 0.0, 0.0, 0.15), false, 0.6);
+            circle(p, raio - 0.3, lz.aro(aceso, i), false, 0.6);
         }
         if i == 0 && ativo {
             hit(rf(x - 11.0, cy - 11.0, x + 11.0, cy + 11.0), Acao::Fechar);
@@ -782,16 +782,16 @@ fn semaforos_dim(cy: f32, x0: f32, raio: f32, passo: f32, x1: f32) {
     let e = crate::escuro();
     let golden = a().tema == Tema::Golden;
     let aceso = a().ativo || a().luzes;
-    let cores = semaforo::pick([rgb(255, 95, 87, 1.0), rgb(254, 188, 46, 1.0), rgb(40, 200, 64, 1.0)], semaforo::Kind::Fill);
-    for (i, c) in cores.into_iter().enumerate() {
+    let lz = semaforo::luzes(e);
+    for (i, _c) in lz.fill.into_iter().enumerate() {
         let x = x0 + x1 + i as f32 * passo;
         let p = pt(x, cy);
         if aceso && golden {
             unsafe { semaforo::draw_mac27(rt(), i, p, raio, if e { 0.14 } else { 0.0 }) };
         } else {
-            let face = if aceso { c } else { semaforo::apagado(e) };
+            let face = lz.face(aceso, i);
             circle(p, raio, face, true, 0.0);
-            circle(p, raio - 0.3, col(0.0, 0.0, 0.0, 0.15), false, 0.6);
+            circle(p, raio - 0.3, lz.aro(aceso, i), false, 0.6);
         }
         hit(rf(x - 10.0, cy - 10.0, x + 10.0, cy + 10.0), [Acao::Fechar, Acao::Minimizar, Acao::Ampliar][i]);
         if a().luzes {
@@ -1619,11 +1619,10 @@ fn lateral(l: &Layout) {
         return;
     }
     let e = crate::escuro();
-    let fundo_l = if liquid() {
+    let fundo_l = if !a().ativo {
+        comum::app2d::sidebar_inativa(e)
+    } else if liquid() {
         if e { rgb(44, 44, 46, 1.0) } else { rgb(246, 246, 247, 1.0) }
-    } else if e && !a().ativo {
-        // Sequoia inativo: material opaco (cor de fallback do acrílico no Finder/Ajustes inativos)
-        rgb(66, 66, 66, 1.0)
     } else if e {
         tinted(rgb(40, 40, 42, 1.0))
     } else {
@@ -5664,7 +5663,7 @@ fn quer_vidro() -> bool {
 /// Sequoia: translúcido só com a janela ativa (vidro da Composição, de volta ao material de origem);
 /// inativa, cai na cor opaca. Tahoe mantém o vidro sempre.
 pub fn vidro_ativo() -> bool {
-    GFX.get().is_some() && quer_vidro() && a().tema != Tema::Golden && (a().tema != Tema::Sequoia || a().ativo)
+    GFX.get().is_some() && quer_vidro() && a().ativo && a().tema != Tema::Golden
 }
 /// o tamanho da swap chain segue a janela (WM_SIZE)
 pub fn vidro_tamanho() {

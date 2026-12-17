@@ -463,11 +463,17 @@ unsafe fn render_gfx(dc: &ID2D1DeviceContext) {
     if golden() {
         pal.bar = pal.content;
         comum::tahoe::set_panel(hw, rf(0.0, 0.0, 0.0, 0.0), 0.0);
-        b.SetColor(&if dark { rgb(43, 41, 40, 1.0) } else { rgb(237, 237, 236, 1.0) });
+        b.SetColor(&if !s().win_active {
+            app2d::sidebar_inativa(dark)
+        } else if dark {
+            rgb(43, 41, 40, 1.0)
+        } else {
+            rgb(237, 237, 236, 1.0)
+        });
         rt.FillRectangle(&rf(0.0, 0.0, sw, h), &b);
         b.SetColor(&pal.content);
         rt.FillRectangle(&rf(sw, 0.0, w_, h), &b);
-    } else if tahoe {
+    } else if tahoe && s().win_active {
         // Tahoe: a janela inteira na cor do conteúdo, com a barra lateral num painel de vidro flutuante (o desfoque
         // da janela aparece só dentro dele); barras de cima e de baixo sem faixa nem divisa
         pal.bar = pal.content;
@@ -484,6 +490,25 @@ unsafe fn render_gfx(dc: &ID2D1DeviceContext) {
             }
         }
         b.SetColor(&if dark { col(0.0, 0.0, 0.0, 0.10) } else { col(1.0, 1.0, 1.0, 0.18) }); // tinta do painel
+        if let Some(hole) = &hole {
+            rt.FillGeometry(hole, &b, None);
+        }
+    } else if tahoe {
+        // Tahoe sem foco: painel flutuante opaco e neutro (sem o vidro do papel de parede)
+        pal.bar = pal.content;
+        comum::tahoe::set_panel(hw, rf(0.0, 0.0, 0.0, 0.0), 0.0);
+        let panel = side_panel_rect();
+        let f = rt.GetFactory().unwrap();
+        let hole = comum::squircle::squircle(&f, panel, side_panel_r());
+        if let (Ok(all), Some(hole), Ok(rest)) = (f.CreateRectangleGeometry(&rf(0.0, 0.0, w_, h)), &hole, f.CreatePathGeometry()) {
+            if let Ok(sk) = rest.Open() {
+                if all.CombineWithGeometry(hole, D2D1_COMBINE_MODE_EXCLUDE, None, 0.25, &sk).is_ok() && sk.Close().is_ok() {
+                    b.SetColor(&pal.content);
+                    rt.FillGeometry(&rest, &b, None);
+                }
+            }
+        }
+        b.SetColor(&app2d::sidebar_inativa(dark));
         if let Some(hole) = &hole {
             rt.FillGeometry(hole, &b, None);
         }

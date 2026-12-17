@@ -1239,7 +1239,7 @@ fn paint() {
         a().thumb_hits.clear();
         if xs > 0.0 {
             // coluna das miniaturas: Tahoe flutua (margem 8, canto 18); Golden Gate fica colada de cima a baixo
-            let side_c = c2(dark, col(0.17, 0.165, 0.16, 1.0), col(0.93, 0.93, 0.925, 1.0));
+            let side_c = app2d::sidebar_color();
             let th = app2d::side_tahoe();
             let full_h = tb + vh;
             let panel = if th { rf(8.0, TOOLH + 8.0, xs - 4.0, full_h - 8.0) } else { rf(0.0, 0.0, xs, full_h) };
@@ -1428,7 +1428,7 @@ fn paint() {
         txt(&rt, &br, &sub, &a().tf_sub, rf(tx, 28.0, bx - 10.0, 46.0), true);
         if a().unified && a().foto.is_some() {
             // no --foto não há a WacOSWindow.dll: os três botões vão desenhados aqui, onde ela os poria
-            for (k, c) in semaforo::pick([col(1.0, 0.373, 0.345, 1.0), col(0.996, 0.737, 0.180, 1.0), col(0.157, 0.784, 0.251, 1.0)], semaforo::Kind::Fill).iter().enumerate() {
+            for (k, c) in semaforo::luzes(dark).fill.iter().enumerate() {
                 let ce = pt(semaforo::luz_x(k as i32, wd, 26.0, 23.0), 26.0);
                 br.SetColor(c);
                 rt.FillEllipse(&ell(ce, 7.0, 7.0), &br);
@@ -1876,6 +1876,10 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             return LRESULT(HTCAPTION as isize);
         }
         match m {
+            WM_ACTIVATE => {
+                invalidate();
+                return LRESULT(0);
+            }
             WM_PAINT => {
                 let mut ps = PAINTSTRUCT::default();
                 BeginPaint(h, &mut ps);

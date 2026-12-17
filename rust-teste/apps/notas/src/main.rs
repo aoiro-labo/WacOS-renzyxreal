@@ -376,6 +376,9 @@ fn colors() -> Pal {
             p.side = if a().dark { rgb(32, 34, 38, 0.72) } else { rgb(236, 236, 240, 0.72) };
         }
     }
+    if !a().active && !semaforo::leopard() {
+        p.side = app2d::sidebar_inativa(a().dark);
+    }
     p
 }
 /// a cor do acrílico do DWM que o C++ deixa aparecer atrás da lateral (aqui chapada)
@@ -929,34 +932,20 @@ fn stroke_rr(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, r: RectF, rad: f
     }
 }
 unsafe fn draw_lights(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush) {
-    let fill = semaforo::pick([col(1.0, 0.373, 0.345, 1.0), col(0.996, 0.737, 0.180, 1.0), col(0.157, 0.784, 0.251, 1.0)], semaforo::Kind::Fill);
-    let ring = semaforo::pick([col(0.886, 0.275, 0.247, 1.0), col(0.882, 0.631, 0.086, 1.0), col(0.071, 0.675, 0.157, 1.0)], semaforo::Kind::Ring);
-    let gl = semaforo::pick([col(0.302, 0.0, 0.0, 1.0), col(0.6, 0.341, 0.0, 1.0), col(0.0, 0.396, 0.0, 1.0)], semaforo::Kind::Glyph);
-    let lit = a().active || a().hover_lights;
     let dark = a().dark;
+    let lz = semaforo::luzes(dark);
+    let lit = a().active || a().hover_lights;
     for k in 0..3 {
         let c = light_center(k);
-        br.SetColor(&if lit {
-            fill[k as usize]
-        } else if dark {
-            col(0.24, 0.24, 0.25, 1.0)
-        } else {
-            col(0.839, 0.839, 0.839, 1.0)
-        });
+        br.SetColor(&lz.face(lit, k as usize));
         rt.FillEllipse(&ell(c, 7.0, 7.0), br);
         semaforo::gloss(rt, c, 7.0, br);
-        br.SetColor(&if lit {
-            ring[k as usize]
-        } else if dark {
-            col(0.0, 0.0, 0.0, 0.3)
-        } else {
-            col(0.729, 0.729, 0.737, 1.0)
-        });
+        br.SetColor(&lz.aro(lit, k as usize));
         rt.DrawEllipse(&ell(c, 6.75, 6.75), br, 0.5, None);
         if !a().hover_lights {
             continue;
         }
-        br.SetColor(&gl[k as usize]);
+        br.SetColor(&lz.glyph[k as usize]);
         match k {
             0 => {
                 ln(rt, br, c.x - 2.5, c.y - 2.5, c.x + 2.5, c.y + 2.5, 1.1);
