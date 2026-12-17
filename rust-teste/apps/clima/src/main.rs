@@ -46,6 +46,7 @@ struct HourW {
     feels: f32,
     hum: f32,
     dew: f32,
+    press: f32,
 }
 #[allow(dead_code)]
 #[derive(Clone, Default)]
@@ -245,7 +246,7 @@ fn parse(j: &str) -> Wx {
     w.day = number(&cur, "is_day") > 0.5;
     let g = |v: &Vec<f64>, i: usize| -> f32 { v.get(i).copied().filter(|x| x.is_finite()).unwrap_or(0.0) as f32 };
     let (t, tp, c, d) = (array(&hr, "time"), array(&hr, "temperature_2m"), array(&hr, "weather_code"), array(&hr, "is_day"));
-    let (hpr, hpc, hw, hg, hd, huv, hv, hf, hh, hdw) = (
+    let (hpr, hpc, hw, hg, hd, huv, hv, hf, hh, hdw, hpm) = (
         array(&hr, "precipitation_probability"),
         array(&hr, "precipitation"),
         array(&hr, "wind_speed_10m"),
@@ -256,6 +257,7 @@ fn parse(j: &str) -> Wx {
         array(&hr, "apparent_temperature"),
         array(&hr, "relative_humidity_2m"),
         array(&hr, "dew_point_2m"),
+        array(&hr, "pressure_msl"),
     );
     for i in 0..t.len().min(tp.len()).min(c.len()).min(d.len()) {
         w.hours.push(HourW {
@@ -273,6 +275,7 @@ fn parse(j: &str) -> Wx {
             feels: g(&hf, i),
             hum: g(&hh, i),
             dew: g(&hdw, i),
+            press: g(&hpm, i),
         });
     }
     let (dt, mx, mn, dc, sr, ss) = (array(&dl, "time"), array(&dl, "temperature_2m_max"), array(&dl, "temperature_2m_min"), array(&dl, "weather_code"), array(&dl, "sunrise"), array(&dl, "sunset"));
@@ -326,7 +329,7 @@ fn fetch(i: usize) {
     let h = wnd().0 as usize;
     std::thread::spawn(move || {
         let path = format!(
-            "/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m&hourly=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,cloud_cover,visibility,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,is_day,dew_point_2m&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant&minutely_15=precipitation,precipitation_probability&timezone=auto&forecast_days=10&timeformat=unixtime"
+            "/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m&hourly=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,cloud_cover,visibility,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,is_day,dew_point_2m,pressure_msl&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant&minutely_15=precipitation,precipitation_probability&timezone=auto&forecast_days=10&timeformat=unixtime"
         );
         let body = rede::get("api.open-meteo.com", &path, "SequoiaClima/1.0", 1024 * 1024).unwrap_or_default();
         let mut w = parse(&String::from_utf8_lossy(&body));
@@ -909,17 +912,41 @@ fn lista(top: f32, x0: f32, x1: f32, text_c: Cor, gray: Cor) {
 }
 
 fn cond_text(c: i32) -> String {
-    tr(match c {
-        0 => "Céu Limpo",
-        1 | 2 => "Parcialmente Nublado",
+    cond_text_dia(c, true)
+}
+/// condição com os nomes do WeatherKit (ja oficial: 晴れ/快晴/ほぼ晴れ/やや曇り/…)
+fn cond_text_dia(c: i32, day: bool) -> String {
+    let key = match c {
+        0 => {
+            if day {
+                "Ensolarado"
+            } else {
+                "Céu Limpo"
+            }
+        }
+        1 => {
+            if day {
+                "Predominantemente Ensolarado"
+            } else {
+                "Predominantemente Limpo"
+            }
+        }
+        2 => "Parcialmente Nublado",
         3 => "Nublado",
         45 | 48 => "Neblina",
-        51..=57 => "Garoa",
-        61..=67 | 80..=82 => "Chuva",
-        71..=77 | 85 | 86 => "Neve",
-        x if x >= 95 => "Tempestade",
+        51 | 53 | 55 => "Garoa",
+        56 | 57 => "Garoa Congelante",
+        61 | 63 | 80 | 81 => "Chuva",
+        66 | 67 => "Chuva Congelante",
+        65 | 82 => "Chuva Forte",
+        71 | 77 | 85 | 86 => "Pancadas de Neve",
+        73 => "Neve",
+        75 => "Neve Forte",
+        95 => "Tempestade",
+        x if x >= 96 => "Tempestade Severa",
         _ => return String::new(),
-    })
+    };
+    tr(key)
 }
 fn cond_emoji(c: i32, day: bool) -> &'static str {
     match c {

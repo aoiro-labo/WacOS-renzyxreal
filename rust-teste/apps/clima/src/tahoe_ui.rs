@@ -368,8 +368,16 @@ pub(super) unsafe fn weather_glyph(code: i32, day: bool, cx: f32, cy: f32, s: f3
             rain_drops(cx, cy, u, 3, 1.5, rgb(120, 220, 255, 1.0), 1.9);
         }
         61..=67 | 80..=82 => {
-            cloud_at(cx, cy - 4.8 * u, u * 0.86, cloud_c);
             let heavy = matches!(code, 65 | 66 | 67 | 82);
+            if heavy {
+                // HeavyRain na Apple = cloud.sun.rain (dia) / cloud.moon.rain (noite)
+                if day {
+                    sun_at(cx - 5.8 * u, cy - 5.6 * u, u * 0.58);
+                } else {
+                    moon_at(cx - 4.8 * u, cy - 5.2 * u, u * 0.54);
+                }
+            }
+            cloud_at(cx, cy - 4.8 * u, u * 0.86, cloud_c);
             rain_drops(cx, cy, u, if heavy { 5 } else { 3 }, if heavy { 3.6 } else { 3.0 }, rgb(90, 200, 255, 1.0), 1.8);
         }
         71..=77 | 85 | 86 => {
@@ -378,6 +386,17 @@ pub(super) unsafe fn weather_glyph(code: i32, day: bool, cx: f32, cy: f32, s: f3
         }
         x if x >= 95 => {
             cloud_at(cx, cy - 5.4 * u, u * 0.82, rgb(226, 233, 246, 1.0));
+            if x >= 96 {
+                // tempestade severa (cloud.bolt.rain): gotas dos dois lados do raio
+                strokes(
+                    &[
+                        (pt(cx - 5.6 * u, cy + 3.8 * u), pt(cx - 6.8 * u, cy + 7.2 * u)),
+                        (pt(cx + 5.6 * u, cy + 3.8 * u), pt(cx + 4.4 * u, cy + 7.2 * u)),
+                    ],
+                    rgb(90, 200, 255, 1.0),
+                    (1.8 * u).max(1.2),
+                );
+            }
             let bolt = [
                 pt(cx + 1.6 * u, cy + 0.4 * u),
                 pt(cx - 3.0 * u, cy + 5.6 * u),
@@ -447,15 +466,18 @@ unsafe fn moon_phase_glyph(cx: f32, cy: f32, r: f32, phase: f32) {
 // ---------------------------------------------------------------- utilidades
 
 fn temp_color(tc: f32) -> Cor {
-    let stops: [(f32, (i32, i32, i32)); 6] = [
-        (-10.0, (110, 170, 255)),
-        (0.0, (90, 200, 245)),
-        (8.0, (110, 220, 190)),
-        (14.0, (240, 225, 90)),
-        (22.0, (255, 165, 50)),
-        (32.0, (255, 84, 66)),
+    // limiares observados no app da Apple: <0 azul escuro, 0-15 azul claro, 15-20 verde, 20-25 amarelo, 25-30 laranja, 30+ vermelho
+    let stops: [(f32, (i32, i32, i32)); 8] = [
+        (-15.0, (48, 110, 208)),
+        (0.0, (92, 192, 238)),
+        (10.0, (108, 206, 218)),
+        (15.0, (128, 214, 166)),
+        (20.0, (232, 222, 96)),
+        (25.0, (255, 170, 60)),
+        (30.0, (255, 86, 66)),
+        (40.0, (214, 55, 50)),
     ];
-    let cf = tc.clamp(stops[0].0, stops[5].0);
+    let cf = tc.clamp(stops[0].0, stops[7].0);
     let mut i = 0;
     while i < stops.len() - 2 && cf > stops[i + 1].0 {
         i += 1;
@@ -467,6 +489,13 @@ fn temp_color(tc: f32) -> Cor {
     rgb(mix(c0.0, c1.0), mix(c0.1, c1.1), mix(c0.2, c1.2), 1.0)
 }
 
+fn compass_dir16(deg: f32) -> String {
+    let idx = (((deg.rem_euclid(360.0) + 11.25) / 22.5).floor() as usize) % 16;
+    let keys = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
+    tr(keys[idx])
+}
+
+#[allow(dead_code)]
 fn compass_dir(deg: f32) -> String {
     let idx = (((deg.rem_euclid(360.0) + 22.5) / 45.0).floor() as usize) % 8;
     let card = |k: usize| idioma::compass(k);
@@ -601,7 +630,7 @@ fn resumo(w: &Wx, now: f64) -> String {
                 cf!(tr("Chuva prevista por volta das %s."), hm_of(t0, w.off))
             }
         } else {
-            cf!(tr("%s agora. Sem chuva nas próximas 24 horas."), cond_text(w.code))
+            cf!(tr("%s agora. Sem chuva nas próximas 24 horas."), cond_text_dia(w.code, w.day))
         }
     } else {
         let start = w.hours.iter().rposition(|h| h.t <= now).unwrap_or(0);
@@ -611,7 +640,7 @@ fn resumo(w: &Wx, now: f64) -> String {
         } else if let Some(t) = chuva {
             cf!(tr("Chuva prevista por volta das %s."), hm_of(t, w.off))
         } else {
-            cf!(tr("%s agora. Sem chuva nas próximas 24 horas."), cond_text(w.code))
+            cf!(tr("%s agora. Sem chuva nas próximas 24 horas."), cond_text_dia(w.code, w.day))
         }
     };
     if w.gust >= w.wind + 8.0 || w.gust >= 22.0 {
@@ -619,6 +648,11 @@ fn resumo(w: &Wx, now: f64) -> String {
     } else {
         base
     }
+}
+
+/// chuva acumulada nas ultimas 24 h (o pedido traz past_hours=24)
+fn chuva_24h(w: &Wx, now: f64) -> f32 {
+    w.hours.iter().filter(|h| h.t >= now - 86400.0 && h.t <= now).map(|h| h.precip).sum()
 }
 
 /// proximas n amostras de 15 min (a partir de agora)
@@ -681,7 +715,7 @@ fn sidebar_card(i: usize, r: RectF, dark: bool, text_c: Cor, gray: Cor) {
     }
     if p.wx.ok {
         text(&graus(p.wx.temp), tf("sidetemp2"), rf(r.right - 86.0, r.top + 2.0, r.right - 12.0, r.top + 42.0), white);
-        text(&cond_text(p.wx.code), tf("small"), rf(r.left + 12.0, r.bottom - 24.0, r.right - 108.0, r.bottom - 6.0), dim);
+        text(&cond_text_dia(p.wx.code, p.wx.day), tf("small"), rf(r.left + 12.0, r.bottom - 24.0, r.right - 108.0, r.bottom - 6.0), dim);
         if let Some(d0) = p.wx.days.first() {
             let hl = format!("H:{} L:{}", graus(d0.hi), graus(d0.lo));
             text(&hl, tf("smallr"), rf(r.right - 112.0, r.bottom - 24.0, r.right - 12.0, r.bottom - 6.0), dim);
@@ -702,7 +736,7 @@ fn header(l: f32, larg: f32, pl: &Place, sel: i32) {
     text(&pl.name, tf("cityg"), rf(l, cy, l + larg, cy + 26.0), wcol);
     text(&format!(" {}", graus(pl.wx.temp)), tf("tempg"), rf(l, 98.0, l + larg, 164.0), wcol);
     let wy = &pl.wx;
-    text(&cond_text(wy.code), tf("condg"), rf(l, 156.0, l + larg, 176.0), wcol);
+    text(&cond_text_dia(wy.code, wy.day), tf("condg"), rf(l, 156.0, l + larg, 176.0), wcol);
     if let Some(d0) = wy.days.first() {
         text(
             &cf!(tr("Máx.: %d°  Mín.: %d°"), tf_(d0.hi).round() as i32, tf_(d0.lo).round() as i32),
@@ -911,7 +945,7 @@ fn card_vento(r: RectF, wy: &Wx) {
     let rows: [(&str, String); 3] = [
         ("Vento", format!("{} km/h", wy.wind.round() as i32)),
         ("Rajadas", format!("{} km/h", wy.gust.round() as i32)),
-        ("Direção", format!("{} {}°", compass_dir(wy.dir), wy.dir.round() as i32)),
+        ("Direção", format!("{} {}°", compass_dir16(wy.dir), wy.dir.round() as i32)),
     ];
     for (i, (lab, val)) in rows.iter().enumerate() {
         let y = r.top + 38.0 + i as f32 * 42.0;
@@ -976,16 +1010,29 @@ fn card_uv(r: RectF, wy: &Wx, now: f64) {
     );
     let px = bar.left + (bar.right - bar.left) * (v / 11.0).clamp(0.0, 1.0);
     marker(pt(px, (bar.top + bar.bottom) / 2.0), rgb(255, 214, 10, 1.0));
-    let desc = if v >= 3.0 {
-        if let Some(d0) = wy.days.first() {
-            cf!(tr("Use proteção solar até %s."), hm_of(d0.set, wy.off))
-        } else {
-            tr("Use proteção solar.")
-        }
-    } else {
-        tr("Proteção solar não é necessária hoje.")
-    };
+    let desc = uv_text(wy, now);
     text(&desc, tf("desc"), rf(r.left + 14.0, r.top + 100.0, r.right - 14.0, r.bottom - 8.0), w_(0.9));
+}
+
+/// texto do bloco UV como no app da Apple (WHO: Moderado comeca em 3)
+fn uv_text(wy: &Wx, now: f64) -> String {
+    let cur = hour_now(wy, now).map(|h| h.uv).unwrap_or(0.0);
+    let pico = wy.days.first().map(|d| d.uv).unwrap_or(cur);
+    let hor = |t: f64| -> String {
+        let (h, m, _) = gm(t, wy.off);
+        if m == 0 { format!("{}:00", h) } else { format!("{}:{:02}", h, m) }
+    };
+    let futuros: Vec<(f64, f32)> = wy.hours.iter().filter(|h| h.t + 1800.0 >= now && h.t <= now + 14.0 * 3600.0).map(|h| (h.t, h.uv)).collect();
+    let altos: Vec<(f64, f32)> = futuros.iter().copied().filter(|(_, u)| *u >= 3.0).collect();
+    if let (Some((t0, _)), Some((t1, _))) = (altos.first(), altos.last()) {
+        cf!(tr("Sun protection recommended from %s to %s."), hor(*t0), hor(*t1))
+    } else if cur >= 3.0 {
+        tr("Use proteção solar.")
+    } else if pico < 3.0 {
+        tr("Low levels all day.")
+    } else {
+        tr("Low for the rest of the day.")
+    }
 }
 
 fn card_precip(r: RectF, wy: &Wx, now: f64) {
@@ -993,19 +1040,22 @@ fn card_precip(r: RectF, wy: &Wx, now: f64) {
     card_title(r, "drop", &tr("PRECIPITAÇÃO"));
     let l = r.left + 14.0;
     let rr = r.right - 14.0;
-    let hoje = wy.days.first().map(|d| d.precip).unwrap_or(0.0);
-    text(&format!("{} mm", fmt_mm(hoje)), tf("bigval"), rf(l, r.top + 22.0, rr, r.top + 52.0), rgb(255, 255, 255, 1.0));
-    text(&tr("Hoje"), tf("metric"), rf(l, r.top + 50.0, rr, r.top + 64.0), w_(0.68));
+    // como no app da Apple: total das ultimas 24 h em destaque + proximas 24 h
+    let p24 = chuva_24h(wy, now);
+    let n24: f32 = wy.hours.iter().filter(|h| h.t >= now && h.t <= now + 86400.0).map(|h| h.precip).sum();
+    text(&format!("{} mm", fmt_mm(p24)), tf("bigval"), rf(l, r.top + 22.0, rr, r.top + 52.0), rgb(255, 255, 255, 1.0));
+    text(&tr("Últimas 24 horas"), tf("metric"), rf(l, r.top + 50.0, rr, r.top + 64.0), w_(0.68));
+    text(&cf!(tr("Próximas 24 horas: %s mm"), fmt_mm(n24)), tf("small"), rf(l, r.top + 64.0, rr, r.top + 80.0), w_(0.82));
     // proxima hora em barras de 15 min (minutely_15 do Open-Meteo)
     let prox = proximos_min(wy, now, 8);
     let soma1h: f32 = prox.iter().take(4).map(|x| x.1).sum();
     let soma2h: f32 = prox.iter().map(|x| x.1).sum();
-    text(&tr("Próxima hora"), tf("metric"), rf(l, r.top + 68.0, rr, r.top + 82.0), w_(0.62));
+    text(&tr("Próxima hora"), tf("metric"), rf(l, r.top + 86.0, rr, r.top + 100.0), w_(0.62));
     let txtr = if soma1h >= 0.05 { format!("{} mm", fmt_mm(soma1h)) } else { "0 mm".to_string() };
-    text(&txtr, tf("smallr"), rf(l, r.top + 68.0, rr, r.top + 82.0), w_(0.72));
+    text(&txtr, tf("smallr"), rf(l, r.top + 86.0, rr, r.top + 100.0), w_(0.72));
     let (bx0, bx1) = (l, rr);
-    let base = r.top + 116.0;
-    let top = r.top + 86.0;
+    let base = r.top + 134.0;
+    let top = r.top + 104.0;
     let n = 8usize;
     let slot = (bx1 - bx0) / n as f32;
     let bw = (slot - 4.0).max(3.0);
@@ -1035,19 +1085,19 @@ fn card_precip(r: RectF, wy: &Wx, now: f64) {
     } else {
         tr("Sem chuva nas próximas 2 horas.")
     };
-    text(&nowcast_txt, tf("desc"), rf(l, r.top + 120.0, rr, r.top + 148.0), w_(0.9));
+    text(&nowcast_txt, tf("desc"), rf(l, r.top + 138.0, rr, r.top + 164.0), w_(0.9));
     let total: f32 = wy.days.iter().map(|d| d.precip).sum();
     let desc = if total < 0.05 {
         tr("Nenhuma precipitação esperada nos próximos 10 dias.")
     } else {
         cf!(tr("Total de %s mm nos próximos 10 dias."), fmt_mm(total))
     };
-    text(&desc, tf("desc"), rf(l, r.top + 146.0, rr, r.top + 172.0), w_(0.86));
+    text(&desc, tf("desc"), rf(l, r.top + 162.0, rr, r.top + 188.0), w_(0.86));
     // mini gráfico de 10 dias
     let gx0 = r.left + 16.0;
     let gx1 = r.right - 16.0;
     let gbase = r.bottom - 14.0;
-    let gtop = r.top + 176.0;
+    let gtop = r.top + 192.0;
     let hmax = (gbase - gtop).max(10.0);
     let nd = 10usize;
     let gslot = (gx1 - gx0) / nd as f32;
@@ -1065,7 +1115,6 @@ fn card_precip(r: RectF, wy: &Wx, now: f64) {
         }
     }
 }
-
 fn card_sensacao(r: RectF, wy: &Wx) {
     glass_card(r);
     card_title(r, "feels", &tr("SENSAÇÃO"));
@@ -1107,18 +1156,26 @@ fn card_sol(r: RectF, wy: &Wx, now: f64) {
     glass_card(r);
     card_title(r, "sunrise", &tr("NASCER E PÔR DO SOL"));
     let Some(d0) = wy.days.first() else { return };
-    let meio = (r.left + r.right) / 2.0;
-    text(&hm_of(d0.rise, wy.off), tf("bigval"), rf(r.left + 14.0, r.top + 24.0, meio - 8.0, r.top + 54.0), rgb(255, 255, 255, 1.0));
-    text(&tr("Nascer do sol"), tf("metric"), rf(r.left + 14.0, r.top + 52.0, meio - 8.0, r.top + 68.0), w_(0.66));
-    text(&hm_of(d0.set, wy.off), tf("bigvalr"), rf(meio + 8.0, r.top + 24.0, r.right - 14.0, r.top + 54.0), rgb(255, 255, 255, 1.0));
-    text(&tr("Pôr do sol"), tf("metricr"), rf(meio + 8.0, r.top + 52.0, r.right - 14.0, r.top + 68.0), w_(0.66));
-    // arco do sol
+    let l = r.left + 14.0;
+    let rr = r.right - 14.0;
+    // proximo evento solar (nascer ou por do sol) em destaque; o outro fica no rodape
+    let (grande, rotulo, rodape_rot, rodape_hora, frac, aceso) = if now < d0.rise {
+        (hm_of(d0.rise, wy.off), tr("Nascer do sol"), tr("Pôr do sol: "), hm_of(d0.set, wy.off), 0.0f32, false)
+    } else if now < d0.set {
+        let dur = (d0.set - d0.rise).max(1.0);
+        let f = ((now - d0.rise) / dur).clamp(0.0, 1.0) as f32;
+        (hm_of(d0.set, wy.off), tr("Pôr do sol"), tr("Nascer do sol: "), hm_of(d0.rise, wy.off), f, true)
+    } else if let Some(d1) = wy.days.get(1) {
+        (hm_of(d1.rise, wy.off), tr("Nascer do sol"), tr("Pôr do sol: "), hm_of(d1.set, wy.off), 0.0f32, false)
+    } else {
+        (hm_of(d0.set, wy.off), tr("Pôr do sol"), tr("Nascer do sol: "), hm_of(d0.rise, wy.off), 1.0f32, false)
+    };
+    text(&rotulo, tf("metric"), rf(l, r.top + 24.0, rr, r.top + 38.0), w_(0.66));
+    text(&grande, tf("bigval"), rf(l, r.top + 36.0, rr, r.top + 66.0), rgb(255, 255, 255, 1.0));
     let bx0 = r.left + 18.0;
     let bx1 = r.right - 18.0;
-    let base = r.top + 136.0;
-    let amp = 32.0;
-    let dur = (d0.set - d0.rise).max(1.0);
-    let frac = ((now - d0.rise) / dur).clamp(0.0, 1.0) as f32;
+    let base = r.top + 108.0;
+    let amp = 24.0;
     let points = |u0: f32, u1: f32| -> Vec<Ponto> {
         let n = 28;
         (0..=n)
@@ -1129,24 +1186,23 @@ fn card_sol(r: RectF, wy: &Wx, now: f64) {
             .collect()
     };
     unsafe {
-        polyline(&points(0.0, 1.0), w_(0.30), 1.8, false);
-        if now >= d0.rise && now <= d0.set {
+        polyline(&points(0.0, 1.0), w_(0.28), 1.8, false);
+        if aceso {
             if frac > 0.01 {
                 polyline(&points(0.0, frac), rgb(255, 204, 0, 0.95), 2.4, false);
             }
             let sx = bx0 + (bx1 - bx0) * frac;
             let sy = base - (frac * PIF).sin() * amp;
-            circle(pt(sx, sy), 5.4, rgb(0, 0, 0, 0.22), true, 0.0);
-            circle(pt(sx, sy), 4.4, rgb(255, 214, 60, 1.0), true, 0.0);
+            circle(pt(sx, sy), 5.0, rgb(0, 0, 0, 0.22), true, 0.0);
+            circle(pt(sx, sy), 4.0, rgb(255, 214, 60, 1.0), true, 0.0);
+        } else {
+            let sx = if now < d0.rise || (now >= d0.set && wy.days.get(1).is_some()) { bx0 } else { bx1 };
+            circle(pt(sx, base), 3.6, w_(0.75), false, 1.6);
         }
     }
-    line(pt(bx0 - 4.0, base + 1.0), pt(bx1 + 4.0, base + 1.0), w_(0.35), 1.2);
-    let mins = (dur / 60.0).round() as i32;
-    let dh = mins / 60;
-    let dm = mins % 60;
-    text(&cf!(tr("Duração do dia: %dh %02dmin"), dh, dm), tf("smallc"), rf(r.left + 10.0, r.top + 142.0, r.right - 10.0, r.bottom - 8.0), w_(0.72));
+    line(pt(bx0 - 4.0, base + 1.0), pt(bx1 + 4.0, base + 1.0), w_(0.32), 1.2);
+    text(&format!("{}{}", rodape_rot, rodape_hora), tf("smallc"), rf(l, r.top + 118.0, rr, r.bottom - 10.0), w_(0.72));
 }
-
 fn card_lua(r: RectF, _wy: &Wx, now: f64) {
     glass_card(r);
     card_title(r, "moon", &tr("LUA"));
@@ -1163,12 +1219,12 @@ fn card_lua(r: RectF, _wy: &Wx, now: f64) {
     text(&frase, tf("desc"), rf(tx, r.top + 78.0, r.right - 12.0, r.top + 116.0), w_(0.8));
 }
 
-fn card_pressao(r: RectF, wy: &Wx) {
+fn card_pressao(r: RectF, wy: &Wx, now: f64) {
     glass_card(r);
     card_title(r, "gauge", &tr("PRESSÃO"));
     let p = wy.pressure;
     text(&format!("{} hPa", p.round() as i32), tf("bigval"), rf(r.left + 14.0, r.top + 24.0, r.right - 14.0, r.top + 56.0), rgb(255, 255, 255, 1.0));
-    let (lab, sub) = if p >= 1023.0 {
+    let (lab, _) = if p >= 1023.0 {
         ("Pressão alta", "A pressão atmosférica está alta agora.")
     } else if p <= 1009.0 {
         ("Pressão baixa", "A pressão atmosférica está baixa agora.")
@@ -1176,9 +1232,22 @@ fn card_pressao(r: RectF, wy: &Wx) {
         ("Pressão normal", "A pressão atmosférica está normal agora.")
     };
     text(&tr(lab), tf("sub"), rf(r.left + 14.0, r.top + 56.0, r.right - 14.0, r.top + 76.0), rgb(255, 255, 255, 1.0));
-    text(&tr(sub), tf("desc"), rf(r.left + 14.0, r.top + 78.0, r.right - 14.0, r.bottom - 8.0), w_(0.85));
+    // tendencia nas ultimas 3 h (hourly pressure_msl)
+    let tend = if let Some(h) = wy.hours.iter().rev().find(|h| h.t <= now - 3.0 * 3600.0 + 900.0 && h.press > 0.0) {
+        let d = wy.pressure - h.press;
+        if d >= 1.0 {
+            "A pressão está subindo."
+        } else if d <= -1.0 {
+            "A pressão está caindo."
+        } else {
+            "A pressão está estável."
+        }
+    } else {
+        "A pressão está estável."
+    };
+    let desc = format!("{} {}", cf!(tr("A pressão atmosférica está em %d hPa."), p.round() as i32), tr(tend));
+    text(&desc, tf("desc"), rf(r.left + 14.0, r.top + 78.0, r.right - 14.0, r.bottom - 8.0), w_(0.9));
 }
-
 fn card_visibilidade(r: RectF, wy: &Wx, now: f64) {
     glass_card(r);
     card_title(r, "eye", &tr("VISIBILIDADE"));
@@ -1721,7 +1790,7 @@ pub(super) fn paint_golden() {
         card_diario(r, wy, now);
         let r = place(168.0);
         card_ar(r, wy);
-        let r = place(226.0);
+        let r = place(244.0);
         card_precip(r, wy, now);
         let r = place(182.0);
         card_vento(r, wy);
@@ -1739,7 +1808,7 @@ pub(super) fn paint_golden() {
         let r = place(150.0);
         card_lua(r, wy, now);
         let r = place(132.0);
-        card_pressao(r, wy);
+        card_pressao(r, wy, now);
         let r = place(124.0);
         card_visibilidade(r, wy, now);
         pop_clip();
