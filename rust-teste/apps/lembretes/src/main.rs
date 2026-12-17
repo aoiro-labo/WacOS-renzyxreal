@@ -354,8 +354,8 @@ fn paint_golden() {
         let sy = if th { 8.0 } else { 0.0 };
         let nl = rf(if th { pr.right - 86.0 } else { 271.0 }, 8.0 + sy, if th { pr.right - 50.0 } else { 307.0 }, 44.0 + sy);
         let tg = rf(if th { pr.right - 42.0 } else { 315.0 }, 8.0 + sy, if th { pr.right - 6.0 } else { 351.0 }, 44.0 + sy);
-        glass_button(nl, dark, false);
-        glass_button(tg, dark, false);
+        glass_button_sobre_vidro(nl, dark, false);
+        glass_button_sobre_vidro(tg, dark, false);
         unsafe {
             let (cx, cy) = (289.0, 26.0);
             let r = app2d::rt();

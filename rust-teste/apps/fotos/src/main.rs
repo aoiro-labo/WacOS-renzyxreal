@@ -640,7 +640,7 @@ fn paint_golden(sz: D2D_SIZE_F, dark: bool) {
         let lx = if th { pr.left + 8.0 } else { 10.0 };
         let rx = if th { pr.right - 8.0 } else { sb - 10.0 };
         let tbtn = rf(if th { pr.right - 44.0 } else { 172.0 }, cy - 18.0 + sy, if th { pr.right - 8.0 } else { 208.0 }, cy + 18.0 + sy);
-        glass_button(tbtn, dark, false);
+        glass_button_sobre_vidro(tbtn, dark, false);
         icon_sidebar(pt((tbtn.left + tbtn.right) / 2.0, (tbtn.top + tbtn.bottom) / 2.0), text_c);
         a().gh.push((2, 0, tbtn));
         bar_button(tbtn);

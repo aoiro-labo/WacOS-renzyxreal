@@ -487,6 +487,23 @@ pub fn glass_button_radius(r: RectF, dark: bool, hot: bool, radius: f32) {
         crate::kit::vidro_botao(rt(), br(), r, dark, hot, rad);
     }
 }
+/// Botao de vidro desenhado EM CIMA do painel de vidro (barra lateral flutuante no Tahoe): o Liquid Glass do botao
+/// some e fica so o glifo, como no Reminders do macOS 26; com o ponteiro em cima, um realce leve. Nos outros temas
+/// (Sequoia, Golden Gate), o botao normal.
+pub fn glass_button_sobre_vidro(r: RectF, dark: bool, hot: bool) {
+    if side_tahoe() {
+        if hot {
+            unsafe {
+                let rad = (r.bottom - r.top) / 2.0;
+                br().SetColor(&if dark { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.06) });
+                rt().FillRoundedRectangle(&rr(r, rad, rad), br());
+            }
+        }
+        return;
+    }
+    glass_button(r, dark, hot);
+}
+
 pub fn glass_field(r: RectF, dark: bool) {
     unsafe {
         if !crate::tema::vidro() {

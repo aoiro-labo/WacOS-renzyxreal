@@ -290,13 +290,13 @@ fn paint_golden() {
         let th = side_tahoe();
         let sy = if th { 8.0 } else { 0.0 };
         let sb = rf(114.0 - 18.5, 26.0 - 18.5 + sy, 114.0 + 18.5, 26.0 + 18.5 + sy);
-        glass_button(sb, dark, false);
+        glass_button_sobre_vidro(sb, dark, false);
         icon_sidebar(pt(114.0, 26.0 + sy), text_c);
         hit(8, 0, sb);
         bar_button(sb);
         let ax = if th { pr.right - 28.0 } else { 397.0 };
         let add = rf(ax - 18.5, 26.0 - 18.5 + sy, ax + 18.5, 26.0 + 18.5 + sy);
-        glass_button(add, dark, false);
+        glass_button_sobre_vidro(add, dark, false);
         icon_plus(pt(ax, 26.0 + sy), text_c, 7.0);
         hit(3, 0, add);
         bar_button(add);

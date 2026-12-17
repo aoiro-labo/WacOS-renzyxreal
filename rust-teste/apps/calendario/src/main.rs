@@ -749,7 +749,7 @@ fn paint_golden() {
         let th = side_tahoe();
         let sy = if th { 8.0 } else { 0.0 };
         let grp = rf(if th { 131.5 } else { 133.5 }, 8.0 + sy, if th { 209.0 } else { 211.0 }, 44.0 + sy);
-        glass_button(grp, dark, false);
+        glass_button_sobre_vidro(grp, dark, false);
         let b1 = rf(grp.left + 4.0, 12.0, grp.left + 35.0, 40.0);
         let b2 = rf(grp.right - 35.0, 12.0, grp.right - 4.0, 40.0);
         fill(b1, if dark { rgb(255, 255, 255, 0.14) } else { rgb(0, 0, 0, 0.08) }, 14.0);
