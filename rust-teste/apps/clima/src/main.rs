@@ -1358,7 +1358,7 @@ fn pos_ime_busca() {
     }
     let tw = text_w(tf("searchg"), &txt);
     let x = (sr.left + 30.0 + tw.min((sr.right - sr.left - 44.0).max(0.0))) * s_;
-    let y = (sr.bottom - 6.0) * s_;
+    let y = (sr.bottom + 46.0) * s_; // o indicador de modo do IME (badge) e desenhado acima deste ponto: fica abaixo do campo
     unsafe {
         let h = wnd();
         let imc = ImmGetContext(h);
@@ -1843,6 +1843,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     a().search_comp.clear();
                     a().search_comp_caret = 0;
                     a().caret_vis = true;
+                    pos_ime_busca();
                     invalidate();
                     return LRESULT(0);
                 }

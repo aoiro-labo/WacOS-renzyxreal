@@ -801,7 +801,7 @@ fn sidebar_card(i: usize, r: RectF, dark: bool, text_c: Cor, gray: Cor, photo: &
         text(&graus(p.wx.temp), tf("sidetemp2"), rf(r.right - 86.0, r.top + 2.0, r.right - 12.0, r.top + 42.0), white);
         text(&cond_text_dia(p.wx.code, p.wx.day), tf("small"), rf(r.left + 12.0, r.bottom - 24.0, r.right - 108.0, r.bottom - 6.0), dim);
         if let Some(d0) = p.wx.days.first() {
-            let hl = format!("H:{} L:{}", graus(d0.hi), graus(d0.lo));
+            let hl = cf!(tr("Máx.: %d°  Mín.: %d°"), tf_(d0.hi).round() as i32, tf_(d0.lo).round() as i32);
             text(&hl, tf("smallr"), rf(r.right - 112.0, r.bottom - 24.0, r.right - 12.0, r.bottom - 6.0), dim);
         }
     }
