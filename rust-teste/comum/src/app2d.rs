@@ -53,6 +53,8 @@ pub struct Estado {
     shadow: Option<crate::tahoe::Shadow>,
     gfx_falhou: bool,
     glass: bool,
+    luz_hover: i32,
+    luz_press: i32,
     pub bar: f32,
     pub bar_wanted: f32,
     pub bar_buttons: Vec<RectF>,
@@ -86,6 +88,8 @@ static S: Global<Estado> = Global::new(Estado {
     shadow: None,
     gfx_falhou: false,
     glass: false,
+    luz_hover: -1,
+    luz_press: -1,
     bar: 0.0,
     bar_wanted: 0.0,
     bar_buttons: Vec::new(),
@@ -338,34 +342,120 @@ fn quer_barra() -> bool {
 pub fn bar_button(r: RectF) {
     s().bar_buttons.push(r);
 }
+fn luz_no_cliente(h: HWND, l: LPARAM) -> i32 {
+    unsafe {
+        let dpi = GetDpiForWindow(h) as f32 / 96.0;
+        let (x, y) = (get_x_lparam(l) as f32 / dpi, get_y_lparam(l) as f32 / dpi);
+        let mut rc = RECT::default();
+        let _ = GetClientRect(h, &mut rc);
+        let cw = rc.right as f32 / dpi;
+        for k in 0..3 {
+            let cx = semaforo::luz_x(k, cw, 26.0, 23.0);
+            let (dx, dy) = (x - cx, y - 26.0);
+            if dx * dx + dy * dy <= 100.0 {
+                return k;
+            }
+        }
+        -1
+    }
+}
 pub extern "system" fn unified_sub(h: HWND, m: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
     unsafe {
-        if m == WM_NCCALCSIZE && w.0 != 0 {
-            let p = &mut *(l.0 as *mut NCCALCSIZE_PARAMS);
-            let top = p.rgrc[0].top;
-            let r = DefSubclassProc(h, m, w, l);
-            let p = &mut *(l.0 as *mut NCCALCSIZE_PARAMS);
-            p.rgrc[0].top = top;
-            if IsZoomed(h).as_bool() {
-                let dpi = GetDpiForWindow(h);
-                p.rgrc[0].top += GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+        if s().glass {
+            match m {
+                WM_MOUSEMOVE => {
+                    let k = luz_no_cliente(h, l);
+                    if k != s().luz_hover {
+                        s().luz_hover = k;
+                        let _ = InvalidateRect(h, None, FALSE);
+                    }
+                }
+                WM_LBUTTONDOWN => {
+                    let k = luz_no_cliente(h, l);
+                    if k >= 0 {
+                        s().luz_press = k;
+                        return LRESULT(0);
+                    }
+                }
+                WM_LBUTTONUP => {
+                    let p = s().luz_press;
+                    if p >= 0 {
+                        s().luz_press = -1;
+                        if luz_no_cliente(h, l) == p {
+                            match p {
+                                0 => {
+                                    let _ = PostMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0));
+                                }
+                                1 => {
+                                    let _ = ShowWindow(h, SW_MINIMIZE);
+                                }
+                                _ => crate::ampliacao::alternar(h),
+                            }
+                        }
+                        return LRESULT(0);
+                    }
+                }
+                WM_CAPTURECHANGED => s().luz_press = -1,
+                WM_NCLBUTTONDBLCLK if w.0 == HTCAPTION as usize => {
+                    crate::ampliacao::alternar(h);
+                    return LRESULT(0);
+                }
+                _ => {}
             }
-            return r;
+        }
+        if m == WM_NCCALCSIZE && w.0 != 0 {
+            // sem barra de título do Windows: a área cliente ocupa a janela toda (como no Finder/Notas/Ajustes)
+            if IsZoomed(h).as_bool() {
+                let p = &mut *(l.0 as *mut NCCALCSIZE_PARAMS);
+                let dpi = GetDpiForWindow(h);
+                let fx = GetSystemMetricsForDpi(SM_CXFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                let fy = GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                p.rgrc[0].left += fx;
+                p.rgrc[0].right -= fx;
+                p.rgrc[0].top += fy;
+                p.rgrc[0].bottom -= fy;
+            }
+            return LRESULT(0);
         }
         if m == WM_NCHITTEST {
-            let r = DefSubclassProc(h, m, w, l);
-            if r.0 != HTCLIENT as isize {
-                return r;
-            }
             let mut p = POINT { x: get_x_lparam(l), y: get_y_lparam(l) };
             let _ = ScreenToClient(h, &mut p);
             let s_ = GetDpiForWindow(h) as f32 / 96.0;
-            let (x, y) = (p.x as f32 / s_, p.y as f32 / s_);
-            if !IsZoomed(h).as_bool() && p.y < (5.0 * s_) as i32 {
-                return LRESULT(HTTOP as isize);
+            if s().glass {
+                // janela de vidro sem a moldura do Windows (cliente = janela toda, como no Finder/Ajustes):
+                // as bordas de redimensionar sao detectadas aqui, como no hit_test_nc do Finder
+                let mut rc = RECT::default();
+                let _ = GetClientRect(h, &mut rc);
+                if !IsZoomed(h).as_bool() {
+                    let bd = (6.0 * s_) as i32;
+                    let (lf, rt_, tp, bt) = (p.x < bd, p.x >= rc.right - bd, p.y < bd, p.y >= rc.bottom - bd);
+                    let r = match (tp, bt, lf, rt_) {
+                        (true, _, true, _) => HTTOPLEFT,
+                        (true, _, _, true) => HTTOPRIGHT,
+                        (_, true, true, _) => HTBOTTOMLEFT,
+                        (_, true, _, true) => HTBOTTOMRIGHT,
+                        (_, _, true, _) => HTLEFT,
+                        (_, _, _, true) => HTRIGHT,
+                        (true, _, _, _) => HTTOP,
+                        (_, true, _, _) => HTBOTTOM,
+                        _ => HTCLIENT,
+                    };
+                    if r != HTCLIENT {
+                        return LRESULT(r as isize);
+                    }
+                }
+            } else {
+                let r = DefSubclassProc(h, m, w, l);
+                if r.0 != HTCLIENT as isize {
+                    return r;
+                }
+                if !IsZoomed(h).as_bool() && p.y < (5.0 * s_) as i32 {
+                    return LRESULT(HTTOP as isize);
+                }
             }
-            let bar = s().bar;
-            if y >= bar || x < (if bar > 40.0 { 84.0 } else { 72.0 }) {
+            let (x, y) = (p.x as f32 / s_, p.y as f32 / s_);
+            let bar = if s().bar > 0.0 { s().bar } else { 52.0 };
+            if y >= bar || x < 84.0 {
                 return LRESULT(HTCLIENT as isize);
             }
             for b in &s().bar_buttons {
@@ -538,6 +628,10 @@ pub fn begin_paint() -> bool {
                 let dpi = GetDpiForWindow(w) as f32;
                 let Some(dc) = g.begin(dpi) else { return false };
                 let rt: ID2D1RenderTarget = dc.cast().unwrap();
+                // o alvo (swap chain) e limpo a transparente AQUI, antes da camada do canto continuo: o Clear que o app
+                // faz depois (dentro da camada) nao apaga o alvo, e o fundo antigo ficava guardado atras dos furos do vidro
+                // (como no Finder, que tambem limpa a transparente antes de push_window_clip)
+                rt.Clear(Some(&col(0.0, 0.0, 0.0, 0.0)));
                 st.rt = Some(rt.clone());
                 st.gfx_br = dc.CreateSolidColorBrush(&col(0.0, 0.0, 0.0, 1.0), None).ok();
                 st.br = st.gfx_br.clone();
@@ -586,6 +680,13 @@ pub fn end_paint() {
     let st = s();
     unsafe {
         if st.gfx.is_some() {
+            if let (Some(rt), Some(b)) = (st.rt.clone(), st.gfx_br.clone()) {
+                let w = st.wnd;
+                let mut rc = RECT::default();
+                let _ = GetClientRect(w, &mut rc);
+                let sc = GetDpiForWindow(w) as f32 / 96.0;
+                desenhar_luzes(&rt, &b, rc.right as f32 / sc, st.gfx_dark);
+            }
             if st.gfx_clip {
                 if let Some(rt) = st.rt.clone() {
                     if let Ok(dc) = rt.cast::<ID2D1DeviceContext>() {
@@ -1084,7 +1185,7 @@ pub fn create_main(cls: &str, titulo: &str, proc_: Proc, w_: i32, h: i32) -> Opt
         let _ = GetMonitorInfoW(MonitorFromPoint(cpos, MONITOR_DEFAULTTOPRIMARY), &mut mi);
         let k = GetDpiForSystem() as f32 / 96.0;
         let (ww, hh) = ((w_ as f32 * k) as i32, (h as f32 * k) as i32);
-        let mac = !modo_foto() && barramac::ligar();
+        let mac = !modo_foto() && if s().glass { true } else { barramac::ligar() };
         let ex = if s().glass { WS_EX_NOREDIRECTIONBITMAP } else { WINDOW_EX_STYLE(0) };
         let hw = CreateWindowExW(
             ex,
@@ -1104,10 +1205,12 @@ pub fn create_main(cls: &str, titulo: &str, proc_: Proc, w_: i32, h: i32) -> Opt
         s().wnd = hw;
         let d = BOOL::from(dark());
         let _ = DwmSetWindowAttribute(hw, DWMWINDOWATTRIBUTE(20), &d as *const _ as *const c_void, 4);
-        if mac && quer_barra() {
-            s().bar = s().bar_wanted;
-            let p = wz("WacOSBarraUnificada");
-            let _ = SetPropW(hw, pc(&p), HANDLE(s().bar.round() as isize as *mut c_void));
+        if mac && (quer_barra() || s().glass) {
+            s().bar = if quer_barra() { s().bar_wanted } else { 0.0 };
+            if !s().glass {
+                let p = wz("WacOSBarraUnificada");
+                let _ = SetPropW(hw, pc(&p), HANDLE(s().bar.round() as isize as *mut c_void));
+            }
             let _ = SetWindowSubclass(hw, Some(unified_sub), 0x55A1, 0);
             let _ = SetWindowPos(hw, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
@@ -1232,12 +1335,49 @@ pub fn side_panel_rect(sb: f32, h: f32) -> RectF {
         rf(0.0, 0.0, sb, h)
     }
 }
+unsafe fn desenhar_luzes(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, cw: f32, dark: bool) {
+    let lz = semaforo::luzes(dark);
+    let aceso = ativo() || s().luz_hover >= 0;
+    let glyphs = s().luz_hover >= 0 || s().luz_press >= 0;
+    for k in 0..3usize {
+        let x = semaforo::luz_x(k as i32, cw, 26.0, 23.0);
+        let p = pt(x, 26.0);
+        if aceso && semaforo::aqua() {
+            semaforo::draw_mac27(rt, k, p, 7.0, if dark { 0.14 } else { 0.0 });
+        } else {
+            br.SetColor(&lz.face(aceso, k));
+            rt.FillEllipse(&ell(p, 7.0, 7.0), br);
+            semaforo::gloss(rt, p, 7.0, br);
+            br.SetColor(&lz.aro(aceso, k));
+            rt.DrawEllipse(&ell(p, 6.75, 6.75), br, 0.5, None);
+        }
+        if glyphs {
+            br.SetColor(&if aceso && semaforo::aqua() { col(0.1, 0.06, 0.04, 0.72) } else { lz.glyph[k] });
+            match k {
+                0 => {
+                    rt.DrawLine(pt(p.x - 2.6, p.y - 2.6), pt(p.x + 2.6, p.y + 2.6), br, 1.15, None);
+                    rt.DrawLine(pt(p.x - 2.6, p.y + 2.6), pt(p.x + 2.6, p.y - 2.6), br, 1.15, None);
+                }
+                1 => {
+                    rt.DrawLine(pt(p.x - 3.2, p.y), pt(p.x + 3.2, p.y), br, 1.2, None);
+                }
+                _ => {
+                    rt.DrawLine(pt(p.x - 3.0, p.y), pt(p.x + 3.0, p.y), br, 1.2, None);
+                    rt.DrawLine(pt(p.x, p.y - 3.0), pt(p.x, p.y + 3.0), br, 1.2, None);
+                }
+            }
+        }
+    }
+}
 /// Apaga (deixa transparente) uma area ja pintada na swap chain: ali aparece o vidro da Composicao.
 fn furar_painel(r: RectF, rad: f32) {
     unsafe {
         if let Ok(dc) = rt().cast::<ID2D1DeviceContext>() {
+            let Ok(f) = rt().GetFactory() else { return };
+            let Some(g) = crate::squircle::squircle(&f, r, rad) else { return };
             dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
-            fill(r, col(0.0, 0.0, 0.0, 0.0), rad);
+            br().SetColor(&col(0.0, 0.0, 0.0, 0.0));
+            dc.FillGeometry(&g, br(), None);
             dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
         }
     }
@@ -1487,7 +1627,19 @@ pub fn text_opt(t: &str, f: &IDWriteTextFormat, r: RectF, c: Cor, op: D2D1_DRAW_
     }
 }
 pub fn clear(c: Cor) {
-    unsafe { rt().Clear(Some(&c)) }
+    unsafe {
+        if s().gfx.is_some() && s().foto_rt.is_none() {
+            // na janela de vidro (camada do canto continuo ativa) o Clear do D2D nao pinta o alvo: o fundo do app e
+            // um retangulo cheio, que respeita o recorte da janela e deixa os furos do painel transparentes de verdade
+            let w = s().wnd;
+            let mut rc = RECT::default();
+            let _ = GetClientRect(w, &mut rc);
+            let sc = GetDpiForWindow(w) as f32 / 96.0;
+            fill(rf(0.0, 0.0, rc.right as f32 / sc, rc.bottom as f32 / sc), c, 0.0);
+        } else {
+            rt().Clear(Some(&c));
+        }
+    }
 }
 pub fn post(h: HWND, m: u32, w_: usize, l: isize) {
     unsafe {
