@@ -685,14 +685,24 @@ unsafe fn draw_trash(c: Ponto) {
     );
 }
 
-fn sidebar_card(i: usize, r: RectF, dark: bool, text_c: Cor, gray: Cor) {
+fn sidebar_card(i: usize, r: RectF, dark: bool, text_c: Cor, gray: Cor, photo: &mut SkyPhotos) {
     let p = a().places[i].clone();
     let white = rgb(255, 255, 255, 1.0);
     let dim = rgb(255, 255, 255, 0.82);
     let rad = 14.0;
     if p.wx.ok {
-        let (c0, c1) = Sky::from_code(p.wx.code).colors(p.wx.day);
-        grad_fill(r, c0, c1, pt(r.left, r.top), pt(r.right, r.bottom), rad);
+        // cada cidade com a sua propria cena de ceu (foto/gradiente + particulas: estrelas, nuvens, chuva, neve)
+        let scene = Sky::from_code(p.wx.code);
+        let secs = a().sky_started.map_or(0.0, |s| s.elapsed().as_secs_f32());
+        unsafe {
+            let ok = push_rr_clip(r, rad);
+            photo.draw(rt(), r, scene, p.wx.day, secs, p.wx.wind);
+            if ok {
+                rt().PopLayer();
+            }
+        }
+        // veu leve para o texto continuar legivel sobre qualquer ceu
+        fill(r, rgb(0, 0, 0, if p.wx.day { 0.10 } else { 0.07 }), rad);
     } else {
         fill(r, if dark { rgb(255, 255, 255, 0.08) } else { rgb(0, 0, 0, 0.05) }, rad);
     }
@@ -1680,7 +1690,12 @@ pub(super) fn paint_golden() {
                             hit(9, i as i32, rf(bx - raio - 2.0, by - raio - 2.0, bx + raio + 2.0, by + raio + 2.0));
                         }
                     }
-                    sidebar_card(i, rf(base.left + off, base.top, base.right + off, base.bottom), escuro, text_c, gray);
+                    if a().side_photos.len() <= i {
+                        a().side_photos.resize_with(i + 1, SkyPhotos::default);
+                    }
+                    let mut ph = std::mem::take(&mut a().side_photos[i]);
+                    sidebar_card(i, rf(base.left + off, base.top, base.right + off, base.bottom), escuro, text_c, gray, &mut ph);
+                    a().side_photos[i] = ph;
                     y += 78.0;
                 }
             } else {

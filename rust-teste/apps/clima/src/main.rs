@@ -171,6 +171,7 @@ struct App {
     reduce_motion: bool,
     sky_started: Option<Instant>,
     sky_photos: SkyPhotos,
+    side_photos: Vec<SkyPhotos>,
     tf: std::collections::HashMap<&'static str, IDWriteTextFormat>,
 }
 static A: Global<Option<App>> = Global::new(None);
@@ -982,7 +983,10 @@ fn sync_sky_timer() {
     let app = a();
     let h = wnd();
     let visible = unsafe { IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() };
-    let moving = app.places.get(app.sel as usize).is_some_and(|p| p.wx.ok && Sky::from_code(p.wx.code).moves(p.wx.day));
+    // o timer tambem anima as miniaturas de clima do painel lateral quando ele esta aberto
+    let moving = app.places.iter().enumerate().any(|(i, p)| {
+        p.wx.ok && Sky::from_code(p.wx.code).moves(p.wx.day) && (app.side || i as i32 == app.sel)
+    });
     match (visible && moving && !app.reduce_motion, app.sky_started.is_some()) {
         (true, false) => {
             if unsafe { SetTimer(h, TIMER_SKY, 33, None) } != 0 {
