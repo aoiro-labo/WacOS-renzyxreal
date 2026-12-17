@@ -164,6 +164,8 @@ struct App {
     search: comum::campo::TextField,
     search_foco: bool,
     caret_vis: bool,
+    search_comp: Vec<u16>,
+    search_comp_caret: usize,
     g_search: Option<RectF>,
     mapa: Option<Mapa>,
     mapa_bmps: Vec<BmpTile>,
@@ -1350,7 +1352,11 @@ fn definir_lateral(h: HWND, aberto: bool) {
 fn pos_ime_busca() {
     let Some(sr) = a().g_search else { return };
     let s_ = sc();
-    let tw = text_w(tf("searchg"), &a().search.string());
+    let mut txt = a().search.string();
+    if !a().search_comp.is_empty() {
+        txt.push_str(&String::from_utf16_lossy(&a().search_comp));
+    }
+    let tw = text_w(tf("searchg"), &txt);
     let x = (sr.left + 30.0 + tw.min((sr.right - sr.left - 44.0).max(0.0))) * s_;
     let y = (sr.bottom - 6.0) * s_;
     unsafe {
@@ -1391,6 +1397,8 @@ fn fechar_busca() {
     if a().search_foco {
         a().search_foco = false;
         a().search.set_text("", false);
+        a().search_comp.clear();
+        a().search_comp_caret = 0;
         a().caret_vis = false;
         unsafe {
             let _ = KillTimer(wnd(), TIMER_CARETA);
@@ -1708,6 +1716,8 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     let limpar = a().hits.iter().any(|ht| ht.kind == 12 && in_rect(&ht.r, x, y));
                     if m == WM_LBUTTONDOWN && limpar {
                         a().search.set_text("", false);
+                        a().search_comp.clear();
+                        a().search_comp_caret = 0;
                         a().achados.clear();
                         if a().previa.is_some() {
                             cancelar_previa();
@@ -1820,6 +1830,81 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 return LRESULT(0);
             }
+            WM_IME_SETCONTEXT => {
+                if a().search_foco && w_.0 != 0 {
+                    // esconde a janelinha de composicao do Windows (desenhamos o texto no campo); candidatos continuam
+                    let lp = l.0 & !(ISC_SHOWUICOMPOSITIONWINDOW as i64 as isize);
+                    return DefWindowProcW(h, m, w_, LPARAM(lp));
+                }
+                return DefWindowProcW(h, m, w_, l);
+            }
+            WM_IME_STARTCOMPOSITION => {
+                if a().search_foco {
+                    a().search_comp.clear();
+                    a().search_comp_caret = 0;
+                    a().caret_vis = true;
+                    invalidate();
+                    return LRESULT(0);
+                }
+                return DefWindowProcW(h, m, w_, l);
+            }
+            WM_IME_COMPOSITION => {
+                if a().search_foco {
+                    let flags = l.0 as u32;
+                    let mut commit = false;
+                    let hwnd = wnd();
+                    let imc = ImmGetContext(hwnd);
+                    if !imc.is_invalid() {
+                        if flags & GCS_RESULTSTR.0 != 0 {
+                            let n = ImmGetCompositionStringW(imc, GCS_RESULTSTR, None, 0);
+                            if n > 0 {
+                                let mut buf = vec![0u16; (n as usize) / 2];
+                                let got = ImmGetCompositionStringW(imc, GCS_RESULTSTR, Some(buf.as_mut_ptr() as *mut _), n as u32);
+                                let len = ((got.max(0) as usize) / 2).min(buf.len());
+                                for u_ in &buf[..len] {
+                                    a().search.on_char(*u_);
+                                }
+                                if len > 0 {
+                                    commit = true;
+                                }
+                            }
+                            a().search_comp.clear();
+                        }
+                        if flags & GCS_COMPSTR.0 != 0 {
+                            a().search_comp.clear();
+                            let n = ImmGetCompositionStringW(imc, GCS_COMPSTR, None, 0);
+                            if n > 0 {
+                                let mut buf = vec![0u16; (n as usize) / 2];
+                                let got = ImmGetCompositionStringW(imc, GCS_COMPSTR, Some(buf.as_mut_ptr() as *mut _), n as u32);
+                                let len = ((got.max(0) as usize) / 2).min(buf.len());
+                                a().search_comp.extend_from_slice(&buf[..len]);
+                            }
+                            let cp = ImmGetCompositionStringW(imc, GCS_CURSORPOS, None, 0);
+                            a().search_comp_caret = cp.max(0) as usize;
+                        }
+                        let _ = ImmReleaseContext(hwnd, imc);
+                    }
+                    a().caret_vis = true;
+                    let _ = KillTimer(h, TIMER_CARETA);
+                    let _ = SetTimer(h, TIMER_CARETA, 530, None);
+                    if commit && !a().meu_local {
+                        agendar_busca();
+                    }
+                    pos_ime_busca();
+                    invalidate();
+                    return LRESULT(0);
+                }
+                return DefWindowProcW(h, m, w_, l);
+            }
+            WM_IME_ENDCOMPOSITION => {
+                if a().search_foco {
+                    a().search_comp.clear();
+                    a().search_comp_caret = 0;
+                    invalidate();
+                    return LRESULT(0);
+                }
+                return DefWindowProcW(h, m, w_, l);
+            }
             WM_CHAR => {
                 if a().search_foco {
                     let c = w_.0 as u32;
@@ -1858,6 +1943,8 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                             if !a().search.is_empty() || !a().achados.is_empty() || a().previa.is_some() {
                                 fechar_lista();
                                 a().search.set_text("", false);
+                                a().search_comp.clear();
+                                a().search_comp_caret = 0;
                                 a().busca_seq += 1;
                                 let _ = KillTimer(h, TIMER_BUSCA);
                                 a().status.clear();

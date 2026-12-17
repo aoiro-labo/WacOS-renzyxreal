@@ -71,6 +71,43 @@ unsafe fn furar_painel_pr(r: RectF, rad: f32) {
     }
 }
 
+/// botão redondo de Liquid Glass (como o "+" do app da Apple): corpo translúcido com gradiente, brilho
+/// superior, sombra suave e o aro especular de `vidro::borda`
+unsafe fn botao_vidro_liquido(r: RectF, escuro: bool) {
+    let rad = (r.bottom - r.top) / 2.0;
+    for k in (1..=3).rev() {
+        let k = k as f32;
+        comum::squircle::fill(
+            rt(),
+            br(),
+            rf(r.left - k * 0.5, r.top + k * 0.6, r.right + k * 0.5, r.bottom + k * 1.1),
+            rad + k,
+            col(0.0, 0.0, 0.0, if escuro { 0.12 } else { 0.05 }),
+        );
+    }
+    // corpo de vidro: deixa o ceu aparecer por tras (nao e cinza opaco)
+    let (top, mid, bot) = if escuro {
+        (col(1.0, 1.0, 1.0, 0.18), col(1.0, 1.0, 1.0, 0.06), col(1.0, 1.0, 1.0, 0.10))
+    } else {
+        (col(1.0, 1.0, 1.0, 0.58), col(1.0, 1.0, 1.0, 0.28), col(1.0, 1.0, 1.0, 0.38))
+    };
+    if let Some(lg) = linear(rt(), &[(0.0, top), (0.55, mid), (1.0, bot)], pt(r.left, r.top), pt(r.left, r.bottom)) {
+        rt().FillRoundedRectangle(&rr(r, rad, rad), &lg);
+    } else {
+        fill(r, top, rad);
+    }
+    // brilho de cima (como o reflexo do Liquid Glass)
+    if let Some(lg) = linear(
+        rt(),
+        &[(0.0, col(1.0, 1.0, 1.0, if escuro { 0.24 } else { 0.6 })), (0.5, col(1.0, 1.0, 1.0, 0.0))],
+        pt(r.left, r.top),
+        pt(r.left, (r.top + r.bottom) / 2.0),
+    ) {
+        rt().FillRoundedRectangle(&rr(rf(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), rad - 0.5, rad - 0.5), &lg);
+    }
+    comum::vidro::borda(rt(), r, rad, 1.0, escuro, 1.0, true, 1.0, -1.0, -1.0);
+}
+
 fn glass_card(r: RectF) {
     unsafe {
         let top = w_(0.20);
@@ -683,6 +720,43 @@ unsafe fn draw_trash(c: Ponto) {
         wcol,
         1.6,
     );
+}
+
+fn measure_utf16(fmt: &IDWriteTextFormat, txt: &[u16]) -> f32 {
+    unsafe {
+        let Ok(l) = dw().CreateTextLayout(txt, fmt, 10000.0, 100.0) else { return 0.0 };
+        let mut m = DWRITE_TEXT_METRICS::default();
+        let _ = l.GetMetrics(&mut m);
+        m.widthIncludingTrailingWhitespace
+    }
+}
+
+/// desenha o texto em composicao do IME (ainda nao confirmado) dentro do campo: texto + sublinhado + cursor
+unsafe fn draw_comp(trr: RectF, fmt: &IDWriteTextFormat, text_c: Cor, ac: Cor) {
+    let comp = a().search_comp.clone();
+    if comp.is_empty() {
+        return;
+    }
+    let off = a().search.last_offset;
+    let full: Vec<u16> = a().search.string().encode_utf16().collect();
+    let caret = a().search.caret.clamp(0, full.len() as i32) as usize;
+    let prefix_w = if caret > 0 { measure_utf16(fmt, &full[..caret]) } else { 0.0 };
+    let x = trr.left + off + prefix_w;
+    push_clip(trr);
+    if let Ok(lay) = dw().CreateTextLayout(&comp, fmt, 10000.0, trr.bottom - trr.top) {
+        let mut tm = DWRITE_TEXT_METRICS::default();
+        let _ = lay.GetMetrics(&mut tm);
+        if let Ok(tb) = rt().CreateSolidColorBrush(&text_c, None) {
+            let b: ID2D1Brush = tb.cast().unwrap();
+            rt().DrawTextLayout(pt(x, trr.top), &lay, &b, D2D1_DRAW_TEXT_OPTIONS_NONE);
+        }
+        let w = tm.widthIncludingTrailingWhitespace;
+        line(pt(x, trr.bottom - 4.0), pt(x + w, trr.bottom - 4.0), col(text_c.r, text_c.g, text_c.b, 0.9), 1.4);
+        let cp = a().search_comp_caret.min(comp.len());
+        let pre = if cp > 0 { measure_utf16(fmt, &comp[..cp]) } else { 0.0 };
+        line(pt(x + pre, trr.top + 2.5), pt(x + pre, trr.bottom - 2.0), ac, 1.5);
+    }
+    pop_clip();
 }
 
 fn sidebar_card(i: usize, r: RectF, dark: bool, text_c: Cor, gray: Cor, photo: &mut SkyPhotos) {
@@ -1660,8 +1734,12 @@ pub(super) fn paint_golden() {
                     rt().CreateSolidColorBrush(&col(ac.r, ac.g, ac.b, 0.38), None),
                     rt().CreateSolidColorBrush(&ac, None),
                 ) {
-                    let mostra = foco && a().caret_vis && app2d::ativo();
+                    let tem_comp = !a().search_comp.is_empty();
+                    let mostra = foco && a().caret_vis && app2d::ativo() && !tem_comp;
                     a().search.draw(rt(), dw(), &fmt, trr, &tb.cast().unwrap(), &sb2.cast().unwrap(), &cb.cast().unwrap(), mostra, false);
+                    if tem_comp {
+                        draw_comp(trr, &fmt, text_c, ac);
+                    }
                 }
             } else if app2d::s().field.h.0.is_null() {
                 text(&tr("Buscar"), tf("searchg"), rf(sr.left + 31.0, sr.top, sr.right - 8.0, sr.bottom), gray);
@@ -1745,8 +1823,8 @@ pub(super) fn paint_golden() {
         if painel && a().previa.is_some() && !a().achados.is_empty() {
             let px0 = if th { pr_painel.right + 8.0 } else { SB + 8.0 };
             let pb = rf(px0, 8.0, px0 + 36.0, 44.0);
-            glass_button(pb, true, false);
-            icon_plus(pt(px0 + 18.0, 26.0), white1, 7.0);
+            botao_vidro_liquido(pb, escuro);
+            icon_plus(pt(px0 + 18.0, 26.0), if escuro { white1 } else { text_c }, 7.0);
             bar_button(pb);
             hit(11, 0, pb);
         }
