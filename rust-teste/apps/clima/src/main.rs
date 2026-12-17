@@ -123,6 +123,7 @@ struct Place {
     lon: String,
     wx: Wx,
     loading: bool,
+    token: u64,
 }
 #[derive(Clone, Copy)]
 struct Hit {
@@ -142,6 +143,9 @@ struct App {
     /// (região e país, lugar) à espera da escolha; vazio = sem lista
     achados: Vec<(String, Place)>,
     achado: usize,
+    previa: Option<usize>,
+    sel_anterior: i32,
+    next_token: u64,
     hits: Vec<Hit>,
     g_scroll: f32,
     g_total: f32,
@@ -311,12 +315,14 @@ fn parse(j: &str) -> Wx {
 }
 
 fn fetch(i: usize) {
-    let p = &mut a().places[i];
-    if p.loading {
+    if i >= a().places.len() || a().places[i].loading {
         return;
     }
-    p.loading = true;
-    let (lat, lon) = (p.lat.clone(), p.lon.clone());
+    a().places[i].loading = true;
+    let tok = a().next_token;
+    a().next_token += 1;
+    a().places[i].token = tok;
+    let (lat, lon) = (a().places[i].lat.clone(), a().places[i].lon.clone());
     let h = wnd().0 as usize;
     std::thread::spawn(move || {
         let path = format!(
@@ -340,7 +346,7 @@ fn fetch(i: usize) {
                 }
             }
         }
-        let p = Box::into_raw(Box::new(w));
+        let p = Box::into_raw(Box::new((tok, w)));
         unsafe {
             if PostMessageW(HWND(h as *mut _), WM_DATA, WPARAM(i), LPARAM(p as isize)).is_err() {
                 drop(Box::from_raw(p));
@@ -816,7 +822,7 @@ mod testes_busca {
         assert!(achados("{\"generationtime_ms\":0.1}").is_empty());
     }
 }
-/// a escolhida volta pelo WM_DATA, como se a busca só tivesse achado ela
+/// a escolhida volta pelo WM_DATA, como se a busca só tivesse achado ela (modo Meu Local / Leopard)
 fn escolher(i: usize) {
     if i < a().achados.len() {
         let p = a().achados.swap_remove(i).1;
@@ -825,10 +831,64 @@ fn escolher(i: usize) {
         invalidate();
     }
 }
+/// clica num resultado da busca: mostra a previsão no painel principal SEM adicionar à lista; o botão +
+/// aparece fora do painel ao lado do botão da barra lateral para confirmar
+fn prever(i: usize) {
+    let Some(p) = a().achados.get(i).map(|x| x.1.clone()) else { return };
+    if a().previa.is_some() {
+        cancelar_previa();
+    }
+    a().sel_anterior = a().sel;
+    a().places.push(p);
+    let n = a().places.len() - 1;
+    a().sel = n as i32;
+    a().previa = Some(n);
+    a().achado = i;
+    a().status.clear();
+    a().dia_aberto = None;
+    a().h_scroll = 0.0;
+    a().g_scroll = 0.0;
+    a().mapa = None;
+    a().mapa_bmps.clear();
+    a().mapa_aberto = false;
+    a().swipe_aberto = None;
+    a().swipe_dx = 0.0;
+    a().swipe_arrasto = None;
+    fetch(n);
+    invalidate();
+}
+/// descarta a prévia temporária (tira o lugar provisório do fim da lista e volta para a cidade anterior)
+fn cancelar_previa() {
+    if let Some(idx) = a().previa.take() {
+        if idx > 0 && idx as usize + 1 == a().places.len() {
+            a().places.pop();
+        }
+        let max = a().places.len().saturating_sub(1) as i32;
+        a().sel = a().sel_anterior.clamp(0, max.max(0));
+        a().dia_aberto = None;
+        a().h_scroll = 0.0;
+        a().g_scroll = 0.0;
+        a().mapa = None;
+        a().mapa_bmps.clear();
+        a().mapa_aberto = false;
+    }
+}
+/// botão + pressionado: a prévia já está no fim de places (em memória); grava na lista de verdade
+fn confirmar_previa() {
+    if a().previa.take().is_some() {
+        save();
+        a().meu_local = false;
+        a().achados.clear();
+        fechar_busca();
+        a().status.clear();
+        invalidate();
+    }
+}
 fn fechar_lista() {
-    if !a().achados.is_empty() {
+    if !a().achados.is_empty() || a().previa.is_some() {
         a().achados.clear();
         a().meu_local = false;
+        cancelar_previa();
         invalidate();
     }
 }
@@ -1178,6 +1238,9 @@ fn definir_lateral(h: HWND, aberto: bool) {
     a().swipe_arrasto = None;
     if !aberto {
         fechar_busca();
+        if a().previa.is_some() || !a().achados.is_empty() {
+            fechar_lista();
+        }
     }
     if !side_tahoe() || a().reduce_motion {
         a().side_anim = if aberto { 1.0 } else { 0.0 };
@@ -1317,6 +1380,9 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_DATA => {
                 if w_.0 == usize::MAX {
                     let p = *Box::from_raw(l.0 as *mut Place);
+                    if a().previa.is_some() {
+                        cancelar_previa();
+                    }
                     if !p.name.is_empty() && a().meu_local {
                         a().meu_local = false;
                         a().places.push(p);
@@ -1346,11 +1412,13 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                         a().status = tr("Cidade não encontrada.");
                     }
                 } else {
-                    let wx = *Box::from_raw(l.0 as *mut Wx);
+                    let (tok, wx) = *Box::from_raw(l.0 as *mut (u64, Wx));
                     if let Some(p) = a().places.get_mut(w_.0) {
-                        p.loading = false;
-                        if wx.ok {
-                            p.wx = wx;
+                        if p.token == tok {
+                            p.loading = false;
+                            if wx.ok {
+                                p.wx = wx;
+                            }
                         }
                     }
                 }
@@ -1358,6 +1426,9 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return LRESULT(0);
             }
             WM_LISTA => {
+                if a().previa.is_some() {
+                    cancelar_previa();
+                }
                 a().achados = *Box::from_raw(l.0 as *mut Vec<(String, Place)>);
                 a().achado = 0;
                 a().status.clear();
@@ -1525,11 +1596,23 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     }
                     return LRESULT(0);
                 }
-                // linha da lista escolhe; qualquer outro clique fecha a lista
+                // botão + (fora do painel, ao lado do botão da barra lateral): confirma a prévia na lista
+                let mais = a().hits.iter().find(|ht| ht.kind == 11 && in_rect(&ht.r, x, y)).map(|ht| ht.arg);
+                if mais.is_some() {
+                    if m == WM_LBUTTONDOWN {
+                        confirmar_previa();
+                    }
+                    return LRESULT(0);
+                }
+                // linha da lista: mostra a prévia (o + adiciona); qualquer outro clique fecha a lista
                 let linha = a().hits.iter().find(|ht| ht.kind == 4 && in_rect(&ht.r, x, y)).map(|ht| ht.arg);
                 if let Some(i) = linha {
                     if m == WM_LBUTTONDOWN {
-                        escolher(i as usize);
+                        if a().meu_local || bar() <= 0.0 {
+                            escolher(i as usize);
+                        } else {
+                            prever(i as usize);
+                        }
                     }
                     return LRESULT(0);
                 }
@@ -1688,7 +1771,13 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     match VIRTUAL_KEY(w_.0 as u16) {
                         VK_UP => a().achado = a().achado.saturating_sub(1),
                         VK_DOWN => a().achado = (a().achado + 1).min(a().achados.len() - 1),
-                        VK_RETURN => escolher(a().achado),
+                        VK_RETURN => {
+                            if a().meu_local || bar() <= 0.0 {
+                                escolher(a().achado);
+                            } else {
+                                prever(a().achado);
+                            }
+                        }
                         VK_ESCAPE => fechar_lista(),
                         _ => {}
                     }

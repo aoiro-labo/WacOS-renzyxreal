@@ -1650,6 +1650,15 @@ pub(super) fn paint_golden() {
         }
         bar_button(tb);
         hit(3, 0, tb);
+        // botão + fora do painel (ao lado do botão da barra lateral) quando um resultado da busca está em prévia
+        if painel && a().previa.is_some() && !a().achados.is_empty() {
+            let px0 = if th { pr_painel.right + 8.0 } else { SB + 8.0 };
+            let pb = rf(px0, 8.0, px0 + 36.0, 44.0);
+            glass_button(pb, true, false);
+            icon_plus(pt(px0 + 18.0, 26.0), white1, 7.0);
+            bar_button(pb);
+            hit(11, 0, pb);
+        }
 
         let x0c = sbg;
         if !have {
