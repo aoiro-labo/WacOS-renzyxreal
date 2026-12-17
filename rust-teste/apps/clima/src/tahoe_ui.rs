@@ -1,0 +1,1553 @@
+//! Clima (Tempo) no visual do macOS Tahoe: painel lateral de vidro, faixa de 24 h, grade de cartões
+//! (10 dias, qualidade do ar, vento, UV, precipitação, sensação, umidade, nascer/pôr do sol, lua,
+//! pressão, visibilidade) e o mapa do tempo expansível.
+
+use super::*;
+use comum::windows::core::Interface;
+
+pub(super) const CONTEUDO_Y: f32 = 224.0;
+const SB: f32 = 270.0;
+const CARD_R: f32 = 16.0;
+const PIF: f32 = std::f32::consts::PI;
+
+fn w_(a: f32) -> Cor {
+    rgb(255, 255, 255, a)
+}
+fn accent() -> Cor {
+    if semaforo::aqua() {
+        rgb(0, 136, 255, 1.0)
+    } else {
+        rgb(10, 132, 255, 1.0)
+    }
+}
+
+// ---------------------------------------------------------------- geometria / desenho base
+
+unsafe fn fill_poly(pts: &[Ponto], c: Cor) {
+    if pts.len() < 3 {
+        return;
+    }
+    let Ok(f) = rt().GetFactory() else { return };
+    let Ok(g) = f.CreatePathGeometry() else { return };
+    if let Ok(sk) = g.Open() {
+        sk.BeginFigure(pts[0], D2D1_FIGURE_BEGIN_FILLED);
+        for p in &pts[1..] {
+            sk.AddLine(*p);
+        }
+        sk.EndFigure(D2D1_FIGURE_END_CLOSED);
+        let _ = sk.Close();
+        br().SetColor(&c);
+        rt().FillGeometry(&g, br(), None);
+    }
+}
+
+unsafe fn push_rr_clip(r: RectF, rad: f32) -> bool {
+    let Ok(f) = rt().GetFactory() else { return false };
+    let Ok(g) = f.CreateRoundedRectangleGeometry(&rr(r, rad, rad)) else { return false };
+    let lp = D2D1_LAYER_PARAMETERS {
+        contentBounds: rf(-1e9, -1e9, 1e9, 1e9),
+        geometricMask: std::mem::ManuallyDrop::new(Some(g.cast().unwrap())),
+        maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+        maskTransform: comum::mat::ident(),
+        opacity: 1.0,
+        opacityBrush: std::mem::ManuallyDrop::new(None),
+        layerOptions: D2D1_LAYER_OPTIONS_NONE,
+    };
+    rt().PushLayer(&lp, None);
+    std::mem::ManuallyDrop::into_inner(lp.geometricMask);
+    true
+}
+
+fn glass_card(r: RectF) {
+    unsafe {
+        let top = w_(0.20);
+        let bot = w_(0.12);
+        if let Some(lg) = linear(rt(), &[(0.0, top), (1.0, bot)], pt(r.left, r.top), pt(r.left, r.bottom)) {
+            rt().FillRoundedRectangle(&rr(r, CARD_R, CARD_R), &lg);
+        } else {
+            fill(r, w_(0.15), CARD_R);
+        }
+        stroke_rect(rf(r.left + 0.25, r.top + 0.25, r.right - 0.25, r.bottom - 0.25), w_(0.20), CARD_R - 0.25, 0.6);
+    }
+}
+
+fn grad_bar(r: RectF, rad: f32, stops: &[(f32, Cor)]) {
+    unsafe {
+        if let Some(lg) = linear(rt(), stops, pt(r.left, r.top), pt(r.right, r.top)) {
+            rt().FillRoundedRectangle(&rr(r, rad, rad), &lg);
+        }
+    }
+}
+
+fn marker(p: Ponto, c: Cor) {
+    circle(pt(p.x, p.y + 1.0), 5.6, rgb(0, 0, 0, 0.25), true, 0.0);
+    circle(p, 5.0, w_(0.98), true, 0.0);
+    circle(p, 2.6, c, true, 0.0);
+}
+
+// ---------------------------------------------------------------- ícones de cabeçalho
+
+unsafe fn hdr_icon(kind: &str, cx: f32, cy: f32, c: Cor) {
+    let col_ = c;
+    match kind {
+        "clock" => {
+            circle(pt(cx, cy), 5.2, col_, false, 1.3);
+            strokes(&[(pt(cx, cy), pt(cx, cy - 3.0)), (pt(cx, cy), pt(cx + 2.2, cy + 1.0))], col_, 1.3);
+        }
+        "cal" => {
+            stroke_rect(rf(cx - 5.4, cy - 4.6, cx + 5.4, cy + 5.4), col_, 1.8, 1.2);
+            strokes(&[(pt(cx - 5.0, cy - 1.6), pt(cx + 5.0, cy - 1.6)), (pt(cx - 2.6, cy - 6.4), pt(cx - 2.6, cy - 3.8)), (pt(cx + 2.6, cy - 6.4), pt(cx + 2.6, cy - 3.8))], col_, 1.2);
+        }
+        "wind" => {
+            strokes(
+                &[
+                    (pt(cx - 6.0, cy - 2.6), pt(cx + 2.6, cy - 2.6)),
+                    (pt(cx - 6.0, cy + 0.2), pt(cx + 5.6, cy + 0.2)),
+                    (pt(cx - 6.0, cy + 3.0), pt(cx + 1.2, cy + 3.0)),
+                ],
+                col_,
+                1.3,
+            );
+            circle(pt(cx + 3.4, cy - 3.6), 1.5, col_, false, 1.2);
+            circle(pt(cx + 2.2, cy + 4.0), 1.4, col_, false, 1.2);
+        }
+        "uv" => {
+            circle(pt(cx, cy), 2.7, col_, true, 0.0);
+            let mut segs = Vec::new();
+            for k in 0..8 {
+                let an = k as f32 * PIF / 4.0;
+                let (s_, c_) = (an.sin(), an.cos());
+                segs.push((pt(cx + s_ * 4.4, cy + c_ * 4.4), pt(cx + s_ * 6.2, cy + c_ * 6.2)));
+            }
+            strokes(&segs, col_, 1.3);
+        }
+        "drop" => {
+            let pts = [
+                pt(cx, cy - 6.0), pt(cx - 4.0, cy + 0.4), pt(cx - 3.4, cy + 3.6), pt(cx, cy + 5.6),
+                pt(cx + 3.4, cy + 3.6), pt(cx + 4.0, cy + 0.4),
+            ];
+            fill_poly(&pts, col_);
+        }
+        "feels" => {
+            stroke_rect(rf(cx - 1.9, cy - 6.2, cx + 1.9, cy + 1.8), col_, 1.9, 1.2);
+            circle(pt(cx, cy + 3.6), 2.9, col_, true, 0.0);
+            line(pt(cx, cy - 3.4), pt(cx, cy + 2.4), col_, 1.3);
+        }
+        "eye" => {
+            let mut segs = Vec::new();
+            for k in 0..=12 {
+                let u = k as f32 / 12.0;
+                let x = cx - 6.0 + 12.0 * u;
+                segs.push(pt(x, cy - (u * PIF).sin() * 3.6));
+            }
+            polyline(&segs, col_, 1.2, false);
+            let mut segs2 = Vec::new();
+            for k in 0..=12 {
+                let u = k as f32 / 12.0;
+                let x = cx - 6.0 + 12.0 * u;
+                segs2.push(pt(x, cy + (u * PIF).sin() * 3.6));
+            }
+            polyline(&segs2, col_, 1.2, false);
+            circle(pt(cx, cy), 1.9, col_, true, 0.0);
+        }
+        "gauge" => {
+            let mut pts = Vec::new();
+            for k in 0..=16 {
+                let a = PIF + PIF * k as f32 / 16.0;
+                pts.push(pt(cx + a.cos() * 5.6, cy + 2.6 + a.sin() * 5.6));
+            }
+            polyline(&pts, col_, 1.3, false);
+            line(pt(cx, cy + 2.6), pt(cx + 3.4, cy - 1.6), col_, 1.3);
+            circle(pt(cx, cy + 2.6), 1.2, col_, true, 0.0);
+        }
+        "sunrise" => {
+            let mut pts = Vec::new();
+            for k in 0..=12 {
+                let a = PIF + PIF * k as f32 / 12.0;
+                pts.push(pt(cx + a.cos() * 3.4, cy + 2.6 + a.sin() * 3.4));
+            }
+            fill_poly(&pts, col_);
+            line(pt(cx - 6.0, cy + 3.2), pt(cx + 6.0, cy + 3.2), col_, 1.3);
+            strokes(&[(pt(cx, cy - 5.8), pt(cx, cy - 4.0)), (pt(cx - 4.8, cy - 2.6), pt(cx - 3.4, cy - 1.2)), (pt(cx + 4.8, cy - 2.6), pt(cx + 3.4, cy - 1.2))], col_, 1.2);
+        }
+        "moon" => {
+            let pts = crescent(cx, cy, 6.0, 3.0, -1.2, 5.5);
+            fill_poly(&pts, col_);
+        }
+        "air" => {
+            let segs: Vec<(Ponto, Ponto)> = (0..3)
+                .map(|k| {
+                    let y = cy - 3.0 + k as f32 * 3.0;
+                    (pt(cx - 5.5 + (k % 2) as f32 * 1.5, y), pt(cx + 5.5 - (k % 2) as f32 * 1.2, y))
+                })
+                .collect();
+            strokes(&segs, col_, 1.3);
+        }
+        _ => {
+            stroke_rect(rf(cx - 5.5, cy - 4.4, cx + 5.5, cy + 4.4), col_, 2.0, 1.2);
+            strokes(&[(pt(cx - 3.4, cy), pt(cx + 3.4, cy)), (pt(cx, cy - 3.0), pt(cx, cy + 3.0))], col_, 1.2);
+        }
+    }
+}
+
+fn card_title(r: RectF, icon: &str, title: &str) {
+    unsafe {
+        hdr_icon(icon, r.left + 20.0, r.top + 17.0, w_(0.72));
+    }
+    text(title, tf("hdrg"), rf(r.left + 32.0, r.top + 8.0, r.right - 12.0, r.top + 26.0), w_(0.78));
+}
+
+// ---------------------------------------------------------------- glifos do tempo (SF Symbols-like)
+
+fn crescent(cx: f32, cy: f32, r: f32, dx: f32, dy: f32, rc: f32) -> Vec<Ponto> {
+    use std::f32::consts::TAU;
+    let mut pts = Vec::new();
+    let d = (dx * dx + dy * dy).sqrt();
+    if d <= 1e-3 || d >= r + rc || d <= (r - rc).abs() {
+        for k in 0..32 {
+            let a = k as f32 * TAU / 32.0;
+            pts.push(pt(cx + a.cos() * r, cy + a.sin() * r));
+        }
+        return pts;
+    }
+    let a = (r * r - rc * rc + d * d) / (2.0 * d);
+    let h = (r * r - a * a).max(0.0).sqrt();
+    let (ux, uy) = (dx / d, dy / d);
+    let p1 = pt(cx + a * ux - h * uy, cy + a * uy + h * ux);
+    let p2 = pt(cx + a * ux + h * uy, cy + a * uy - h * ux);
+    let phi = dy.atan2(dx);
+    let delta = (h / a).atan();
+    let n = 22;
+    // arco maior do círculo grande, de P1 (phi+delta) até P2 (phi-delta+2PI), passando pelo lado oposto ao corte
+    let start_big = phi + delta;
+    let span_big = TAU - 2.0 * delta;
+    for k in 0..=n {
+        let ang = start_big + span_big * k as f32 / n as f32;
+        pts.push(pt(cx + ang.cos() * r, cy + ang.sin() * r));
+    }
+    // arco do círculo do corte, de P2 de volta a P1, passando pelo lado voltado ao centro grande
+    let a1 = (p1.y - (cy + dy)).atan2(p1.x - (cx + dx));
+    let a2 = (p2.y - (cy + dy)).atan2(p2.x - (cx + dx));
+    let amid = (-dy).atan2(-dx);
+    let norm = |v: f32| v.rem_euclid(TAU);
+    let start = norm(a2);
+    let end_inc = {
+        let e = norm(a1);
+        if e <= start { e + TAU } else { e }
+    };
+    let mid_inc = {
+        let m = norm(amid);
+        if m < start { m + TAU } else { m }
+    };
+    let span = if mid_inc >= start && mid_inc <= end_inc {
+        end_inc - start
+    } else {
+        let e = norm(a1);
+        let end_dec = if e >= start { e - TAU } else { e };
+        end_dec - start
+    };
+    for k in 1..n {
+        let ang = start + span * k as f32 / n as f32;
+        pts.push(pt(cx + dx + ang.cos() * rc, cy + dy + ang.sin() * rc));
+    }
+    pts
+}
+
+unsafe fn sun_at(cx: f32, cy: f32, u: f32) {
+    let c = rgb(255, 204, 0, 1.0);
+    circle(pt(cx, cy), 4.8 * u, c, true, 0.0);
+    let mut segs = Vec::new();
+    for k in 0..8 {
+        let an = k as f32 * PIF / 4.0;
+        let (s_, c_) = (an.sin(), an.cos());
+        segs.push((pt(cx + s_ * 6.9 * u, cy + c_ * 6.9 * u), pt(cx + s_ * 9.5 * u, cy + c_ * 9.5 * u)));
+    }
+    strokes(&segs, c, (1.9 * u).max(1.3));
+}
+
+unsafe fn moon_at(cx: f32, cy: f32, u: f32) {
+    let pts = crescent(cx, cy, 7.4 * u, 3.9 * u, -1.5 * u, 6.8 * u);
+    fill_poly(&pts, rgb(255, 236, 173, 1.0));
+    circle(pt(cx + 6.6 * u, cy - 6.8 * u), 0.85 * u, w_(0.9), true, 0.0);
+    circle(pt(cx + 8.8 * u, cy + 1.0 * u), 0.65 * u, w_(0.75), true, 0.0);
+}
+
+unsafe fn cloud_at(cx: f32, cy: f32, u: f32, c: Cor) {
+    br().SetColor(&c);
+    rt().FillEllipse(&ell(pt(cx - 5.2 * u, cy + 2.2 * u), 4.9 * u, 4.9 * u), br());
+    rt().FillEllipse(&ell(pt(cx + 0.8 * u, cy - 1.6 * u), 6.4 * u, 6.4 * u), br());
+    rt().FillEllipse(&ell(pt(cx + 6.3 * u, cy + 2.6 * u), 4.2 * u, 4.2 * u), br());
+    rt().FillRoundedRectangle(&rr(rf(cx - 9.6 * u, cy + 1.4 * u, cx + 10.0 * u, cy + 6.8 * u), 2.7 * u, 2.7 * u), br());
+}
+
+unsafe fn rain_drops(cx: f32, cy: f32, u: f32, n: usize, len: f32, c: Cor, wd: f32) {
+    let xs = [-5.2f32, 0.0, 4.8, -2.8, 2.6];
+    let mut segs = Vec::new();
+    for k in 0..n.min(5) {
+        let x = cx + xs[k] * u;
+        let y = cy + (if k % 2 == 0 { 3.6 } else { 4.4 }) * u;
+        segs.push((pt(x, y), pt(x - 1.3 * u, y + (len + if k > 2 { 0.5 } else { 0.0 }) * u)));
+    }
+    strokes(&segs, c, (wd * u).max(1.2));
+}
+
+unsafe fn snowflakes(cx: f32, cy: f32, u: f32) {
+    let c = rgb(238, 247, 255, 1.0);
+    let r = 2.1 * u;
+    let mut segs = Vec::new();
+    for (dx, dy) in [(-5.0f32, 6.4f32), (0.2, 7.4), (5.2, 6.2)] {
+        let (x, y) = (cx + dx * u, cy + dy * u);
+        for k in 0..3 {
+            let an = k as f32 * PIF / 3.0;
+            let (s_, c_) = (an.sin(), an.cos());
+            segs.push((pt(x - s_ * r, y - c_ * r), pt(x + s_ * r, y + c_ * r)));
+        }
+    }
+    strokes(&segs, c, (1.3 * u).max(1.1));
+}
+
+pub(super) unsafe fn weather_glyph(code: i32, day: bool, cx: f32, cy: f32, s: f32) {
+    let u = s / 24.0;
+    let cloud_c = rgb(248, 250, 255, 1.0);
+    let cloud_back = rgb(196, 208, 226, 1.0);
+    match code {
+        0 => {
+            if day {
+                sun_at(cx, cy, u);
+            } else {
+                moon_at(cx, cy, u);
+            }
+        }
+        1 => {
+            if day {
+                sun_at(cx - 5.0 * u, cy - 4.8 * u, u * 0.66);
+            } else {
+                moon_at(cx - 4.0 * u, cy - 4.4 * u, u * 0.62);
+            }
+            cloud_at(cx + 1.8 * u, cy + 2.8 * u, u * 0.74, cloud_c);
+        }
+        2 => {
+            if day {
+                sun_at(cx - 5.4 * u, cy - 5.2 * u, u * 0.66);
+            } else {
+                moon_at(cx - 4.6 * u, cy - 4.8 * u, u * 0.62);
+            }
+            cloud_at(cx + 0.8 * u, cy + 2.4 * u, u * 0.88, cloud_c);
+        }
+        3 => {
+            cloud_at(cx - 2.4 * u, cy - 4.2 * u, u * 0.74, cloud_back);
+            cloud_at(cx + 0.8 * u, cy + 2.2 * u, u * 0.88, cloud_c);
+        }
+        45 | 48 => {
+            cloud_at(cx, cy - 4.2 * u, u * 0.86, cloud_c);
+            strokes(
+                &[
+                    (pt(cx - 8.0 * u, cy + 4.8 * u), pt(cx + 5.0 * u, cy + 4.8 * u)),
+                    (pt(cx - 5.5 * u, cy + 8.0 * u), pt(cx + 8.5 * u, cy + 8.0 * u)),
+                    (pt(cx - 7.0 * u, cy + 11.0 * u), pt(cx + 3.5 * u, cy + 11.0 * u)),
+                ],
+                w_(0.85),
+                (1.8 * u).max(1.3),
+            );
+        }
+        51..=57 => {
+            cloud_at(cx, cy - 4.4 * u, u * 0.86, cloud_c);
+            rain_drops(cx, cy, u, 3, 1.5, rgb(120, 220, 255, 1.0), 1.9);
+        }
+        61..=67 | 80..=82 => {
+            cloud_at(cx, cy - 4.8 * u, u * 0.86, cloud_c);
+            let heavy = matches!(code, 65 | 66 | 67 | 82);
+            rain_drops(cx, cy, u, if heavy { 5 } else { 3 }, if heavy { 3.6 } else { 3.0 }, rgb(90, 200, 255, 1.0), 1.8);
+        }
+        71..=77 | 85 | 86 => {
+            cloud_at(cx, cy - 4.8 * u, u * 0.86, cloud_c);
+            snowflakes(cx, cy, u);
+        }
+        x if x >= 95 => {
+            cloud_at(cx, cy - 5.4 * u, u * 0.82, rgb(226, 233, 246, 1.0));
+            let bolt = [
+                pt(cx + 1.6 * u, cy + 0.4 * u),
+                pt(cx - 3.0 * u, cy + 5.6 * u),
+                pt(cx - 0.4 * u, cy + 5.6 * u),
+                pt(cx - 1.6 * u, cy + 11.4 * u),
+                pt(cx + 3.8 * u, cy + 4.4 * u),
+                pt(cx + 1.0 * u, cy + 4.4 * u),
+                pt(cx + 3.0 * u, cy + 0.4 * u),
+            ];
+            fill_poly(&bolt, rgb(255, 209, 48, 1.0));
+        }
+        _ => cloud_at(cx, cy, u, cloud_c),
+    }
+}
+
+unsafe fn sunset_glyph(cx: f32, cy: f32, s: f32) {
+    let u = s / 24.0;
+    let c = rgb(255, 204, 0, 1.0);
+    let yy = cy + 2.8 * u;
+    let r = 4.5 * u;
+    let mut pts = Vec::new();
+    for k in 0..=18 {
+        let a = PIF + PIF * k as f32 / 18.0;
+        pts.push(pt(cx + a.cos() * r, yy + a.sin() * r));
+    }
+    fill_poly(&pts, c);
+    let mut segs = Vec::new();
+    for k in 0..5 {
+        let a = PIF + 0.35 + (PIF - 0.7) * k as f32 / 4.0;
+        let (s_, c_) = (a.sin(), a.cos());
+        segs.push((pt(cx + c_ * 6.5 * u, yy + s_ * 6.5 * u), pt(cx + c_ * 9.2 * u, yy + s_ * 9.2 * u)));
+    }
+    strokes(&segs, c, (1.8 * u).max(1.3));
+    line(pt(cx - 10.0 * u, yy + 0.5 * u), pt(cx + 10.0 * u, yy + 0.5 * u), w_(0.92), (1.7 * u).max(1.4));
+    line(pt(cx - 3.6 * u, yy + 3.2 * u), pt(cx + 3.6 * u, yy + 3.2 * u), w_(0.55), (1.5 * u).max(1.2));
+}
+
+unsafe fn moon_phase_glyph(cx: f32, cy: f32, r: f32, phase: f32) {
+    let p = phase.rem_euclid(1.0);
+    let cosw = (std::f32::consts::TAU * p).cos();
+    circle(pt(cx, cy), r, rgb(44, 52, 74, 0.72), true, 0.0);
+    let n = 30;
+    let mut pts = Vec::new();
+    if p <= 0.5 {
+        for k in 0..=n {
+            let t = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * k as f32 / n as f32;
+            pts.push(pt(cx + r * t.cos(), cy + r * t.sin()));
+        }
+        for k in (0..=n).rev() {
+            let t = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * k as f32 / n as f32;
+            pts.push(pt(cx + cosw * r * t.cos(), cy + r * t.sin()));
+        }
+    } else {
+        for k in 0..=n {
+            let t = std::f32::consts::FRAC_PI_2 - std::f32::consts::PI * k as f32 / n as f32;
+            pts.push(pt(cx - r * t.cos(), cy + r * t.sin()));
+        }
+        for k in (0..=n).rev() {
+            let t = std::f32::consts::FRAC_PI_2 - std::f32::consts::PI * k as f32 / n as f32;
+            pts.push(pt(cx - cosw * r * t.cos(), cy + r * t.sin()));
+        }
+    }
+    fill_poly(&pts, rgb(244, 240, 226, 1.0));
+    circle(pt(cx, cy), r, w_(0.14), false, 1.0);
+}
+
+// ---------------------------------------------------------------- utilidades
+
+fn temp_color(tc: f32) -> Cor {
+    let stops: [(f32, (i32, i32, i32)); 6] = [
+        (-10.0, (110, 170, 255)),
+        (0.0, (90, 200, 245)),
+        (8.0, (110, 220, 190)),
+        (14.0, (240, 225, 90)),
+        (22.0, (255, 165, 50)),
+        (32.0, (255, 84, 66)),
+    ];
+    let cf = tc.clamp(stops[0].0, stops[5].0);
+    let mut i = 0;
+    while i < stops.len() - 2 && cf > stops[i + 1].0 {
+        i += 1;
+    }
+    let (t0, c0) = stops[i];
+    let (t1, c1) = stops[i + 1];
+    let k = ((cf - t0) / (t1 - t0)).clamp(0.0, 1.0);
+    let mix = |a: i32, b: i32| (a as f32 + (b as f32 - a as f32) * k).round() as i32;
+    rgb(mix(c0.0, c1.0), mix(c0.1, c1.1), mix(c0.2, c1.2), 1.0)
+}
+
+fn compass_dir(deg: f32) -> String {
+    let idx = (((deg.rem_euclid(360.0) + 22.5) / 45.0).floor() as usize) % 8;
+    let card = |k: usize| idioma::compass(k);
+    match idx {
+        0 => card(0).to_string(),
+        1 => format!("{}{}", card(0), card(1)),
+        2 => card(1).to_string(),
+        3 => format!("{}{}", card(1), card(2)),
+        4 => card(2).to_string(),
+        5 => format!("{}{}", card(2), card(3)),
+        6 => card(3).to_string(),
+        _ => format!("{}{}", card(3), card(0)),
+    }
+}
+
+fn aqi_cat(v: f32) -> String {
+    let key = if v <= 50.0 {
+        "Boa"
+    } else if v <= 100.0 {
+        "Moderada"
+    } else if v <= 150.0 {
+        "Insalubre para grupos sensíveis"
+    } else if v <= 200.0 {
+        "Insalubre"
+    } else if v <= 300.0 {
+        "Muito insalubre"
+    } else {
+        "Perigosa"
+    };
+    tr(key)
+}
+
+fn aqi_color(v: f32) -> Cor {
+    if v <= 50.0 {
+        rgb(52, 199, 89, 1.0)
+    } else if v <= 100.0 {
+        rgb(255, 204, 0, 1.0)
+    } else if v <= 150.0 {
+        rgb(255, 149, 0, 1.0)
+    } else if v <= 200.0 {
+        rgb(255, 59, 48, 1.0)
+    } else if v <= 300.0 {
+        rgb(175, 82, 222, 1.0)
+    } else {
+        rgb(165, 42, 60, 1.0)
+    }
+}
+
+fn aqi_desc(v: f32) -> String {
+    let key = if v <= 50.0 {
+        "A qualidade do ar está boa para a maioria das pessoas."
+    } else if v <= 100.0 {
+        "A qualidade do ar está aceitável para a maioria das pessoas."
+    } else if v <= 150.0 {
+        "Grupos sensíveis podem sentir efeitos leves. Reduza o esforço ao ar livre."
+    } else if v <= 200.0 {
+        "Algumas pessoas podem sentir efeitos na saúde. Evite esforço prolongado ao ar livre."
+    } else if v <= 300.0 {
+        "Alerta de saúde: todos podem sentir efeitos mais sérios."
+    } else {
+        "Alerta de saúde: evite atividades ao ar livre."
+    };
+    tr(key)
+}
+
+fn uv_cat(v: f32) -> String {
+    let key = if v < 3.0 {
+        "Baixo"
+    } else if v < 6.0 {
+        "Moderado"
+    } else if v < 8.0 {
+        "Alto"
+    } else if v < 11.0 {
+        "Muito alto"
+    } else {
+        "Extremo"
+    };
+    tr(key)
+}
+
+fn moon_phase(unix: f64) -> f32 {
+    const REF: f64 = 947182440.0; // 2000-01-06 18:14 UTC (lua nova)
+    const SYN: f64 = 29.530588853;
+    ((unix - REF) / (SYN * 86400.0)).rem_euclid(1.0) as f32
+}
+
+fn moon_name(p: f32) -> String {
+    let names = [
+        "Lua nova",
+        "Lua crescente",
+        "Quarto crescente",
+        "Gibosa crescente",
+        "Lua cheia",
+        "Gibosa minguante",
+        "Quarto minguante",
+        "Lua minguante",
+    ];
+    let i = (((p * 8.0 + 0.5).floor() as i32).rem_euclid(8)) as usize;
+    tr(names[i])
+}
+
+fn fmt_mm(v: f32) -> String {
+    if v <= 0.0 {
+        "0".to_string()
+    } else if v < 10.0 {
+        format!("{:.1}", v)
+    } else {
+        format!("{:.0}", v)
+    }
+}
+
+fn hour_now(w: &Wx, now: f64) -> Option<&HourW> {
+    if w.hours.is_empty() {
+        return None;
+    }
+    let i = w.hours.iter().rposition(|h| h.t <= now).unwrap_or(0);
+    w.hours.get(i)
+}
+
+fn resumo(w: &Wx, now: f64) -> String {
+    let start = w.hours.iter().rposition(|h| h.t <= now).unwrap_or(0);
+    let mut chuva: Option<f64> = None;
+    for h in w.hours.iter().skip(start).take(12) {
+        if h.prob >= 40.0 || h.precip > 0.15 || h.code >= 51 {
+            chuva = Some(h.t);
+            break;
+        }
+    }
+    let chuva_agora = matches!(w.code, 51..=99);
+    let base = if chuva_agora && chuva.is_some_and(|t| t <= now + 3600.0) {
+        cf!(tr("Chuva agora. Deve diminuir nas próximas horas."))
+    } else if let Some(t) = chuva {
+        cf!(tr("Chuva prevista por volta das %s."), hm_of(t, w.off))
+    } else {
+        cf!(tr("%s agora. Sem chuva nas próximas 24 horas."), cond_text(w.code))
+    };
+    if w.gust >= w.wind + 8.0 || w.gust >= 22.0 {
+        format!("{} {}", base, cf!(tr("Rajadas de até %d km/h."), w.gust.round() as i32))
+    } else {
+        base
+    }
+}
+
+// ---------------------------------------------------------------- lateral
+
+fn sidebar_card(i: usize, r: RectF, dark: bool, text_c: Cor, gray: Cor) {
+    let p = a().places[i].clone();
+    let white = rgb(255, 255, 255, 1.0);
+    let dim = rgb(255, 255, 255, 0.82);
+    let rad = 14.0;
+    if p.wx.ok {
+        let (c0, c1) = Sky::from_code(p.wx.code).colors(p.wx.day);
+        grad_fill(r, c0, c1, pt(r.left, r.top), pt(r.right, r.bottom), rad);
+    } else {
+        fill(r, if dark { rgb(255, 255, 255, 0.08) } else { rgb(0, 0, 0, 0.05) }, rad);
+    }
+    if i as i32 == a().sel {
+        stroke_rect(rf(r.left + 1.0, r.top + 1.0, r.right - 1.0, r.bottom - 1.0), accent(), rad - 1.0, 2.0);
+    }
+    let tc = if p.wx.ok { white } else { text_c };
+    let td = if p.wx.ok { dim } else { gray };
+    let title = if i == 0 { tr("Meu Local") } else { p.name.clone() };
+    text(&title, tf("side"), rf(r.left + 12.0, r.top + 7.0, r.right - 86.0, r.top + 26.0), tc);
+    let sub = if i == 0 {
+        p.name.clone()
+    } else if p.wx.ok {
+        hm_of(now_unix(), p.wx.off)
+    } else {
+        String::new()
+    };
+    if !sub.is_empty() {
+        text(&sub, tf("sidesub"), rf(r.left + 12.0, r.top + 26.0, r.right - 86.0, r.top + 42.0), td);
+    }
+    if p.wx.ok {
+        text(&graus(p.wx.temp), tf("sidetemp2"), rf(r.right - 86.0, r.top + 2.0, r.right - 12.0, r.top + 42.0), white);
+        text(&cond_text(p.wx.code), tf("small"), rf(r.left + 12.0, r.bottom - 24.0, r.right - 108.0, r.bottom - 6.0), dim);
+        if let Some(d0) = p.wx.days.first() {
+            let hl = format!("H:{} L:{}", graus(d0.hi), graus(d0.lo));
+            text(&hl, tf("smallr"), rf(r.right - 112.0, r.bottom - 24.0, r.right - 12.0, r.bottom - 6.0), dim);
+        }
+    }
+    hit(1, i as i32, r);
+}
+
+// ---------------------------------------------------------------- cabeçalho, faixa por hora
+
+fn header(l: f32, larg: f32, pl: &Place, sel: i32) {
+    let wcol = rgb(255, 255, 255, 1.0);
+    let meu = sel == 0;
+    if meu {
+        text(&tr("Meu Local").to_uppercase(), tf("labelg"), rf(l, 64.0, l + larg, 80.0), w_(0.82));
+    }
+    let cy = if meu { 76.0 } else { 88.0 };
+    text(&pl.name, tf("cityg"), rf(l, cy, l + larg, cy + 26.0), wcol);
+    text(&format!(" {}", graus(pl.wx.temp)), tf("tempg"), rf(l, 98.0, l + larg, 164.0), wcol);
+    let wy = &pl.wx;
+    text(&cond_text(wy.code), tf("condg"), rf(l, 156.0, l + larg, 176.0), wcol);
+    if let Some(d0) = wy.days.first() {
+        text(
+            &cf!(tr("Máx.: %d°  Mín.: %d°"), tf_(d0.hi).round() as i32, tf_(d0.lo).round() as i32),
+            tf("condg"),
+            rf(l, 174.0, l + larg, 192.0),
+            wcol,
+        );
+    }
+}
+
+fn hourly_card(hc: RectF, wy: &Wx, now: f64) {
+    glass_card(hc);
+    let hx = hc.left + 14.0;
+    unsafe {
+        hdr_icon("clock", hx + 5.0, hc.top + 17.0, w_(0.72));
+    }
+    text(&tr("PREVISÃO POR HORA"), tf("hdrg"), rf(hx + 15.0, hc.top + 8.0, hc.right - 14.0, hc.top + 26.0), w_(0.78));
+    text(&resumo(wy, now), tf("summary"), rf(hx, hc.top + 28.0, hc.right - 14.0, hc.top + 46.0), w_(0.96));
+    fill(rf(hx, hc.top + 53.0, hc.right - 14.0, hc.top + 53.6), w_(0.20), 0.0);
+
+    let view_l = hc.left + 10.0;
+    let view_r = hc.right - 10.0;
+    let view = (view_r - view_l).max(60.0);
+    let cw = 54.0;
+    let start = wy.hours.iter().rposition(|h| h.t <= now).unwrap_or(0);
+    let mut cols: Vec<(f64, Option<usize>, bool)> = Vec::new(); // (t, idx da hora, primeiro)
+    let mut sun_posto = false;
+    // pôr do sol dentro da janela de 24 h (o de hoje se ainda não passou; senão o de amanhã)
+    let prox_por = wy.days.iter().find(|d| d.set > now).map(|d| d.set);
+    if let Some(sp) = prox_por {
+        if sp <= now + 1800.0 {
+            cols.push((sp, None, cols.is_empty()));
+            sun_posto = true;
+        }
+    }
+    for k in 0..24 {
+        if let Some(h) = wy.hours.get(start + k) {
+            let first = cols.is_empty();
+            if !sun_posto {
+                if let Some(sp) = prox_por {
+                    if sp <= h.t {
+                        cols.push((sp, None, false));
+                        sun_posto = true;
+                    }
+                }
+            }
+            cols.push((h.t, Some(start + k), first && cols.is_empty()));
+        }
+    }
+    let total = cols.len() as f32 * cw + 12.0;
+    let max_scroll = (total - view).max(0.0);
+    if a().h_scroll > max_scroll {
+        a().h_scroll = max_scroll;
+    }
+    a().g_hourly = Some(hc);
+    a().g_hourly_max = max_scroll;
+    let off = a().h_scroll;
+    push_clip(rf(view_l, hc.top + 58.0, view_r, hc.bottom - 4.0));
+    for (k, (t, idx, first)) in cols.iter().enumerate() {
+        let x = view_l + 6.0 - off + k as f32 * cw;
+        if x + cw < view_l - 16.0 || x > view_r + 16.0 {
+            continue;
+        }
+        let ccx = x + cw / 2.0;
+        if let Some(hi) = idx {
+            let h = &wy.hours[*hi];
+            let label = if *first { tr("Agora") } else { hour_of(h.t, wy.off) };
+            text(&label, tf("hourt"), rf(x, hc.top + 62.0, x + cw, hc.top + 82.0), w_(0.96));
+            unsafe {
+                weather_glyph(h.code, h.day, ccx, hc.top + 99.0, 27.0);
+            }
+            text(&graus(h.temp), tf("hourv"), rf(x, hc.top + 117.0, x + cw, hc.top + 137.0), rgb(255, 255, 255, 1.0));
+            if h.prob >= 10.0 {
+                text(&format!("{}%", h.prob.round() as i32), tf("hourp"), rf(x, hc.top + 136.0, x + cw, hc.top + 151.0), rgb(126, 216, 255, 1.0));
+            }
+        } else {
+            text(&hm_of(*t, wy.off), tf("hourt"), rf(x, hc.top + 62.0, x + cw, hc.top + 82.0), w_(0.96));
+            unsafe {
+                sunset_glyph(ccx, hc.top + 99.0, 26.0);
+            }
+            text(&tr("Pôr do sol"), tf("hourp"), rf(x - 8.0, hc.top + 117.0, x + cw + 8.0, hc.top + 136.0), w_(0.86));
+        }
+    }
+    pop_clip();
+}
+
+// ---------------------------------------------------------------- cartões
+
+fn altura_diaria(wy: &Wx) -> f32 {
+    let mut h = 34.0;
+    for (k, _) in wy.days.iter().take(10).enumerate() {
+        let exp = a().dia_aberto == Some(k as i32);
+        h += if exp { 100.0 } else { 36.0 };
+    }
+    h + 8.0
+}
+
+fn card_diario(r: RectF, wy: &Wx, now: f64) {
+    glass_card(r);
+    card_title(r, "cal", &tr("PREVISÃO PARA 10 DIAS"));
+    if wy.days.is_empty() {
+        return;
+    }
+    let lo = wy.days.iter().map(|d| d.lo).fold(999.0f32, f32::min);
+    let hi = wy.days.iter().map(|d| d.hi).fold(-999.0f32, f32::max);
+    let span = (hi - lo).max(1.0);
+    let icon_cx = r.left + 80.0;
+    let lo_x1 = icon_cx + 42.0;
+    let bx0 = lo_x1 + 8.0;
+    let hi_x0 = r.right - 56.0;
+    let bx1 = (hi_x0 - 8.0).max(bx0 + 12.0);
+    let mut yy = r.top + 30.0;
+    for (k, d) in wy.days.iter().take(10).enumerate() {
+        let exp = a().dia_aberto == Some(k as i32);
+        let rh = if exp { 100.0 } else { 36.0 };
+        let row = rf(r.left + 4.0, yy, r.right - 4.0, yy + rh);
+        if k > 0 {
+            fill(rf(r.left + 14.0, yy, r.right - 14.0, yy + 0.5), w_(0.18), 0.0);
+        }
+        let nome = if k == 0 { tr("Hoje") } else { weekday_short(wday_of(d.t + 12.0 * 3600.0, wy.off)) };
+        text(&nome, tf("dayname"), rf(r.left + 14.0, yy, icon_cx - 14.0, yy + 36.0), rgb(255, 255, 255, 1.0));
+        unsafe {
+            weather_glyph(d.code, true, icon_cx, yy + 15.0, 22.0);
+        }
+        if d.prob >= 10.0 {
+            text(&format!("{}%", d.prob.round() as i32), tf("tiny"), rf(icon_cx - 18.0, yy + 22.0, icon_cx + 18.0, yy + 35.0), rgb(126, 216, 255, 1.0));
+        }
+        text(&graus(d.lo), tf("rowr"), rf(lo_x1 - 42.0, yy, lo_x1, yy + 36.0), w_(0.66));
+        let by = yy + 15.0;
+        let a_ = bx0 + (d.lo - lo) / span * (bx1 - bx0);
+        let b_ = bx0 + (d.hi - lo) / span * (bx1 - bx0);
+        let e = (a_ + 5.0).max(b_);
+        fill(rf(bx0, by - 2.5, bx1, by + 2.5), rgb(0, 0, 0, 0.16), 2.5);
+        grad_fill(rf(a_, by - 2.5, e, by + 2.5), temp_color(d.lo), temp_color(d.hi), pt(a_, by), pt(e, by), 2.5);
+        if k == 0 && wy.temp >= lo && wy.temp <= hi {
+            let px = bx0 + (wy.temp - lo) / span * (bx1 - bx0);
+            circle(pt(px, by), 3.6, rgb(0, 0, 0, 0.28), true, 0.0);
+            circle(pt(px, by), 2.7, rgb(255, 255, 255, 0.98), true, 0.0);
+        }
+        text(&graus(d.hi), tf("rowr"), rf(hi_x0, yy, r.right - 10.0, yy + 36.0), rgb(255, 255, 255, 1.0));
+        if exp {
+            let top = yy + 40.0;
+            fill(rf(r.left + 14.0, top - 4.0, r.right - 14.0, top - 3.4), w_(0.14), 0.0);
+            let n = 4usize;
+            let iw = (r.right - r.left - 28.0) / n as f32;
+            let items: [(&str, String); 4] = [
+                ("Chuva", format!("{}%", d.prob.round() as i32)),
+                ("Vento", format!("{} km/h", d.wind_max.round() as i32)),
+                ("Rajadas", format!("{} km/h", d.gust_max.round() as i32)),
+                ("Índice UV", format!("{}", d.uv.round() as i32)),
+            ];
+            for (i, (lab, val)) in items.iter().enumerate() {
+                let x = r.left + 14.0 + i as f32 * iw;
+                text(&tr(lab), tf("tiny_l"), rf(x, top, x + iw - 4.0, top + 16.0), w_(0.62));
+                text(val, tf("metric_sb"), rf(x, top + 16.0, x + iw - 4.0, top + 36.0), rgb(255, 255, 255, 1.0));
+            }
+            text(&cf!(tr("Total de %s mm de chuva e neve."), fmt_mm(d.precip)), tf("small"), rf(r.left + 14.0, top + 38.0, r.right - 14.0, top + 54.0), w_(0.8));
+        }
+        if row.top >= CONTEUDO_Y - 1.0 && row.bottom <= size().height && !exp {
+            hit(5, k as i32, row);
+        } else if exp && row.top >= CONTEUDO_Y - 1.0 {
+            hit(5, k as i32, rf(row.left, row.top, row.right, row.top + 44.0));
+        }
+        yy += rh;
+    }
+    let _ = now;
+}
+
+fn card_ar(r: RectF, wy: &Wx) {
+    glass_card(r);
+    card_title(r, "air", &tr("QUALIDADE DO AR"));
+    if !wy.aqi_ok {
+        text("—", tf("bigval"), rf(r.left + 14.0, r.top + 26.0, r.right - 14.0, r.top + 58.0), w_(1.0));
+        text(&tr("Sem dados de qualidade do ar agora."), tf("desc"), rf(r.left + 14.0, r.top + 68.0, r.right - 14.0, r.bottom - 8.0), w_(0.85));
+        return;
+    }
+    let v = wy.aqi;
+    let cat = aqi_color(v);
+    text(&format!("{}", v.round() as i32), tf("bigval"), rf(r.left + 14.0, r.top + 24.0, r.right - 14.0, r.top + 56.0), rgb(255, 255, 255, 1.0));
+    text(&aqi_cat(v), tf("sub"), rf(r.left + 14.0, r.top + 54.0, r.right - 14.0, r.top + 74.0), rgb(255, 255, 255, 1.0));
+    let bar = rf(r.left + 14.0, r.top + 82.0, r.right - 14.0, r.top + 90.0);
+    grad_bar(
+        bar,
+        4.0,
+        &[
+            (0.0, rgb(52, 199, 89, 1.0)),
+            (0.17, rgb(255, 214, 10, 1.0)),
+            (0.34, rgb(255, 149, 0, 1.0)),
+            (0.52, rgb(255, 59, 48, 1.0)),
+            (0.72, rgb(191, 90, 242, 1.0)),
+            (1.0, rgb(136, 38, 62, 1.0)),
+        ],
+    );
+    let px = bar.left + (bar.right - bar.left) * (v / 300.0).clamp(0.0, 1.0);
+    marker(pt(px, (bar.top + bar.bottom) / 2.0), cat);
+    text(&aqi_desc(v), tf("desc"), rf(r.left + 14.0, r.top + 100.0, r.right - 14.0, r.bottom - 8.0), w_(0.9));
+}
+
+fn card_vento(r: RectF, wy: &Wx) {
+    glass_card(r);
+    card_title(r, "wind", &tr("VENTO"));
+    let lx = r.left + 14.0;
+    let rows: [(&str, String); 3] = [
+        ("Vento", format!("{} km/h", wy.wind.round() as i32)),
+        ("Rajadas", format!("{} km/h", wy.gust.round() as i32)),
+        ("Direção", format!("{} {}°", compass_dir(wy.dir), wy.dir.round() as i32)),
+    ];
+    for (i, (lab, val)) in rows.iter().enumerate() {
+        let y = r.top + 38.0 + i as f32 * 42.0;
+        if i > 0 {
+            fill(rf(lx, y - 6.0, r.right - 120.0, y - 5.5), w_(0.16), 0.0);
+        }
+        text(&tr(lab), tf("metric"), rf(lx, y, r.right - 112.0, y + 16.0), w_(0.66));
+        text(val, tf("metric_sb_l"), rf(lx, y + 15.0, r.right - 110.0, y + 35.0), rgb(255, 255, 255, 1.0));
+    }
+    // bússola
+    let c = pt(r.right - 62.0, r.top + 100.0);
+    let rad = 42.0;
+    let mut segs = Vec::new();
+    for k in 0..36 {
+        let an = k as f32 * PIF / 18.0;
+        let r0 = if k % 9 == 0 { rad - 8.0 } else if k % 3 == 0 { rad - 5.0 } else { rad - 3.0 };
+        let (s_, co) = (an.sin(), an.cos());
+        segs.push((pt(c.x + s_ * r0, c.y - co * rad), pt(c.x + s_ * rad, c.y - co * rad)));
+    }
+    strokes(&segs, w_(0.38), 0.9);
+    circle(c, rad, w_(0.20), false, 0.8);
+    for k in 0..4 {
+        let an = k as f32 * PIF / 2.0;
+        let (s_, co) = (an.sin(), an.cos());
+        let lp = pt(c.x + s_ * (rad - 18.0), c.y - co * (rad - 18.0));
+        text(idioma::compass(k), tf("tiny"), rf(lp.x - 12.0, lp.y - 9.0, lp.x + 12.0, lp.y + 9.0), rgb(255, 255, 255, 0.95));
+    }
+    let an = wy.dir.to_radians();
+    let (s_, co) = (an.sin(), an.cos());
+    let tip = pt(c.x + s_ * (rad - 12.0), c.y - co * (rad - 12.0));
+    let base = pt(c.x - s_ * 9.0, c.y + co * 9.0);
+    let perp = pt(co * 2.6, s_ * 2.6);
+    let tri = [tip, pt(base.x + perp.x, base.y + perp.y), pt(base.x - perp.x, base.y - perp.y)];
+    unsafe {
+        fill_poly(&tri, rgb(255, 255, 255, 0.95));
+    }
+    circle(c, 2.6, rgb(255, 255, 255, 0.98), true, 0.0);
+}
+
+fn card_uv(r: RectF, wy: &Wx, now: f64) {
+    glass_card(r);
+    card_title(r, "uv", &tr("ÍNDICE UV"));
+    let cur = hour_now(wy, now).map(|h| h.uv).unwrap_or(0.0);
+    let peak = wy.days.first().map(|d| d.uv).unwrap_or(cur);
+    let v = if cur > 0.05 { cur } else { peak };
+    text(&format!("{}", v.round() as i32), tf("bigval"), rf(r.left + 14.0, r.top + 24.0, r.right - 14.0, r.top + 56.0), rgb(255, 255, 255, 1.0));
+    text(&uv_cat(v), tf("sub"), rf(r.left + 14.0, r.top + 54.0, r.right - 14.0, r.top + 74.0), rgb(255, 255, 255, 1.0));
+    let bar = rf(r.left + 14.0, r.top + 82.0, r.right - 14.0, r.top + 90.0);
+    grad_bar(
+        bar,
+        4.0,
+        &[
+            (0.0, rgb(52, 199, 89, 1.0)),
+            (0.03, rgb(190, 220, 60, 1.0)),
+            (0.04, rgb(255, 214, 10, 1.0)),
+            (0.54, rgb(255, 149, 0, 1.0)),
+            (0.55, rgb(255, 105, 60, 1.0)),
+            (0.72, rgb(255, 59, 48, 1.0)),
+            (0.73, rgb(200, 90, 240, 1.0)),
+            (1.0, rgb(140, 90, 250, 1.0)),
+        ],
+    );
+    let px = bar.left + (bar.right - bar.left) * (v / 11.0).clamp(0.0, 1.0);
+    marker(pt(px, (bar.top + bar.bottom) / 2.0), rgb(255, 214, 10, 1.0));
+    let desc = if v >= 3.0 {
+        if let Some(d0) = wy.days.first() {
+            cf!(tr("Use proteção solar até %s."), hm_of(d0.set, wy.off))
+        } else {
+            tr("Use proteção solar.")
+        }
+    } else {
+        tr("Proteção solar não é necessária hoje.")
+    };
+    text(&desc, tf("desc"), rf(r.left + 14.0, r.top + 100.0, r.right - 14.0, r.bottom - 8.0), w_(0.9));
+}
+
+fn card_precip(r: RectF, wy: &Wx) {
+    glass_card(r);
+    card_title(r, "drop", &tr("PRECIPITAÇÃO"));
+    let hoje = wy.days.first().map(|d| d.precip).unwrap_or(0.0);
+    text(&format!("{} mm", fmt_mm(hoje)), tf("bigval"), rf(r.left + 14.0, r.top + 24.0, r.right - 14.0, r.top + 56.0), rgb(255, 255, 255, 1.0));
+    text(&tr("Hoje"), tf("metric"), rf(r.left + 14.0, r.top + 54.0, r.right - 14.0, r.top + 70.0), w_(0.68));
+    let total: f32 = wy.days.iter().map(|d| d.precip).sum();
+    let desc = if total < 0.05 {
+        tr("Nenhuma precipitação esperada nos próximos 10 dias.")
+    } else {
+        cf!(tr("Total de %s mm nos próximos 10 dias."), fmt_mm(total))
+    };
+    text(&desc, tf("desc"), rf(r.left + 14.0, r.top + 74.0, r.right - 14.0, r.top + 116.0), w_(0.9));
+    // mini gráfico de 10 dias
+    let bx0 = r.left + 16.0;
+    let bx1 = r.right - 16.0;
+    let base = r.bottom - 16.0;
+    let top = r.top + 120.0;
+    let hmax = (base - top).max(10.0);
+    let n = 10usize;
+    let slot = (bx1 - bx0) / n as f32;
+    let bw = (slot - 6.0).max(4.0);
+    let maxv = wy.days.iter().map(|d| d.precip).fold(0.2f32, f32::max);
+    fill(rf(bx0, base, bx1, base + 0.8), w_(0.22), 0.0);
+    for k in 0..n {
+        let d = wy.days.get(k);
+        let v = d.map(|d| d.precip).unwrap_or(0.0);
+        let x = bx0 + k as f32 * slot + (slot - bw) / 2.0;
+        if v > 0.01 {
+            let bh = ((v / maxv) * hmax).max(3.0);
+            let c = if k == 0 { rgb(130, 220, 255, 1.0) } else { rgb(96, 190, 255, 0.9) };
+            grad_fill(rf(x, base - bh, x + bw, base), col(c.r, c.g, c.b, 0.55), c, pt(x, base - bh), pt(x, base), (bw / 2.0).min(4.0));
+        }
+    }
+}
+
+fn card_sensacao(r: RectF, wy: &Wx) {
+    glass_card(r);
+    card_title(r, "feels", &tr("SENSAÇÃO"));
+    text(&graus(wy.feels), tf("bigval"), rf(r.left + 14.0, r.top + 26.0, r.right - 14.0, r.top + 60.0), rgb(255, 255, 255, 1.0));
+    text(&sensacao(wy), tf("desc"), rf(r.left + 14.0, r.top + 64.0, r.right - 14.0, r.bottom - 8.0), w_(0.9));
+}
+
+fn card_umidade(r: RectF, wy: &Wx, now: f64) {
+    glass_card(r);
+    card_title(r, "hum", &tr("UMIDADE"));
+    text(&format!("{}%", wy.hum.round() as i32), tf("bigval"), rf(r.left + 14.0, r.top + 24.0, r.right - 14.0, r.top + 56.0), rgb(255, 255, 255, 1.0));
+    let bar = rf(r.left + 14.0, r.top + 72.0, r.right - 14.0, r.top + 78.0);
+    grad_bar(
+        bar,
+        3.0,
+        &[
+            (0.0, rgb(255, 210, 120, 1.0)),
+            (0.5, rgb(120, 220, 255, 1.0)),
+            (1.0, rgb(40, 110, 255, 1.0)),
+        ],
+    );
+    let px = bar.left + (bar.right - bar.left) * (wy.hum / 100.0).clamp(0.0, 1.0);
+    circle(pt(px, (bar.top + bar.bottom) / 2.0), 4.6, rgb(0, 0, 0, 0.2), true, 0.0);
+    circle(pt(px, (bar.top + bar.bottom) / 2.0), 4.0, rgb(255, 255, 255, 1.0), true, 0.0);
+    let dew = hour_now(wy, now).map(|h| h.dew).unwrap_or_else(|| wy.temp - (100.0 - wy.hum) / 5.0);
+    let s = if wy.hum >= 70.0 {
+        tr("O ar está úmido agora.")
+    } else if wy.hum <= 35.0 {
+        tr("O ar está seco agora.")
+    } else {
+        tr("Umidade confortável agora.")
+    };
+    let desc = format!("{} {}", cf!(tr("O ponto de orvalho é de %d° agora."), tf_(dew).round() as i32), s);
+    text(&desc, tf("desc"), rf(r.left + 14.0, r.top + 86.0, r.right - 14.0, r.bottom - 8.0), w_(0.9));
+}
+
+#[allow(unused_unsafe)]
+fn card_sol(r: RectF, wy: &Wx, now: f64) {
+    glass_card(r);
+    card_title(r, "sunrise", &tr("NASCER E PÔR DO SOL"));
+    let Some(d0) = wy.days.first() else { return };
+    let meio = (r.left + r.right) / 2.0;
+    text(&hm_of(d0.rise, wy.off), tf("bigval"), rf(r.left + 14.0, r.top + 24.0, meio - 8.0, r.top + 54.0), rgb(255, 255, 255, 1.0));
+    text(&tr("Nascer do sol"), tf("metric"), rf(r.left + 14.0, r.top + 52.0, meio - 8.0, r.top + 68.0), w_(0.66));
+    text(&hm_of(d0.set, wy.off), tf("bigvalr"), rf(meio + 8.0, r.top + 24.0, r.right - 14.0, r.top + 54.0), rgb(255, 255, 255, 1.0));
+    text(&tr("Pôr do sol"), tf("metricr"), rf(meio + 8.0, r.top + 52.0, r.right - 14.0, r.top + 68.0), w_(0.66));
+    // arco do sol
+    let bx0 = r.left + 18.0;
+    let bx1 = r.right - 18.0;
+    let base = r.top + 136.0;
+    let amp = 32.0;
+    let dur = (d0.set - d0.rise).max(1.0);
+    let frac = ((now - d0.rise) / dur).clamp(0.0, 1.0) as f32;
+    let points = |u0: f32, u1: f32| -> Vec<Ponto> {
+        let n = 28;
+        (0..=n)
+            .map(|k| {
+                let u = u0 + (u1 - u0) * k as f32 / n as f32;
+                pt(bx0 + (bx1 - bx0) * u, base - (u * PIF).sin() * amp)
+            })
+            .collect()
+    };
+    unsafe {
+        polyline(&points(0.0, 1.0), w_(0.30), 1.8, false);
+        if now >= d0.rise && now <= d0.set {
+            if frac > 0.01 {
+                polyline(&points(0.0, frac), rgb(255, 204, 0, 0.95), 2.4, false);
+            }
+            let sx = bx0 + (bx1 - bx0) * frac;
+            let sy = base - (frac * PIF).sin() * amp;
+            circle(pt(sx, sy), 5.4, rgb(0, 0, 0, 0.22), true, 0.0);
+            circle(pt(sx, sy), 4.4, rgb(255, 214, 60, 1.0), true, 0.0);
+        }
+    }
+    line(pt(bx0 - 4.0, base + 1.0), pt(bx1 + 4.0, base + 1.0), w_(0.35), 1.2);
+    let mins = (dur / 60.0).round() as i32;
+    let dh = mins / 60;
+    let dm = mins % 60;
+    text(&cf!(tr("Duração do dia: %dh %02dmin"), dh, dm), tf("smallc"), rf(r.left + 10.0, r.top + 142.0, r.right - 10.0, r.bottom - 8.0), w_(0.72));
+}
+
+fn card_lua(r: RectF, _wy: &Wx, now: f64) {
+    glass_card(r);
+    card_title(r, "moon", &tr("LUA"));
+    let p = moon_phase(now);
+    unsafe {
+        moon_phase_glyph(r.left + 46.0, r.top + 88.0, 27.0, p);
+    }
+    let illum = (1.0 - (std::f32::consts::TAU * p).cos()) / 2.0;
+    let tx = r.left + 88.0;
+    text(&moon_name(p), tf("sub"), rf(tx, r.top + 40.0, r.right - 12.0, r.top + 60.0), rgb(255, 255, 255, 1.0));
+    text(&cf!(tr("Iluminada: %d%%"), (illum * 100.0).round() as i32), tf("metric"), rf(tx, r.top + 60.0, r.right - 12.0, r.top + 78.0), w_(0.74));
+    let dias = (((0.5 - p).rem_euclid(1.0)) * 29.530588853).round() as i32;
+    let frase = if dias <= 0 { tr("A lua está cheia hoje.") } else { cf!(tr("Próxima lua cheia em %d dias."), dias) };
+    text(&frase, tf("desc"), rf(tx, r.top + 78.0, r.right - 12.0, r.top + 116.0), w_(0.8));
+}
+
+fn card_pressao(r: RectF, wy: &Wx) {
+    glass_card(r);
+    card_title(r, "gauge", &tr("PRESSÃO"));
+    let p = wy.pressure;
+    text(&format!("{} hPa", p.round() as i32), tf("bigval"), rf(r.left + 14.0, r.top + 24.0, r.right - 14.0, r.top + 56.0), rgb(255, 255, 255, 1.0));
+    let (lab, sub) = if p >= 1023.0 {
+        ("Pressão alta", "A pressão atmosférica está alta agora.")
+    } else if p <= 1009.0 {
+        ("Pressão baixa", "A pressão atmosférica está baixa agora.")
+    } else {
+        ("Pressão normal", "A pressão atmosférica está normal agora.")
+    };
+    text(&tr(lab), tf("sub"), rf(r.left + 14.0, r.top + 56.0, r.right - 14.0, r.top + 76.0), rgb(255, 255, 255, 1.0));
+    text(&tr(sub), tf("desc"), rf(r.left + 14.0, r.top + 78.0, r.right - 14.0, r.bottom - 8.0), w_(0.85));
+}
+
+fn card_visibilidade(r: RectF, wy: &Wx, now: f64) {
+    glass_card(r);
+    card_title(r, "eye", &tr("VISIBILIDADE"));
+    let vis_m = hour_now(wy, now).map(|h| h.vis).unwrap_or(0.0);
+    if vis_m <= 0.0 {
+        text("—", tf("bigval"), rf(r.left + 14.0, r.top + 24.0, r.right - 14.0, r.top + 56.0), w_(1.0));
+        return;
+    }
+    let km = vis_m / 1000.0;
+    let s = if km >= 10.0 { format!("{:.0} km", km) } else { format!("{:.1} km", km) };
+    text(&s, tf("bigval"), rf(r.left + 14.0, r.top + 24.0, r.right - 14.0, r.top + 56.0), rgb(255, 255, 255, 1.0));
+    let desc = if km >= 10.0 {
+        tr("Visibilidade perfeita.")
+    } else if km >= 5.0 {
+        tr("Boa visibilidade.")
+    } else {
+        tr("Visibilidade reduzida.")
+    };
+    text(&desc, tf("desc"), rf(r.left + 14.0, r.top + 62.0, r.right - 14.0, r.bottom - 8.0), w_(0.86));
+}
+
+// ---------------------------------------------------------------- mapa
+
+fn mapa_key(pl: &Place) -> String {
+    format!("{},{}", pl.lat, pl.lon)
+}
+
+fn iniciar_mapa(pl: &Place) {
+    let key = mapa_key(pl);
+    if a().mapa.as_ref().is_some_and(|m| m.key == key) {
+        return;
+    }
+    a().mapa = Some(Mapa { key: key.clone(), loading: true, ..Default::default() });
+    a().mapa_bmps.clear();
+    let la = pl.lat.parse::<f64>().unwrap_or(0.0);
+    let lo = pl.lon.parse::<f64>().unwrap_or(0.0);
+    let h = wnd().0 as usize;
+    std::thread::spawn(move || {
+        let z = 8u32;
+        let n = (1u32 << z) as f64;
+        let latr = la.to_radians();
+        let xf = (lo + 180.0) / 360.0 * n;
+        let yf = (1.0 - ((latr.tan() + 1.0 / latr.cos()).ln()) / std::f64::consts::PI) / 2.0 * n;
+        let (cx, cy) = (xf.floor() as i32, yf.floor() as i32);
+        let mut tiles = Vec::new();
+        for dy in -1..=1 {
+            for dx in -2..=2 {
+                let (tx, ty) = (cx + dx, cy + dy);
+                let path = format!("/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{ty}/{tx}");
+                if let Some(png) = rede::get("server.arcgisonline.com", &path, "WacOSWeather/1.0 (WacOS; weather map)", 256 * 1024) {
+                    if png.len() > 512 {
+                        tiles.push(MapaTile { tx, ty, png });
+                    }
+                }
+            }
+        }
+        let mut radar = Vec::new();
+        if let Some(j) = rede::get("api.rainviewer.com", "/public/weather-maps.json", "WacOSWeather/1.0", 512 * 1024) {
+            let txt = String::from_utf8_lossy(&j);
+            let host = rede::json_field(&txt, "host");
+            if let Some(rp) = txt.find("\"radar\":{") {
+                let sec = &txt[rp..];
+                let sec = match sec.find("\"satellite\"") {
+                    Some(e) => &sec[..e],
+                    None => sec,
+                };
+                if let Some(pp) = sec.rfind("\"path\":\"") {
+                    let rest = &sec[pp + 8..];
+                    if let Some(pe) = rest.find('"') {
+                        let path = &rest[..pe];
+                        let hostname = host.trim_start_matches("https://").trim_end_matches('/');
+                        let hostname = if hostname.is_empty() { "tilecache.rainviewer.com" } else { hostname };
+                        // o radar do RainViewer vai ate o zoom 7: cada tela cobre 2x2 telas do mapa (zoom 8)
+                        let rz = 7u32;
+                        let mut feitos: Vec<(i32, i32)> = Vec::new();
+                        for dy in -1..=1 {
+                            for dx in -2..=2 {
+                                let (rtx, rty) = ((cx + dx) >> 1, (cy + dy) >> 1);
+                                if feitos.contains(&(rtx, rty)) {
+                                    continue;
+                                }
+                                feitos.push((rtx, rty));
+                                let rp = format!("{path}/256/{rz}/{rtx}/{rty}/2/1_1.png");
+                                if let Some(png) = rede::get(hostname, &rp, "WacOSWeather/1.0", 256 * 1024) {
+                                    if png.len() > 512 && png.starts_with(&[0x89, b'P', b'N', b'G']) {
+                                        radar.push(MapaTile { tx: rtx, ty: rty, png });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let m = Mapa { key, cx, cy, fx: xf as f32, fy: yf as f32, tiles, radar, loading: false };
+        postar(h, WM_MAPA, 0, m);
+    });
+}
+
+unsafe fn mapa_decodificar() {
+    if !a().mapa_bmps.is_empty() {
+        return;
+    }
+    let Some(m) = a().mapa.as_ref() else { return };
+    if m.tiles.is_empty() {
+        return;
+    }
+    let target = rt().clone();
+    let mut v = Vec::new();
+    for t in &m.tiles {
+        if let Some(bmp) = load_bitmap_bytes(&target, &t.png) {
+            let radar = m.radar.iter().find(|r| r.tx == t.tx >> 1 && r.ty == t.ty >> 1).and_then(|r| load_bitmap_bytes(&target, &r.png));
+            v.push(BmpTile { tx: t.tx, ty: t.ty, bmp, radar });
+        }
+    }
+    a().mapa_bmps = v;
+}
+
+/// Desenha as telas do mapa (3x5 telas z=8, 1280x768 px) com a cidade em `city_at` dentro de `dest`.
+#[allow(clippy::too_many_arguments)]
+unsafe fn mapa_tiles(dest: RectF, cx: i32, cy: i32, fx: f32, fy: f32, bmps: &[BmpTile], scale: f32, city_at: Ponto) {
+    let px = (fx - (cx - 2) as f32) * 256.0;
+    let py = (fy - (cy - 1) as f32) * 256.0;
+    let src = rf(0.0, 0.0, 256.0, 256.0);
+    push_clip(dest);
+    for t in bmps {
+        let ox = (t.tx - (cx - 2)) as f32 * 256.0 - px;
+        let oy = (t.ty - (cy - 1)) as f32 * 256.0 - py;
+        let r = rf(city_at.x + ox * scale, city_at.y + oy * scale, city_at.x + (ox + 256.0) * scale, city_at.y + (oy + 256.0) * scale);
+        if r.right < dest.left || r.left > dest.right || r.bottom < dest.top || r.top > dest.bottom {
+            continue;
+        }
+        rt().DrawBitmap(&t.bmp, Some(&r), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, Some(&src));
+        if let Some(rad) = &t.radar {
+            // tela do radar (zoom 7) cobre 2x2 telas do mapa: usa o quarto certo
+            let sx = (t.tx & 1) as f32 * 128.0;
+            let sy = (t.ty & 1) as f32 * 128.0;
+            let rsrc = rf(sx, sy, sx + 128.0, sy + 128.0);
+            rt().DrawBitmap(rad, Some(&r), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, Some(&rsrc));
+        }
+    }
+    pop_clip();
+}
+
+unsafe fn mapa_pin(cx: f32, cy: f32, temp: &str, nome: &str, dark_text: bool) {
+    // sombra + pino
+    circle(pt(cx, cy + 1.6), 17.5, rgb(0, 0, 0, 0.25), true, 0.0);
+    let tri = [pt(cx - 6.5, cy + 13.0), pt(cx + 6.5, cy + 13.0), pt(cx, cy + 21.5)];
+    fill_poly(&tri, rgb(250, 250, 252, 1.0));
+    circle(pt(cx, cy), 17.0, rgb(250, 250, 252, 1.0), true, 0.0);
+    circle(pt(cx, cy), 17.0, rgb(0, 0, 0, 0.12), false, 0.8);
+    let tc = if dark_text { rgb(28, 28, 30, 1.0) } else { rgb(28, 28, 30, 1.0) };
+    text(temp, tf("pin"), rf(cx - 17.0, cy - 12.0, cx + 17.0, cy + 12.0), tc);
+    let tw = text_w(tf("maplbl"), nome) + 16.0;
+    let pr = rf(cx - tw / 2.0, cy + 24.0, cx + tw / 2.0, cy + 43.0);
+    fill(rf(pr.left, pr.top + 1.0, pr.right, pr.bottom + 1.0), rgb(0, 0, 0, 0.18), 9.5);
+    fill(pr, rgb(250, 250, 252, 0.95), 9.5);
+    text(nome, tf("maplbl"), pr, tc);
+}
+
+fn card_mapa(r: RectF, pl: &Place) {
+    glass_card(r);
+    card_title(r, "map", &tr("MAPA"));
+    let mr = rf(r.left + 10.0, r.top + 30.0, r.right - 10.0, r.bottom - 10.0);
+    let loaded = a().mapa.as_ref().is_some_and(|m| !m.tiles.is_empty());
+    unsafe {
+        if loaded {
+            mapa_decodificar();
+            let ok = push_rr_clip(mr, 12.0);
+            fill(mr, rgb(232, 236, 242, 1.0), 0.0);
+            let (mcx, mcy, mfx, mfy) = a().mapa.as_ref().map(|m| (m.cx, m.cy, m.fx, m.fy)).unwrap_or((0, 0, 0.0, 0.0));
+            let cxp = (mr.left + mr.right) / 2.0;
+            let cyp = (mr.top + mr.bottom) / 2.0 + 4.0;
+            {
+                let bmps = &a().mapa_bmps;
+                mapa_tiles(mr, mcx, mcy, mfx, mfy, bmps, 0.72, pt(cxp, cyp));
+            }
+            if ok {
+                rt().PopLayer();
+            }
+            stroke_rect(mr, rgb(0, 0, 0, 0.12), 12.0, 0.8);
+            mapa_pin(cxp, cyp, &graus(pl.wx.temp), &pl.name, true);
+            // atribuição
+            let at = "© Esri, HERE, Garmin";
+            let aw = text_w(tf("attr"), at);
+            let ar = rf(mr.right - aw - 16.0, mr.bottom - 18.0, mr.right - 4.0, mr.bottom - 2.0);
+            fill(ar, rgb(255, 255, 255, 0.72), 4.0);
+            text(at, tf("attr"), ar, rgb(40, 40, 44, 0.95));
+        } else {
+            grad_fill(mr, rgb(120, 150, 190, 0.55), rgb(80, 108, 150, 0.55), pt(mr.left, mr.top), pt(mr.right, mr.bottom), 12.0);
+            let msg = if a().mapa.as_ref().is_some_and(|m| m.loading) { tr("Carregando mapa…") } else { tr("Mapa indisponível.") };
+            text(&msg, tf("smallc"), rf(mr.left, mr.top, mr.right, mr.bottom), w_(0.9));
+        }
+    }
+    hit(8, 0, r);
+}
+
+#[allow(unused_unsafe)]
+fn mapa_overlay(sz: D2D_SIZE_F, pl: &Place) {
+    let ow = (sz.width - 180.0).clamp(520.0, 940.0);
+    let oh = (sz.height - 120.0).clamp(360.0, 600.0);
+    let r = rf((sz.width - ow) / 2.0, (sz.height - oh) / 2.0 + 4.0, (sz.width + ow) / 2.0, (sz.height + oh) / 2.0 + 4.0);
+    for i in (1..=8).rev() {
+        let k = i as f32;
+        fill(inflate(r, k * 0.9), rgb(0, 0, 0, if dark() { 0.12 } else { 0.05 }), 20.0 + k);
+    }
+    fill(r, rgb(232, 236, 242, 1.0), 20.0);
+    let loaded = a().mapa.as_ref().is_some_and(|m| !m.tiles.is_empty());
+    let (mcx, mcy, mfx, mfy) = a().mapa.as_ref().map(|m| (m.cx, m.cy, m.fx, m.fy)).unwrap_or((0, 0, 0.0, 0.0));
+    let ok = unsafe {
+        mapa_decodificar();
+        let ok = push_rr_clip(r, 20.0);
+        if loaded {
+            let scale = (ow / 1280.0).max(oh / 768.0);
+            // centro da região (640, 384) no centro do painel; a cidade fica no lugar certo do mapa
+            let px = (mfx - (mcx - 2) as f32) * 256.0;
+            let py = (mfy - (mcy - 1) as f32) * 256.0;
+            let cx = r.left + ow / 2.0;
+            let cy = r.top + oh / 2.0;
+            let city_at = pt(cx + (px - 640.0) * scale, cy + (py - 384.0) * scale);
+            {
+                let bmps = &a().mapa_bmps;
+                mapa_tiles(r, mcx, mcy, mfx, mfy, bmps, scale, city_at);
+            }
+        } else {
+            grad_fill(r, rgb(120, 150, 190, 0.6), rgb(80, 108, 150, 0.6), pt(r.left, r.top), pt(r.right, r.bottom), 20.0);
+            text(&tr("Carregando mapa…"), tf("sub"), rf(r.left, r.top, r.right, r.bottom), w_(0.9));
+        }
+        ok
+    };
+    // pino no lugar certo
+    unsafe {
+        let pin_at = if loaded {
+            let scale = (ow / 1280.0).max(oh / 768.0);
+            let px = (mfx - (mcx - 2) as f32) * 256.0;
+            let py = (mfy - (mcy - 1) as f32) * 256.0;
+            pt((r.left + ow / 2.0) + (px - 640.0) * scale, (r.top + oh / 2.0) + (py - 384.0) * scale)
+        } else {
+            pt((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0)
+        };
+        mapa_pin(pin_at.x, pin_at.y, &graus(pl.wx.temp), &pl.name, true);
+        // botão fechar (canto superior esquerdo, como no macOS 26)
+        let bc = pt(r.left + 16.0 + 15.0, r.top + 16.0 + 15.0);
+        circle(pt(bc.x, bc.y + 1.2), 16.0, rgb(0, 0, 0, 0.22), true, 0.0);
+        circle(bc, 15.0, rgb(250, 250, 252, 0.96), true, 0.0);
+        strokes(&[(pt(bc.x - 4.4, bc.y - 4.4), pt(bc.x + 4.4, bc.y + 4.4)), (pt(bc.x - 4.4, bc.y + 4.4), pt(bc.x + 4.4, bc.y - 4.4))], rgb(30, 30, 32, 1.0), 1.8);
+        a().g_overlay_close = Some(rf(bc.x - 18.0, bc.y - 18.0, bc.x + 18.0, bc.y + 18.0));
+        // legenda
+        let lg = rf(r.left + 16.0, r.bottom - 16.0 - 62.0, r.left + 16.0 + 156.0, r.bottom - 16.0);
+        fill(rf(lg.left, lg.top + 1.0, lg.right, lg.bottom + 1.5), rgb(0, 0, 0, 0.16), 12.0);
+        fill(lg, rgb(250, 250, 252, 0.94), 12.0);
+        hdr_icon("drop", lg.left + 17.0, lg.top + 18.0, rgb(40, 40, 46, 0.82));
+        text(&tr("Precipitação"), tf("legend"), rf(lg.left + 28.0, lg.top + 8.0, lg.right - 8.0, lg.top + 28.0), rgb(28, 28, 32, 1.0));
+        let bar = rf(lg.left + 14.0, lg.top + 32.0, lg.right - 14.0, lg.top + 40.0);
+        grad_bar(
+            bar,
+            4.0,
+            &[
+                (0.0, rgb(140, 204, 255, 0.95)),
+                (0.35, rgb(70, 130, 250, 0.95)),
+                (0.65, rgb(160, 100, 235, 0.95)),
+                (1.0, rgb(255, 120, 190, 0.95)),
+            ],
+        );
+        text(&tr("Fraco"), tf("tiny_l"), rf(lg.left + 14.0, lg.top + 42.0, lg.left + 70.0, lg.bottom - 2.0), rgb(40, 40, 44, 0.82));
+        text(&tr("Forte"), tf("tiny_r"), rf(lg.right - 70.0, lg.top + 42.0, lg.right - 14.0, lg.bottom - 2.0), rgb(40, 40, 44, 0.82));
+    }
+    if ok {
+        unsafe {
+            rt().PopLayer();
+        }
+    }
+    stroke_rect(rf(r.left + 0.25, r.top + 0.25, r.right - 0.25, r.bottom - 0.25), rgb(0, 0, 0, 0.22), 19.8, 1.0);
+    unsafe {
+        let at = "© Esri, HERE, Garmin · RainViewer";
+        let aw = text_w(tf("attr"), at);
+        let ar = rf(r.right - aw - 22.0, r.bottom - 22.0, r.right - 8.0, r.bottom - 6.0);
+        fill(ar, rgb(255, 255, 255, 0.78), 4.0);
+        text(at, tf("attr"), ar, rgb(40, 40, 44, 0.95));
+    }
+    a().g_overlay_rect = Some(r);
+}
+
+// ---------------------------------------------------------------- rolagem / pintura geral
+
+pub(super) fn on_wheel(h: HWND, l: LPARAM, w_: WPARAM) {
+    if bar() <= 0.0 || a().mapa_aberto {
+        return;
+    }
+    let delta = wheel_delta(w_);
+    let p = screen_to_client(h, l);
+    let (x, y) = (p.x as f32 / sc(), p.y as f32 / sc());
+    if let Some(hc) = a().g_hourly {
+        if in_rect(&hc, x, y) && a().g_hourly_max > 0.0 {
+            let passo = if key_down(VK_SHIFT.0) { 150.0 } else { delta / 120.0 * 110.0 };
+            a().h_scroll = (a().h_scroll - passo).clamp(0.0, a().g_hourly_max);
+            return;
+        }
+    }
+    let mx = (a().g_total - (size().height - CONTEUDO_Y)).max(0.0);
+    a().g_scroll = (a().g_scroll - delta / 120.0 * 64.0).clamp(0.0, mx);
+}
+
+#[allow(unused_unsafe)]
+pub(super) fn paint_golden() {
+    unsafe {
+        a().hits.clear();
+        a().g_hourly = None;
+        a().g_hourly_max = 0.0;
+        let sz = size();
+        let white1 = rgb(255, 255, 255, 1.0);
+        let escuro = dark();
+        clear(if escuro { rgb(30, 30, 30, 1.0) } else { rgb(255, 255, 255, 1.0) });
+        let side = a().side;
+        let sbg = if side { SB } else { 0.0 };
+        let sel = a().sel;
+        let have = sel >= 0 && (sel as usize) < a().places.len();
+        let pl = if have { a().places[sel as usize].clone() } else { Place::default() };
+        sky_fill(rf(sbg, 0.0, sz.width, sz.height), &pl.wx);
+
+        if side {
+            let text_c = if escuro { rgb(245, 245, 247, 1.0) } else { rgb(29, 29, 31, 1.0) };
+            let gray = if escuro { rgb(152, 152, 157, 1.0) } else { rgb(134, 134, 139, 1.0) };
+            let pr = side_backdrop(sbg, sz.height, escuro);
+            let th = side_tahoe();
+            let sy = if th { 8.0 } else { 0.0 };
+            let sx0 = if th { pr.left + 9.0 } else { 9.0 };
+            let sx1 = if th { pr.right - 8.0 } else { 262.0 };
+            let tb = rf(if th { pr.right - 44.0 } else { 226.0 }, 8.0 + sy, if th { pr.right - 8.0 } else { 262.0 }, 44.0 + sy);
+            glass_button_sobre_vidro(tb, escuro, false);
+            icon_sidebar(pt((tb.left + tb.right) / 2.0, (tb.top + tb.bottom) / 2.0), text_c);
+            bar_button(tb);
+            hit(3, 0, tb);
+            // busca e botão de adicionar à direita do campo (sem base de vidro no painel: só o glifo)
+            let add = rf(sx1 - 36.0, 63.0 + sy, sx1, 99.0 + sy);
+            let sr = rf(sx0, 63.0 + sy, add.left - 8.0, 97.0 + sy);
+            glass_field(sr, escuro);
+            icon_search(pt(sr.left + 18.0, sr.top + 17.0), gray, 0.9);
+            if app2d::s().field.h.0.is_null() {
+                text(&tr("Buscar"), tf("searchg"), rf(sr.left + 31.0, sr.top, sr.right - 8.0, sr.bottom), gray);
+            }
+            hit(2, 0, sr);
+            glass_button_sobre_vidro(add, escuro, false);
+            icon_plus(pt((add.left + add.right) / 2.0, (add.top + add.bottom) / 2.0), text_c, 7.0);
+            bar_button(add);
+            hit(2, 0, add);
+            let mut y = 108.0 + sy;
+            push_clip(rf(pr.left + 4.0, 104.0 + sy, pr.right - 4.0, sz.height));
+            if a().achados.is_empty() {
+                for i in 0..a().places.len() {
+                    sidebar_card(i, rf(sx0, y, sx1, y + 72.0), escuro, text_c, gray);
+                    y += 78.0;
+                }
+            } else {
+                lista(y, sx0, sx1, text_c, gray);
+            }
+            pop_clip();
+            if !a().status.is_empty() {
+                text(&a().status.clone(), tf("small"), rf(pr.left + 12.0, sz.height - 30.0 - sy, pr.right - 10.0, sz.height - 8.0 - sy), gray);
+            }
+        } else {
+            // botão da barra lateral sobre o céu (fora do painel, aí sim com o vidro do macOS 27)
+            let lx = comum::semaforo::faixa_esq() + 5.0;
+            let tb = rf(lx, 8.0, lx + 36.0, 44.0);
+            glass_button(tb, true, false);
+            icon_sidebar(pt(lx + 18.0, 26.0), white1);
+            bar_button(tb);
+            hit(3, 0, tb);
+        }
+
+        let x0c = sbg;
+        if !have {
+            a().g_overlay_rect = None;
+            a().g_overlay_close = None;
+            if a().mapa_aberto {
+                a().mapa_aberto = false;
+            }
+            return;
+        }
+        if !pl.wx.ok {
+            a().g_overlay_rect = None;
+            a().g_overlay_close = None;
+            let msg = if pl.loading { tr("Carregando…") } else { tr("Sem conexão com o serviço do tempo.") };
+            text(&msg, tf("condg"), rf(x0c, 0.0, sz.width, sz.height), white1);
+            return;
+        }
+
+        header(x0c, sz.width - sbg, &pl, sel);
+
+        let now = now_unix();
+        let wy = &pl.wx;
+        let oy = -a().g_scroll;
+        let area_l = sbg + 14.0;
+        let area_r = sz.width - 14.0;
+        let avail = (area_r - area_l).max(120.0);
+        let gw = avail.min(980.0);
+        let gx0 = (((sbg + sz.width) / 2.0) - gw / 2.0).max(area_l);
+
+        push_clip(rf(sbg, CONTEUDO_Y, sz.width, sz.height));
+        let hc = rf(gx0, CONTEUDO_Y + oy, gx0 + gw, CONTEUDO_Y + oy + 168.0);
+        hourly_card(hc, wy, now);
+
+        let gy = hc.bottom + 12.0;
+        let cols_n: usize = if gw >= 700.0 {
+            3
+        } else if gw >= 470.0 {
+            2
+        } else {
+            1
+        };
+        let gap = 12.0;
+        let colw = ((gw - gap * (cols_n as f32 - 1.0)) / cols_n as f32).max(120.0);
+        let mut heights = [0.0f32; 3];
+        let mut place = |h: f32| -> RectF {
+            let mut c = 0usize;
+            for k in 1..cols_n {
+                if heights[k] < heights[c] {
+                    c = k;
+                }
+            }
+            let x = gx0 + c as f32 * (colw + gap);
+            let r = rf(x, gy + heights[c], x + colw, gy + heights[c] + h);
+            heights[c] += h + gap;
+            r
+        };
+
+        // ordem de prioridade (o alocador escolhe sempre a coluna mais baixa)
+        let r = place(altura_diaria(wy));
+        card_diario(r, wy, now);
+        let r = place(148.0);
+        card_ar(r, wy);
+        let r = place(188.0);
+        card_precip(r, wy);
+        let r = place(182.0);
+        card_vento(r, wy);
+        let r = place(150.0);
+        card_uv(r, wy, now);
+        let r = place(206.0);
+        iniciar_mapa(&pl);
+        card_mapa(r, &pl);
+        let r = place(128.0);
+        card_sensacao(r, wy);
+        let r = place(152.0);
+        card_umidade(r, wy, now);
+        let r = place(186.0);
+        card_sol(r, wy, now);
+        let r = place(150.0);
+        card_lua(r, wy, now);
+        let r = place(132.0);
+        card_pressao(r, wy);
+        let r = place(124.0);
+        card_visibilidade(r, wy, now);
+        pop_clip();
+
+        // altura total do conteudo abaixo do cabecalho (independente da rolagem atual: gy ja inclui o -g_scroll)
+        let total = 180.0 + heights.iter().cloned().fold(0.0, f32::max) + 24.0;
+        a().g_total = total;
+        let mx = (total - (sz.height - CONTEUDO_Y)).max(0.0);
+        if a().g_scroll > mx {
+            a().g_scroll = mx;
+        }
+        if a().mapa_aberto {
+            mapa_overlay(sz, &pl);
+        } else {
+            a().g_overlay_rect = None;
+            a().g_overlay_close = None;
+        }
+    }
+}

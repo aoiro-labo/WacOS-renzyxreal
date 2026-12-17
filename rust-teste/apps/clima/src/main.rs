@@ -2,7 +2,6 @@
 //! Cidades em %APPDATA%\Shell\clima.txt; o "Meu Local" vem dos Ajustes (tempoCidade/Lat/Lon).
 #![windows_subsystem = "windows"]
 
-use std::f64::consts::PI;
 use std::time::Instant;
 
 use comum::app2d::{self, *};
@@ -17,20 +16,35 @@ use comum::windows::Win32::UI::WindowsAndMessaging::*;
 use comum::*;
 use comum::weather_sky::{self, Sky, SkyPhotos};
 
+mod tahoe_ui;
+
 const SB_W: f32 = 230.0;
 const WM_DATA: u32 = WM_APP + 5;
 const WM_LISTA: u32 = WM_APP + 6; // várias cidades com o mesmo nome (Vec<(String, Place)>)
 const WM_FIELDLOST: u32 = WM_APP + 77;
+const WM_MAPA: u32 = WM_APP + 7;
 const TIMER_FORECAST: usize = 1;
 const TIMER_SKY: usize = 2;
 
+#[allow(dead_code)]
 #[derive(Clone, Default)]
 struct HourW {
     t: f64,
     temp: f32,
     code: i32,
     day: bool,
+    prob: f32,
+    precip: f32,
+    wind: f32,
+    gust: f32,
+    dir: f32,
+    uv: f32,
+    vis: f32,
+    feels: f32,
+    hum: f32,
+    dew: f32,
 }
+#[allow(dead_code)]
 #[derive(Clone, Default)]
 struct DayW {
     t: f64,
@@ -39,7 +53,14 @@ struct DayW {
     code: i32,
     rise: f64,
     set: f64,
+    prob: f32,
+    precip: f32,
+    uv: f32,
+    wind_max: f32,
+    gust_max: f32,
+    dir: f32,
 }
+#[allow(dead_code)]
 #[derive(Clone, Default)]
 struct Wx {
     ok: bool,
@@ -47,11 +68,41 @@ struct Wx {
     feels: f32,
     hum: f32,
     wind: f32,
+    gust: f32,
+    dir: f32,
+    cloud: f32,
+    pressure: f32,
+    precip: f32,
+    aqi: f32,
+    aqi_ok: bool,
     code: i32,
     day: bool,
     off: i64,
     hours: Vec<HourW>,
     days: Vec<DayW>,
+}
+#[derive(Clone, Default)]
+struct MapaTile {
+    tx: i32,
+    ty: i32,
+    png: Vec<u8>,
+}
+#[derive(Clone, Default)]
+struct Mapa {
+    key: String,
+    cx: i32,
+    cy: i32,
+    fx: f32,
+    fy: f32,
+    tiles: Vec<MapaTile>,
+    radar: Vec<MapaTile>,
+    loading: bool,
+}
+struct BmpTile {
+    tx: i32,
+    ty: i32,
+    bmp: ID2D1Bitmap,
+    radar: Option<ID2D1Bitmap>,
 }
 #[derive(Clone, Default)]
 struct Place {
@@ -82,6 +133,15 @@ struct App {
     hits: Vec<Hit>,
     g_scroll: f32,
     g_total: f32,
+    h_scroll: f32,
+    g_hourly: Option<RectF>,
+    g_hourly_max: f32,
+    dia_aberto: Option<i32>,
+    mapa: Option<Mapa>,
+    mapa_bmps: Vec<BmpTile>,
+    mapa_aberto: bool,
+    g_overlay_rect: Option<RectF>,
+    g_overlay_close: Option<RectF>,
     reduce_motion: bool,
     sky_started: Option<Instant>,
     sky_photos: SkyPhotos,
@@ -142,20 +202,78 @@ fn parse(j: &str) -> Wx {
     if !off.is_nan() {
         w.off = off as i64;
     }
+    let n_ = |sec: &str, k: &str| -> f32 {
+        let v = number(sec, k);
+        if v.is_finite() { v as f32 } else { 0.0 }
+    };
     w.temp = number(&cur, "temperature_2m") as f32;
-    w.feels = number(&cur, "apparent_temperature") as f32;
-    w.hum = number(&cur, "relative_humidity_2m") as f32;
-    w.wind = number(&cur, "wind_speed_10m") as f32;
+    w.feels = n_(&cur, "apparent_temperature");
+    w.hum = n_(&cur, "relative_humidity_2m");
+    w.wind = n_(&cur, "wind_speed_10m");
+    w.gust = n_(&cur, "wind_gusts_10m");
+    w.dir = n_(&cur, "wind_direction_10m");
+    w.cloud = n_(&cur, "cloud_cover");
+    w.pressure = n_(&cur, "pressure_msl");
+    w.precip = n_(&cur, "precipitation");
     let code = number(&cur, "weather_code");
     w.code = if code.is_finite() { code as i32 } else { -1 };
     w.day = number(&cur, "is_day") > 0.5;
+    let g = |v: &Vec<f64>, i: usize| -> f32 { v.get(i).copied().filter(|x| x.is_finite()).unwrap_or(0.0) as f32 };
     let (t, tp, c, d) = (array(&hr, "time"), array(&hr, "temperature_2m"), array(&hr, "weather_code"), array(&hr, "is_day"));
+    let (hpr, hpc, hw, hg, hd, huv, hv, hf, hh, hdw) = (
+        array(&hr, "precipitation_probability"),
+        array(&hr, "precipitation"),
+        array(&hr, "wind_speed_10m"),
+        array(&hr, "wind_gusts_10m"),
+        array(&hr, "wind_direction_10m"),
+        array(&hr, "uv_index"),
+        array(&hr, "visibility"),
+        array(&hr, "apparent_temperature"),
+        array(&hr, "relative_humidity_2m"),
+        array(&hr, "dew_point_2m"),
+    );
     for i in 0..t.len().min(tp.len()).min(c.len()).min(d.len()) {
-        w.hours.push(HourW { t: t[i], temp: tp[i] as f32, code: c[i] as i32, day: d[i] > 0.5 });
+        w.hours.push(HourW {
+            t: t[i],
+            temp: tp[i] as f32,
+            code: c[i] as i32,
+            day: d[i] > 0.5,
+            prob: g(&hpr, i),
+            precip: g(&hpc, i),
+            wind: g(&hw, i),
+            gust: g(&hg, i),
+            dir: g(&hd, i),
+            uv: g(&huv, i),
+            vis: g(&hv, i),
+            feels: g(&hf, i),
+            hum: g(&hh, i),
+            dew: g(&hdw, i),
+        });
     }
     let (dt, mx, mn, dc, sr, ss) = (array(&dl, "time"), array(&dl, "temperature_2m_max"), array(&dl, "temperature_2m_min"), array(&dl, "weather_code"), array(&dl, "sunrise"), array(&dl, "sunset"));
+    let (dpr, dpc, duv, dwm, dgm, ddm) = (
+        array(&dl, "precipitation_probability_max"),
+        array(&dl, "precipitation_sum"),
+        array(&dl, "uv_index_max"),
+        array(&dl, "wind_speed_10m_max"),
+        array(&dl, "wind_gusts_10m_max"),
+        array(&dl, "wind_direction_10m_dominant"),
+    );
     for i in 0..dt.len().min(mx.len()).min(mn.len()).min(dc.len()) {
-        w.days.push(DayW { t: dt[i], hi: mx[i] as f32, lo: mn[i] as f32, code: dc[i] as i32, rise: *sr.get(i).unwrap_or(&0.0), set: *ss.get(i).unwrap_or(&0.0) });
+        w.days.push(DayW {
+            t: dt[i],
+            hi: mx[i] as f32,
+            lo: mn[i] as f32,
+            code: dc[i] as i32,
+            rise: *sr.get(i).unwrap_or(&0.0),
+            set: *ss.get(i).unwrap_or(&0.0),
+            prob: g(&dpr, i),
+            precip: g(&dpc, i),
+            uv: g(&duv, i),
+            wind_max: g(&dwm, i),
+            gust_max: g(&dgm, i),
+            dir: g(&ddm, i),
+        });
     }
     w.ok = !w.temp.is_nan() && !w.days.is_empty();
     w
@@ -171,10 +289,21 @@ fn fetch(i: usize) {
     let h = wnd().0 as usize;
     std::thread::spawn(move || {
         let path = format!(
-            "/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=10&timeformat=unixtime"
+            "/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m&hourly=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,cloud_cover,visibility,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,is_day,dew_point_2m&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant&timezone=auto&forecast_days=10&timeformat=unixtime"
         );
-        let body = rede::get("api.open-meteo.com", &path, "SequoiaClima/1.0", 512 * 1024).unwrap_or_default();
-        let w = parse(&String::from_utf8_lossy(&body));
+        let body = rede::get("api.open-meteo.com", &path, "SequoiaClima/1.0", 1024 * 1024).unwrap_or_default();
+        let mut w = parse(&String::from_utf8_lossy(&body));
+        if w.ok {
+            let ap = format!("/v1/air-quality?latitude={lat}&longitude={lon}&current=us_aqi,pm2_5&timezone=auto");
+            if let Some(b) = rede::get("air-quality-api.open-meteo.com", &ap, "SequoiaClima/1.0", 128 * 1024) {
+                let j = String::from_utf8_lossy(&b);
+                let v = number(&section(&j, "current"), "us_aqi");
+                if v.is_finite() {
+                    w.aqi = v as f32;
+                    w.aqi_ok = true;
+                }
+            }
+        }
         let p = Box::into_raw(Box::new(w));
         unsafe {
             if PostMessageW(HWND(h as *mut _), WM_DATA, WPARAM(i), LPARAM(p as isize)).is_err() {
@@ -561,13 +690,6 @@ fn sky_fill(r: RectF, w: &Wx) {
     let seconds = a().sky_started.map_or(0.0, |started| started.elapsed().as_secs_f32());
     a().sky_photos.draw(rt(), r, scene, w.day, seconds, w.wind);
 }
-fn glass_card(r: RectF) {
-    fill(r, rgb(255, 255, 255, 0.15), 18.0);
-    stroke_rect(rf(r.left + 0.25, r.top + 0.25, r.right - 0.25, r.bottom - 0.25), rgb(255, 255, 255, 0.20), 17.75, 0.5);
-}
-fn card_head(r: RectF, t: &str) {
-    text(t, tf("hdr"), rf(r.left + 14.0, r.top + 8.0, r.right - 10.0, r.top + 24.0), rgb(255, 255, 255, 0.62));
-}
 fn sensacao(w: &Wx) -> String {
     if w.feels < w.temp - 1.0 {
         tr("O vento deixa mais frio do que a temperatura real.")
@@ -616,225 +738,13 @@ fn city_card(i: usize, r: RectF, golden: bool, dark: bool, text_c: Cor, gray: Co
     hit(1, i as i32, r);
 }
 
-fn paint_golden() {
-    a().hits.clear();
-    let sz = size();
-    let white = rgb(255, 255, 255, 1.0);
-    let dim = rgb(255, 255, 255, 0.72);
-    let side = a().side;
-    let sbg = if side { 270.0 } else { 0.0 };
-    let sel = a().sel;
-    let have = sel >= 0 && (sel as usize) < a().places.len();
-    let pl = if have { a().places[sel as usize].clone() } else { Place::default() };
-    sky_fill(rf(sbg, 0.0, sz.width, sz.height), &pl.wx);
-    if !side {
-        // a faixa dos três botões (79 pt) só existe com eles à esquerda: com semaforos_direita=1 o botão volta à margem
-        let lx = comum::semaforo::faixa_esq() + 5.0;
-        let tb = rf(lx, 8.0, lx + 36.0, 44.0);
-        fill(tb, rgb(255, 255, 255, 0.16), 18.0);
-        icon_sidebar(pt(lx + 18.0, 26.0), white);
-        bar_button(tb);
-        hit(3, 0, tb);
-    } else {
-        let dark = dark();
-        let text_c = if dark { rgb(245, 245, 247, 1.0) } else { rgb(29, 29, 31, 1.0) };
-        let gray = if dark { rgb(152, 152, 157, 1.0) } else { rgb(134, 134, 139, 1.0) };
-        let pr = side_backdrop(sbg, sz.height, dark);
-        let th = side_tahoe();
-        let sy = if th { 8.0 } else { 0.0 };
-        let sx0 = if th { pr.left + 9.0 } else { 9.0 };
-        let sx1 = if th { pr.right - 8.0 } else { 262.0 };
-        let tb = rf(if th { pr.right - 44.0 } else { 226.0 }, 8.0 + sy, if th { pr.right - 8.0 } else { 262.0 }, 44.0 + sy);
-        glass_button(tb, dark, false);
-        icon_sidebar(pt((tb.left + tb.right) / 2.0, (tb.top + tb.bottom) / 2.0), text_c);
-        bar_button(tb);
-        hit(3, 0, tb);
-        let sr = rf(sx0, 63.0 + sy, sx1, 97.0 + sy);
-        glass_field(sr, dark);
-        icon_search(pt(sr.left + 18.0, sr.top + 17.0), gray, 0.9);
-        if app2d::s().field.h.0.is_null() {
-            text(&tr("Buscar"), tf("searchg"), rf(sr.left + 31.0, sr.top, sr.right - 10.0, sr.bottom), gray);
-        }
-        hit(2, 0, sr);
-        let mut y = 108.0 + sy;
-        push_clip(rf(pr.left + 4.0, 100.0 + sy, pr.right - 4.0, sz.height));
-        if a().achados.is_empty() {
-            for i in 0..a().places.len() {
-                city_card(i, rf(sx0, y, sx1, y + 70.0), true, dark, text_c, gray);
-                y += 76.0;
-            }
-        } else {
-            lista(y, sx0, sx1, text_c, gray);
-        }
-        pop_clip();
-        if !a().status.is_empty() {
-            text(&a().status.clone(), tf("small"), rf(pr.left + 12.0, sz.height - 30.0 - sy, pr.right - 10.0, sz.height - 8.0 - sy), gray);
-        }
-    }
-    let add_x = if side { 297.0 } else { comum::semaforo::faixa_esq() + 67.0 };
-    let add = rf(add_x - 18.0, 8.0, add_x + 18.0, 44.0);
-    fill(add, rgb(255, 255, 255, 0.16), 18.0);
-    icon_plus(pt(add_x, 26.0), white, 7.0);
-    hit(2, 0, add);
-    bar_button(add);
-    if !have {
-        return;
-    }
-    let x0c = sbg;
-    let cx = (sbg + sz.width) / 2.0;
-    if !pl.wx.ok {
-        text(&if pl.loading { tr("Carregando…") } else { tr("Sem conexão com o serviço do tempo.") }, tf("condg"), rf(x0c, 0.0, sz.width, sz.height), white);
-        return;
-    }
-    let w = &pl.wx;
-    push_clip(rf(x0c, 52.0, sz.width, sz.height));
-    let oy = -a().g_scroll;
-    text(&if sel == 0 { tr("Meu Local") } else { pl.name.clone() }, tf("cityg"), rf(x0c, oy + 94.0, sz.width, oy + 120.0), white);
-    text(&format!(" {}", graus(w.temp)), tf("tempg"), rf(x0c, oy + 118.0, sz.width, oy + 182.0), white);
-    text(&cond_text(w.code), tf("condg"), rf(x0c, oy + 177.0, sz.width, oy + 195.0), white);
-    if let Some(d0) = w.days.first() {
-        text(&cf!(tr("Máx.: %d°  Mín.: %d°"), tf_(d0.hi).round() as i32, tf_(d0.lo).round() as i32), tf("condg"), rf(x0c, oy + 194.0, sz.width, oy + 212.0), white);
-    }
-    let mut gw = 622.0;
-    let mut x0 = cx - gw / 2.0;
-    let y0 = oy + 266.0;
-    if x0 < x0c + 12.0 {
-        x0 = x0c + 12.0;
-        gw = sz.width - x0c - 24.0;
-    }
-    let sm = if (gw - 32.0 - 304.0) / 2.0 > 100.0 { 143.0 } else { (gw - 16.0) / 2.0 };
-    let wide_x = x0 + 2.0 * sm + 32.0;
-    let wide_w = x0 + gw - wide_x;
-    let c1 = rf(x0, y0, x0 + sm, y0 + 141.0);
-    let c2 = rf(x0 + sm + 16.0, y0, x0 + 2.0 * sm + 16.0, y0 + 141.0);
-    let c3 = rf(wide_x, y0, wide_x + wide_w, y0 + 141.0);
-    glass_card(c1);
-    card_head(c1, &tr("SENSAÇÃO"));
-    text(&graus(w.feels), tf("bigg"), rf(c1.left + 14.0, c1.top + 28.0, c1.right, c1.top + 62.0), white);
-    text_opt(&sensacao(w), tf("smallw"), rf(c1.left + 14.0, c1.top + 66.0, c1.right - 12.0, c1.bottom - 8.0), white, D2D1_DRAW_TEXT_OPTIONS_CLIP);
-    glass_card(c2);
-    card_head(c2, &tr("VENTO"));
-    {
-        let c = pt((c2.left + c2.right) / 2.0, c2.top + 82.0);
-        for k in 0..72 {
-            let an = k as f64 * PI / 36.0;
-            let r0 = if k % 18 == 0 { 36.0 } else { 40.0 };
-            let (s, co) = (an.sin() as f32, an.cos() as f32);
-            line(pt(c.x + s * r0, c.y - co * r0), pt(c.x + s * 44.0, c.y - co * 44.0), rgb(255, 255, 255, 0.35), 0.8);
-        }
-        for k in 0..4 {
-            let an = k as f64 * PI / 2.0;
-            let (s, co) = (an.sin() as f32 * 30.0, an.cos() as f32 * 30.0);
-            text(idioma::compass(k), tf("hdr"), rf(c.x + s - 8.0, c.y - co - 8.0, c.x + s + 8.0, c.y - co + 8.0), white);
-        }
-        text(&(w.wind.round() as i32).to_string(), tf("condtitle"), rf(c.x - 20.0, c.y - 12.0, c.x + 20.0, c.y + 6.0), white);
-        text("km/h", tf("hdr"), rf(c.x - 20.0, c.y + 3.0, c.x + 20.0, c.y + 15.0), white);
-    }
-    glass_card(c3);
-    text(&tr("Condições"), tf("condtitle"), rf(c3.left + 14.0, c3.top + 10.0, c3.right, c3.top + 28.0), white);
-    text(&if unidade_f() { tr("Temperatura (°C)").replace("°C", "°F") } else { tr("Temperatura (°C)") }, tf("hdr"), rf(c3.left + 14.0, c3.top + 26.0, c3.right, c3.top + 40.0), dim);
-    {
-        let now = now_unix();
-        let start = w.hours.iter().rposition(|h| h.t <= now).unwrap_or(0);
-        let n = 6.min(w.hours.len().saturating_sub(start));
-        let cw = (c3.right - c3.left - 16.0) / 6.0;
-        for k in 0..n {
-            let hh = &w.hours[start + k];
-            let x = c3.left + 8.0 + k as f32 * cw;
-            text(&if k == 0 { tr("Agora") } else { hour_of(hh.t, w.off) }, tf("hdrc"), rf(x, c3.top + 50.0, x + cw, c3.top + 66.0), white);
-            text(cond_emoji(hh.code, hh.day), tf("emojismall"), rf(x, c3.top + 70.0, x + cw, c3.top + 100.0), white);
-            text(&graus(hh.temp), tf("cardg"), rf(x, c3.top + 104.0, x + cw, c3.top + 126.0), white);
-        }
-    }
-    let y1 = y0 + 141.0 + 16.0;
-    let c4 = rf(x0, y1, x0 + 2.0 * sm + 16.0, y1 + 143.0);
-    glass_card(c4);
-    card_head(c4, &tr("UMIDADE"));
-    text(&format!("{}%", w.hum.round() as i32), tf("bigg"), rf(c4.left + 14.0, c4.top + 28.0, c4.right, c4.top + 62.0), white);
-    {
-        let bar = rf(c4.left + 14.0, c4.top + 86.0, c4.right - 14.0, c4.top + 91.0);
-        unsafe {
-            if let Some(lg) = linear(app2d::rt(), &[(0.0, rgb(255, 210, 120, 1.0)), (0.5, rgb(120, 220, 255, 1.0)), (1.0, rgb(40, 110, 255, 1.0))], pt(bar.left, 0.0), pt(bar.right, 0.0)) {
-                app2d::rt().FillRoundedRectangle(&rr(bar, 2.5, 2.5), &lg);
-            }
-        }
-        let px = bar.left + (bar.right - bar.left) * (w.hum / 100.0).clamp(0.0, 1.0);
-        circle(pt(px, (bar.top + bar.bottom) / 2.0), 4.5, white, true, 1.5);
-        let s = if w.hum >= 70.0 {
-            tr("O ar está úmido agora.")
-        } else if w.hum <= 35.0 {
-            tr("O ar está seco agora.")
-        } else {
-            tr("Umidade confortável agora.")
-        };
-        text(&s, tf("smallw"), rf(c4.left + 14.0, c4.top + 100.0, c4.right - 12.0, c4.bottom - 8.0), white);
-    }
-    let rows = w.days.len().min(10) as f32;
-    let c5 = rf(wide_x, y1, wide_x + wide_w, y1 + 30.0 + rows * 42.0 + 8.0);
-    glass_card(c5);
-    {
-        let lo = w.days.iter().map(|d| d.lo).fold(999.0f32, f32::min);
-        let hi = w.days.iter().map(|d| d.hi).fold(-999.0f32, f32::max);
-        for k in 0..rows as usize {
-            let d = &w.days[k];
-            let yy = c5.top + 8.0 + k as f32 * 42.0;
-            if k > 0 {
-                fill(rf(c5.left + 14.0, yy, c5.right - 14.0, yy + 0.5), rgb(255, 255, 255, 0.22), 0.0);
-            }
-            text(&if k == 0 { tr("Hoje") } else { weekday_short(wday_of(d.t + 12.0 * 3600.0, w.off)) }, tf("condtitle"), rf(c5.left + 14.0, yy, c5.left + 64.0, yy + 42.0), white);
-            text(cond_emoji(d.code, true), tf("emojismall"), rf(c5.left + 64.0, yy, c5.left + 100.0, yy + 42.0), white);
-            text(&graus(d.lo), tf("rowr"), rf(c5.left + 100.0, yy, c5.left + 138.0, yy + 42.0), dim);
-            let (bx0, bx1, by) = (c5.left + 146.0, c5.right - 52.0, yy + 21.0);
-            fill(rf(bx0, by - 2.5, bx1, by + 2.5), rgb(0, 0, 0, 0.16), 2.5);
-            let span = (hi - lo).max(1.0);
-            let a_ = bx0 + (d.lo - lo) / span * (bx1 - bx0);
-            let b_ = bx0 + (d.hi - lo) / span * (bx1 - bx0);
-            let e = (a_ + 6.0).max(b_);
-            grad_fill(rf(a_, by - 2.5, e, by + 2.5), rgb(255, 196, 64, 1.0), rgb(255, 120, 40, 1.0), pt(a_, 0.0), pt(e, 0.0), 2.5);
-            text(&graus(d.hi), tf("rowr"), rf(c5.right - 50.0, yy, c5.right - 14.0, yy + 42.0), white);
-        }
-    }
-    let y2 = y1 + 143.0 + 16.0;
-    if let Some(d0) = w.days.first() {
-        let c6 = rf(x0, y2, x0 + sm, y2 + 141.0);
-        let c7 = rf(x0 + sm + 16.0, y2, x0 + 2.0 * sm + 16.0, y2 + 141.0);
-        glass_card(c6);
-        card_head(c6, &tr("NASCER DO SOL"));
-        text(&hm_of(d0.rise, w.off), tf("bigg"), rf(c6.left + 14.0, c6.top + 28.0, c6.right, c6.top + 62.0), white);
-        glass_card(c7);
-        card_head(c7, &tr("PÔR DO SOL"));
-        text(&hm_of(d0.set, w.off), tf("bigg"), rf(c7.left + 14.0, c7.top + 28.0, c7.right, c7.top + 62.0), white);
-        for c in [c6, c7] {
-            unsafe {
-                if let Ok(g) = d2d().CreatePathGeometry() {
-                    if let Ok(s) = g.Open() {
-                        let (bx, bw, base) = (c.left + 12.0, c.right - c.left - 24.0, c.top + 112.0);
-                        s.BeginFigure(pt(bx, base + 6.0), D2D1_FIGURE_BEGIN_HOLLOW);
-                        for k in 1..=30 {
-                            let u = k as f32 / 30.0;
-                            s.AddLine(pt(bx + bw * u, base + 6.0 - (u as f64 * PI).sin() as f32 * 28.0));
-                        }
-                        s.EndFigure(D2D1_FIGURE_END_OPEN);
-                        let _ = s.Close();
-                        br().SetColor(&rgb(255, 255, 255, 0.45));
-                        app2d::rt().DrawGeometry(&g, br(), 2.0, None);
-                    }
-                }
-            }
-            fill(rf(c.left + 12.0, c.top + 112.0, c.right - 12.0, c.top + 112.6), rgb(255, 255, 255, 0.5), 0.0);
-        }
-    }
-    a().g_total = c5.bottom.max(y2 + 141.0) + a().g_scroll + 20.0;
-    pop_clip();
-}
-
 fn paint() {
     if !begin_paint() {
         return;
     }
     sync_sky_timer();
     if bar() > 0.0 {
-        paint_golden();
+        tahoe_ui::paint_golden();
         end_paint();
         return;
     }
@@ -973,9 +883,18 @@ fn renomear(i: usize) {
     }
     a().side = true;
     let g = bar() > 0.0;
-    // as mesmas posições dos cartões em paint_golden() e paint()
-    let (y, x0, x1) = if g { (108.0 + 76.0 * i as f32, 21.0, 202.0) } else { (48.0 + 78.0 * i as f32, 20.0, SB_W - 68.0) };
-    field_open(rf(x0, y + 8.0, x1, y + 30.0), &a().places[i].name.clone(), 13.0, true, move |t, key| {
+    // as mesmas posições dos cartões em tahoe_ui::sidebar_card e paint()
+    let (y, x0, x1) = if g {
+        let th = side_tahoe();
+        let sy = if th { 8.0 } else { 0.0 };
+        let pr = side_panel_rect(270.0, size().height);
+        let sx0 = if th { pr.left + 9.0 } else { 9.0 };
+        let sx1 = if th { pr.right - 8.0 } else { 262.0 };
+        (108.0 + sy + 78.0 * i as f32, sx0 + 10.0, sx1 - 86.0)
+    } else {
+        (48.0 + 78.0 * i as f32, 20.0, SB_W - 68.0)
+    };
+    field_open(rf(x0, y + 5.0, x1, y + 29.0), &a().places[i].name.clone(), 13.0, true, move |t, key| {
         let nome: String = t.trim().chars().take(60).collect();
         if key == VK_RETURN.0 as i32 && !nome.is_empty() {
             if let Some(p) = a().places.get_mut(i) {
@@ -989,7 +908,17 @@ fn renomear(i: usize) {
 
 fn open_search() {
     let g = bar() > 0.0;
-    let fr = if g { rf(40.0, 71.0, 252.0, 89.0) } else { rf(12.0, 12.0, SB_W - 46.0, 36.0) };
+    // o campo de edição fica dentro do campo de busca desenhado em tahoe_ui::paint_golden (à esquerda do "+")
+    let fr = if g {
+        let th = side_tahoe();
+        let sy = if th { 8.0 } else { 0.0 };
+        let pr = side_panel_rect(270.0, size().height);
+        let sx0 = if th { pr.left + 9.0 } else { 9.0 };
+        let sx1 = if th { pr.right - 8.0 } else { 262.0 };
+        rf(sx0 + 28.0, 63.0 + sy, sx1 - 36.0 - 16.0, 97.0 + sy)
+    } else {
+        rf(12.0, 12.0, SB_W - 46.0, 36.0)
+    };
     field_open(fr, "", if g { 14.0 } else { 13.0 }, false, |t, key| {
         if key == VK_RETURN.0 as i32 {
             search(t);
@@ -1038,6 +967,15 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 if !fh.0.is_null() && GetFocus() != fh {
                     field_close();
                 }
+                return LRESULT(0);
+            }
+            WM_MAPA => {
+                let m = *Box::from_raw(l.0 as *mut Mapa);
+                if a().mapa.as_ref().is_some_and(|x| x.key == m.key) {
+                    a().mapa = Some(m);
+                    a().mapa_bmps.clear();
+                }
+                invalidate();
                 return LRESULT(0);
             }
             WM_DATA => {
@@ -1104,8 +1042,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             }
             WM_MOUSEWHEEL => {
                 if bar() > 0.0 {
-                    let mx = (a().g_total - size().height).max(0.0);
-                    a().g_scroll = (a().g_scroll - wheel_delta(w_) / 120.0 * 60.0).clamp(0.0, mx);
+                    tahoe_ui::on_wheel(h, l, w_);
                     invalidate();
                 }
                 return LRESULT(0);
@@ -1116,6 +1053,17 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 let s_ = sc();
                 let (x, y) = (get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_);
+                if a().mapa_aberto {
+                    if m == WM_LBUTTONDOWN {
+                        let fechar = a().g_overlay_close.as_ref().is_some_and(|r| in_rect(r, x, y));
+                        let fora = a().g_overlay_rect.as_ref().is_none_or(|r| !in_rect(r, x, y));
+                        if fechar || fora {
+                            a().mapa_aberto = false;
+                            invalidate();
+                        }
+                    }
+                    return LRESULT(0);
+                }
                 // linha da lista escolhe; qualquer outro clique fecha a lista
                 let linha = a().hits.iter().find(|ht| ht.kind == 4 && in_rect(&ht.r, x, y)).map(|ht| ht.arg);
                 if let Some(i) = linha {
@@ -1172,8 +1120,23 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                                 }
                             } else {
                                 a().sel = ht.arg;
+                                a().dia_aberto = None;
+                                a().h_scroll = 0.0;
+                                a().g_scroll = 0.0;
                             }
                             invalidate();
+                        }
+                        5 => {
+                            if m == WM_LBUTTONDOWN {
+                                a().dia_aberto = if a().dia_aberto == Some(ht.arg) { None } else { Some(ht.arg) };
+                                invalidate();
+                            }
+                        }
+                        8 => {
+                            if m == WM_LBUTTONDOWN {
+                                a().mapa_aberto = true;
+                                invalidate();
+                            }
                         }
                         _ => {}
                     }
@@ -1182,6 +1145,11 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return LRESULT(0);
             }
             WM_KEYDOWN => {
+                if w_.0 == VK_ESCAPE.0 as usize && a().mapa_aberto {
+                    a().mapa_aberto = false;
+                    invalidate();
+                    return LRESULT(0);
+                }
                 let ctrl = key_down(VK_CONTROL.0);
                 if ctrl && w_.0 == 'W' as usize {
                     let _ = DestroyWindow(h);
@@ -1281,11 +1249,43 @@ fn main() {
         ("searchg", f(14.0, DWRITE_FONT_WEIGHT_NORMAL, L, false, None)),
         ("condtitle", f(14.0, sb_, L, false, None)),
         ("cardg", f(14.0, sb_, C, false, None)),
+        ("labelg", f(11.0, sb_, C, false, None)),
+        ("hdrg", f(11.0, sb_, L, false, None)),
+        ("summary", f(12.5, me, L, false, None)),
+        ("hourt", f(12.5, sb_, C, false, None)),
+        ("hourv", f(15.0, sb_, C, false, None)),
+        ("hourp", f(11.0, sb_, C, false, None)),
+        ("bigval", f(23.0, me, L, false, Some(&disp))),
+        ("bigvalr", f(23.0, me, T, false, Some(&disp))),
+        ("sub", f(13.0, sb_, L, false, None)),
+        ("desc", {
+            let d = f(12.0, me, L, true, None);
+            unsafe {
+                let _ = d.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+            }
+            d
+        }),
+        ("dayname", f(15.0, sb_, L, false, None)),
+        ("metric", f(11.5, me, L, false, None)),
+        ("metricr", f(11.5, me, T, false, None)),
+        ("metric_sb", f(12.5, sb_, L, false, None)),
+        ("metric_sb_l", f(13.0, sb_, L, false, None)),
+        ("smallr", f(11.5, me, T, false, None)),
+        ("tiny", f(10.5, sb_, C, false, None)),
+        ("tiny_l", f(10.5, me, L, false, None)),
+        ("tiny_r", f(10.5, me, T, false, None)),
+        ("legend", f(12.0, sb_, L, false, None)),
+        ("pin", f(13.0, sb_, C, false, Some(&disp))),
+        ("maplbl", f(12.0, sb_, C, false, None)),
+        ("attr", f(9.5, me, T, false, None)),
+        ("sidesub", f(11.5, me, L, false, None)),
+        ("sidetemp2", f(28.0, DWRITE_FONT_WEIGHT_LIGHT, T, false, Some(&disp))),
     ] {
         t.insert(k, v);
     }
     set_bar_wanted(52.0);
     set_bar_sempre(); // o Clima do macOS 15 também tem a barra unificada, com a busca na lateral
+    pedir_vidro_lateral();
     let aq = !semaforo::leopard();
     let Some(h) = create_main("ClimaJanela", &tr("Clima"), proc_, if aq { 1070 } else { 1080 }, if aq { 768 } else { 760 }) else { std::process::exit(1) };
     for i in 0..a().places.len() {
