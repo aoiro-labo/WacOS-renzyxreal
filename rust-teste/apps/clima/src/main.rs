@@ -333,32 +333,46 @@ fn fetch(i: usize) {
     let (lat, lon) = (a().places[i].lat.clone(), a().places[i].lon.clone());
     let h = wnd().0 as usize;
     std::thread::spawn(move || {
+        // qualidade do ar em paralelo com a previsao (antes era sequencial e dobrava a espera)
+        let (aq_lat, aq_lon) = (lat.clone(), lon.clone());
+        let aq = std::thread::spawn(move || -> Option<(f64, f64)> {
+            let ap = format!("/v1/air-quality?latitude={aq_lat}&longitude={aq_lon}&current=us_aqi,pm2_5&timezone=auto");
+            let b = rede::get("air-quality-api.open-meteo.com", &ap, "SequoiaClima/1.0", 128 * 1024)?;
+            let j = String::from_utf8_lossy(&b);
+            let ac = section(&j, "current");
+            Some((number(&ac, "us_aqi"), number(&ac, "pm2_5")))
+        });
         let path = format!(
-            "/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m&hourly=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,cloud_cover,visibility,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,is_day,dew_point_2m,pressure_msl&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant&minutely_15=precipitation,precipitation_probability&timezone=auto&forecast_days=10&timeformat=unixtime"
+            "/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m&hourly=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,cloud_cover,visibility,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,is_day,dew_point_2m,pressure_msl&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant&minutely_15=precipitation,precipitation_probability&past_hours=24&forecast_minutely_15=240&timezone=auto&forecast_days=10&timeformat=unixtime"
         );
         let body = rede::get("api.open-meteo.com", &path, "SequoiaClima/1.0", 1024 * 1024).unwrap_or_default();
         let mut w = parse(&String::from_utf8_lossy(&body));
+        let postar_wx = |wx: Wx| {
+            let p = Box::into_raw(Box::new((tok, wx)));
+            unsafe {
+                if PostMessageW(HWND(h as *mut _), WM_DATA, WPARAM(i), LPARAM(p as isize)).is_err() {
+                    drop(Box::from_raw(p));
+                }
+            }
+        };
         if w.ok {
-            let ap = format!("/v1/air-quality?latitude={lat}&longitude={lon}&current=us_aqi,pm2_5&timezone=auto");
-            if let Some(b) = rede::get("air-quality-api.open-meteo.com", &ap, "SequoiaClima/1.0", 128 * 1024) {
-                let j = String::from_utf8_lossy(&b);
-                let ac = section(&j, "current");
-                let v = number(&ac, "us_aqi");
+            // conteudo aparece assim que a previsao chega; o AQ completa no segundo envio
+            postar_wx(w.clone());
+            if let Ok(Some((v, pm))) = aq.join() {
                 if v.is_finite() {
                     w.aqi = v as f32;
                     w.aqi_ok = true;
                 }
-                let pm = number(&ac, "pm2_5");
                 if pm.is_finite() {
                     w.pm25 = pm as f32;
                 }
+                if w.aqi_ok || w.pm25 > 0.0 {
+                    postar_wx(w);
+                }
             }
-        }
-        let p = Box::into_raw(Box::new((tok, w)));
-        unsafe {
-            if PostMessageW(HWND(h as *mut _), WM_DATA, WPARAM(i), LPARAM(p as isize)).is_err() {
-                drop(Box::from_raw(p));
-            }
+        } else {
+            let _ = aq.join();
+            postar_wx(w);
         }
     });
 }
@@ -537,11 +551,12 @@ fn parse_manual_coords(q: &str) -> Option<(String, String, String)> {
     }
     None
 }
+static BUSCA_ATUAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 fn agendar_busca() {
     unsafe {
         let h = wnd();
         let _ = KillTimer(h, TIMER_BUSCA);
-        let _ = SetTimer(h, TIMER_BUSCA, 320, None);
+        let _ = SetTimer(h, TIMER_BUSCA, 180, None);
     }
 }
 /// busca lugares; ao_vivo=true e a busca enquanto digita (debounce) e sempre devolve a lista (mesmo 1 resultado)
@@ -580,16 +595,64 @@ fn buscar_agora(h: HWND, q: String, ao_vivo: bool) {
         a().status = tr("Procurando…");
         invalidate();
     }
-    std::thread::spawn(move || {
-        let mut v = busca_lugares(&q);
-        if custom && (ao_vivo || !v.is_empty()) {
-            postar(hh, WM_LISTA, 0, (seq, v));
-        } else if v.len() > 1 {
-            postar(hh, WM_LISTA, 0, (seq, v));
-        } else {
-            postar(hh, WM_DATA, usize::MAX, v.pop().map(|x| x.1).unwrap_or_default());
-        }
-    });
+    if ao_vivo && custom {
+        // busca ao vivo em streaming: cada fonte (Nominatim, Photon, Open-Meteo) roda em paralelo e
+        // assim que uma responde o resultado ja aparece na tela; as outras completam a lista depois
+        BUSCA_ATUAL.store(seq, std::sync::atomic::Ordering::Relaxed);
+        std::thread::spawn(move || {
+            let (tx, rx) = std::sync::mpsc::channel::<Vec<Cand>>();
+            for id in 0..3u8 {
+                let tx = tx.clone();
+                let qq = q.clone();
+                std::thread::spawn(move || {
+                    let ativo = || BUSCA_ATUAL.load(std::sync::atomic::Ordering::Relaxed) == seq;
+                    let res = if !ativo() {
+                        Vec::new()
+                    } else if id == 0 {
+                        cands_nominatim(&qq, seq)
+                    } else if id == 1 {
+                        cands_photon(&qq)
+                    } else {
+                        cands_openmeteo(&qq)
+                    };
+                    let _ = tx.send(res);
+                });
+            }
+            drop(tx);
+            let mut abertos = 3usize;
+            let mut c: Vec<Cand> = Vec::new();
+            let mut ultimo: Vec<(String, Place)> = Vec::new();
+            while abertos > 0 {
+                let Ok(res) = rx.recv() else { break };
+                abertos -= 1;
+                c.extend(res);
+                let lista = ordenar_cands(c.clone());
+                let igual = lista.len() == ultimo.len()
+                    && lista.iter().zip(ultimo.iter()).all(|(a, b)| a.0 == b.0 && a.1.name == b.1.name && a.1.lat == b.1.lat && a.1.lon == b.1.lon);
+                if !igual {
+                    if !lista.is_empty() {
+                        postar(hh, WM_LISTA, 0, (seq, q.clone(), lista.clone()));
+                    }
+                    ultimo = lista;
+                }
+            }
+            if ultimo.is_empty() {
+                postar(hh, WM_LISTA, 0, (seq, q, Vec::<(String, Place)>::new()));
+            }
+        });
+    } else {
+        BUSCA_ATUAL.store(seq, std::sync::atomic::Ordering::Relaxed);
+        std::thread::spawn(move || {
+            let mut v = busca_lugares(&q);
+            if custom && !v.is_empty() {
+                postar(hh, WM_LISTA, 0, (seq, q, v));
+            } else if v.len() > 1 {
+                postar(hh, WM_LISTA, 0, (seq, q, v));
+            } else {
+                postar(hh, WM_DATA, usize::MAX, v.pop().map(|x| x.1).unwrap_or_default());
+            }
+        });
+    }
 }
 fn search(q: String) {
     buscar_agora(wnd(), q, false);
@@ -757,37 +820,55 @@ fn parse_nominatim(j: &str, out: &mut Vec<Cand>) {
 }
 
 /// busca de lugares: Open-Meteo (cidades, population) + Photon + Nominatim (OSM, japones)
-fn busca_lugares(q: &str) -> Vec<(String, Place)> {
-    let mut c: Vec<Cand> = Vec::new();
+fn cands_openmeteo(q: &str) -> Vec<Cand> {
+    let mut c = Vec::new();
     let path = format!("/v1/search?count=10&language={}&name={}", idioma::code(), rede::url_encode(q));
-    if let Some(b) = rede::get("geocoding-api.open-meteo.com", &path, "SequoiaClima/1.0", 512 * 1024) {
+    if let Some(b) = rede::get("geocoding-api.open-meteo.com", &path, "SequoiaClima/1.0", 256 * 1024) {
         for (onde, pl) in achados(&String::from_utf8_lossy(&b)) {
             if let (Ok(la), Ok(lo)) = (pl.lat.parse::<f64>(), pl.lon.parse::<f64>()) {
                 c.push(Cand { name: pl.name, onde, lat: la, lon: lo, rank: 17 });
             }
         }
     }
+    c
+}
+
+fn cands_photon(q: &str) -> Vec<Cand> {
+    let mut c = Vec::new();
     let ppath = format!("/api/?q={}&limit=15", rede::url_encode(q));
-    if let Some(b) = rede::get("photon.komoot.io", &ppath, "WacOSWeather/1.0", 512 * 1024) {
+    if let Some(b) = rede::get("photon.komoot.io", &ppath, "WacOSWeather/1.0", 256 * 1024) {
         parse_photon(&String::from_utf8_lossy(&b), &mut c);
     }
-    // politica de uso do Nominatim: no maximo 1 requisicao por segundo (a busca ao vivo pode disparar varias)
-    {
-        static ULTIMO_NOMINATIM: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
-        if let Ok(mut u) = ULTIMO_NOMINATIM.lock() {
-            if let Some(t) = *u {
-                let d = t.elapsed();
-                if d < std::time::Duration::from_millis(1100) {
-                    std::thread::sleep(std::time::Duration::from_millis(1100) - d);
-                }
-            }
-            *u = Some(std::time::Instant::now());
-        }
+    c
+}
+
+fn cands_nominatim(q: &str, seq: u64) -> Vec<Cand> {
+    // politica de uso do Nominatim: no maximo 1 requisicao por segundo. Reserva a vez sem dormir com o lock.
+    static ULTIMO_NOMINATIM: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    let espera = {
+        let mut u = ULTIMO_NOMINATIM.lock().unwrap_or_else(|e| e.into_inner());
+        let agora = std::time::Instant::now();
+        let w = u
+            .map(|t| std::time::Duration::from_millis(1100).saturating_sub(agora.saturating_duration_since(t)))
+            .unwrap_or_default();
+        *u = Some(agora + w);
+        w
+    };
+    if !espera.is_zero() {
+        std::thread::sleep(espera);
     }
+    if BUSCA_ATUAL.load(std::sync::atomic::Ordering::Relaxed) != seq {
+        return Vec::new();
+    }
+    let mut c = Vec::new();
     let npath = format!("/search?format=jsonv2&addressdetails=1&accept-language={}&limit=10&q={}", idioma::code(), rede::url_encode(q));
     if let Some(b) = rede::get("nominatim.openstreetmap.org", &npath, "WacOSWeather/1.0 (WacOS weather app)", 512 * 1024) {
         parse_nominatim(&String::from_utf8_lossy(&b), &mut c);
     }
+    c
+}
+
+fn ordenar_cands(mut c: Vec<Cand>) -> Vec<(String, Place)> {
     c.sort_by_key(|x| x.rank);
     let mut kept: Vec<Cand> = Vec::new();
     for x in c {
@@ -808,6 +889,14 @@ fn busca_lugares(q: &str) -> Vec<(String, Place)> {
         .map(|x| (x.onde, Place { name: x.name, lat: format!("{:.4}", x.lat), lon: format!("{:.4}", x.lon), ..Default::default() }))
         .collect()
 }
+
+fn busca_lugares(q: &str) -> Vec<(String, Place)> {
+    let mut c = cands_photon(q);
+    c.extend(cands_openmeteo(q));
+    c.extend(cands_nominatim(q, u64::MAX));
+    ordenar_cands(c)
+}
+
 /// entrega `v` à janela numa caixa; quem recebe a mensagem é o dono
 fn postar<T>(h: usize, m: u32, w: usize, v: T) {
     let ptr = Box::into_raw(Box::new(v));
@@ -1147,6 +1236,9 @@ fn city_card(i: usize, r: RectF, golden: bool, dark: bool, text_c: Cor, gray: Co
 }
 
 fn paint() {
+    if a().tf.is_empty() {
+        return;
+    }
     if !begin_paint() {
         return;
     }
@@ -1522,11 +1614,15 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return LRESULT(0);
             }
             WM_LISTA => {
-                let (seq, v) = *Box::from_raw(l.0 as *mut (u64, Vec<(String, Place)>));
+                let (seq, consulta, v) = *Box::from_raw(l.0 as *mut (u64, String, Vec<(String, Place)>));
                 if seq != a().busca_seq {
                     return LRESULT(0);
                 }
                 if a().previa.is_some() {
+                    // atualizacao tardia da mesma consulta (ex.: Nominatim depois do parcial): nao mexe na previa
+                    if consulta == a().search.string().trim() {
+                        return LRESULT(0);
+                    }
                     cancelar_previa();
                 }
                 let vazio = v.is_empty();
@@ -2068,6 +2164,20 @@ fn main() {
         ..Default::default()
     });
     load();
+    // cria a janela e dispara a busca do tempo antes de montar os formatos de texto: o DirectWrite leva alguns
+    // segundos para carregar as milhares de fontes do sistema, e a rede corre em paralelo com isso
+    set_bar_wanted(52.0);
+    set_bar_sempre();
+    // o Clima do macOS 15 também tem a barra unificada, com a busca na lateral
+    pedir_vidro_lateral();
+    let aq = !semaforo::leopard();
+    let Some(h) = create_main("ClimaJanela", &tr("Clima"), proc_, if aq { 1070 } else { 1080 }, if aq { 768 } else { 760 }) else { std::process::exit(1) };
+    for i in 0..a().places.len() {
+        fetch(i);
+    }
+    unsafe {
+        SetTimer(h, TIMER_FORECAST, 10 * 60 * 1000, None);
+    }
     let disp = if has_font("SF Pro Display") { "SF Pro Display".to_string() } else { family() };
     let ic = icon_family();
     use DWRITE_TEXT_ALIGNMENT_CENTER as C;
@@ -2147,17 +2257,6 @@ fn main() {
         ("sidetemp2", f(28.0, DWRITE_FONT_WEIGHT_LIGHT, T, false, Some(&disp))),
     ] {
         t.insert(k, v);
-    }
-    set_bar_wanted(52.0);
-    set_bar_sempre(); // o Clima do macOS 15 também tem a barra unificada, com a busca na lateral
-    pedir_vidro_lateral();
-    let aq = !semaforo::leopard();
-    let Some(h) = create_main("ClimaJanela", &tr("Clima"), proc_, if aq { 1070 } else { 1080 }, if aq { 768 } else { 760 }) else { std::process::exit(1) };
-    for i in 0..a().places.len() {
-        fetch(i);
-    }
-    unsafe {
-        SetTimer(h, TIMER_FORECAST, 10 * 60 * 1000, None);
     }
     show(h, SW_SHOWNORMAL);
     if a().meu_local {

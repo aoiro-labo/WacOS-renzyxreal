@@ -138,17 +138,55 @@ pub fn family() -> String {
 }
 
 pub fn has_font(nome: &str) -> bool {
-    unsafe {
-        let mut c: Option<IDWriteFontCollection> = None;
-        if dw().GetSystemFontCollection(&mut c, false).is_err() {
-            return false;
+    // GetSystemFontCollection do DWrite pode levar segundos em PC com milhares de fontes (era o maior custo
+    // da abertura dos apps). O registro do Windows lista os nomes em poucos ms; guardamos a lista uma vez.
+    static FONTES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let lista = FONTES.get_or_init(|| {
+        let mut v: Vec<String> = Vec::new();
+        for (raiz, sub) in [
+            (HKEY_LOCAL_MACHINE, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts"),
+            (HKEY_CURRENT_USER, "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts"),
+        ] {
+            unsafe {
+                let mut k = HKEY::default();
+                let sk = wz(sub);
+                if RegOpenKeyExW(raiz, pc(&sk), 0, KEY_READ, &mut k) == ERROR_SUCCESS {
+                    let mut i = 0u32;
+                    loop {
+                        let mut buf = [0u16; 512];
+                        let mut tam = buf.len() as u32;
+                        let r = RegEnumValueW(k, i, PWSTR(buf.as_mut_ptr()), &mut tam, None, None, None, None);
+                        if r != ERROR_SUCCESS {
+                            break;
+                        }
+                        v.push(from_w(&buf[..tam as usize]).to_lowercase());
+                        i += 1;
+                    }
+                    let _ = RegCloseKey(k);
+                }
+            }
         }
-        let Some(c) = c else { return false };
-        let (mut i, mut ex) = (0u32, BOOL(0));
-        let n = wz(nome);
-        let _ = c.FindFamilyName(pc(&n), &mut i, &mut ex);
-        ex.as_bool()
+        v
+    });
+    if lista.is_empty() {
+        // fallback raro (registro indisponivel)
+        unsafe {
+            let mut c: Option<IDWriteFontCollection> = None;
+            if dw().GetSystemFontCollection(&mut c, false).is_err() {
+                return false;
+            }
+            let Some(c) = c else { return false };
+            let (mut i, mut ex) = (0u32, BOOL(0));
+            let n = wz(nome);
+            let _ = c.FindFamilyName(pc(&n), &mut i, &mut ex);
+            return ex.as_bool();
+        }
     }
+    let alvo = nome.to_lowercase();
+    lista.iter().any(|n| match n.strip_prefix(&alvo) {
+        Some(resto) => resto.is_empty() || resto.starts_with(' ') || resto.starts_with('('),
+        None => false,
+    })
 }
 
 pub fn init() -> bool {
