@@ -550,8 +550,11 @@ unsafe fn render_gfx(dc: &ID2D1DeviceContext) {
         b.SetColor(&if dark { col(0.0, 0.0, 0.0, 0.6) } else { col(0.55, 0.58, 0.62, 1.0) });
         rt.DrawLine(pt(sw + 0.5, s().lay.toolbar_h), pt(sw + 0.5, h), &b, 1.0, None);
     } else if golden() {
-    } else if tahoe {
+    } else if tahoe && s().win_active {
         comum::tahoe::panel(&rt, &b, side_panel_rect(), side_panel_r(), dark);
+    } else if tahoe {
+        b.SetColor(&if dark { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.07) });
+        rt.DrawRoundedRectangle(&rr(inflate(side_panel_rect(), -0.5), side_panel_r() - 0.5, side_panel_r() - 0.5), &b, 0.5, None);
     } else {
         b.SetColor(&if dark { col(0.0, 0.0, 0.0, 0.6) } else { col(0.0, 0.0, 0.0, 0.12) }); // divisas escuras
         rt.DrawLine(pt(sw + 0.5, 0.0), pt(sw + 0.5, h), &b, 1.0, None);
@@ -638,15 +641,27 @@ unsafe fn render(rt: &ID2D1RenderTarget) {
     rt.Clear(Some(&pal.content));
     if golden() {
         pal.bar = pal.content;
-        b.SetColor(&if dark { rgb(43, 41, 40, 1.0) } else { rgb(237, 237, 236, 1.0) });
+        b.SetColor(&if !s().win_active {
+            app2d::sidebar_inativa(dark)
+        } else if dark {
+            rgb(43, 41, 40, 1.0)
+        } else {
+            rgb(237, 237, 236, 1.0)
+        });
         rt.FillRectangle(&rf(0.0, 0.0, sw, h), &b);
     } else if s().tahoe {
         // Tahoe: a janela na cor do conteúdo, com a barra lateral num painel flutuante (vidro sem desfoque aqui)
         pal.bar = pal.content;
         let panel = side_panel_rect();
         let a = if dark { 0.74 } else { 0.71 };
-        fill_rr(rt, &b, panel, side_panel_r(), if dark { col(0.176, 0.176, 0.185, a) } else { app2d::tinted(col(0.95, 0.95, 0.955, 1.0)) });
-        fill_rr(rt, &b, panel, side_panel_r(), if dark { col(0.0, 0.0, 0.0, 0.10) } else { col(1.0, 1.0, 1.0, 0.18) });
+        if !s().win_active {
+            fill_rr(rt, &b, panel, side_panel_r(), app2d::sidebar_inativa(dark));
+            b.SetColor(&if dark { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.07) });
+            rt.DrawRoundedRectangle(&rr(inflate(panel, -0.5), side_panel_r() - 0.5, side_panel_r() - 0.5), &b, 0.5, None);
+        } else {
+            fill_rr(rt, &b, panel, side_panel_r(), if dark { col(0.176, 0.176, 0.185, a) } else { app2d::tinted(col(0.95, 0.95, 0.955, 1.0)) });
+            fill_rr(rt, &b, panel, side_panel_r(), if dark { col(0.0, 0.0, 0.0, 0.10) } else { col(1.0, 1.0, 1.0, 0.18) });
+        }
     } else {
         b.SetColor(&if leo { pal.side } else if dark { col(0.16, 0.16, 0.17, 1.0) } else { app2d::tinted(col(0.925, 0.925, 0.93, 1.0)) });
         rt.FillRectangle(&rf(0.0, 0.0, sw, h), &b);

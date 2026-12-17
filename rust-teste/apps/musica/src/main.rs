@@ -1043,6 +1043,7 @@ fn main() {
     }
     set_bar_wanted(52.0);
     let aq = comum::tema::vidro(); // Tahoe e Golden Gate: o desenho novo (barra unificada)
+    pedir_vidro_lateral();
     let Some(h) = create_main("MusicaJanela", &tr("Música"), proc_, if aq { 1145 } else { 1150 }, if aq { 735 } else { 760 }) else { std::process::exit(1) };
     if bar() > 0.0 {
         a().tb = 52.0;

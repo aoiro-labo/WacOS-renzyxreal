@@ -1292,6 +1292,7 @@ fn main() {
         a().sb = 358.0;
         a().head = 143.0;
     }
+    pedir_vidro_lateral();
     let Some(h) = create_main("LembretesJanela", &tr("Lembretes"), proc_, 900, if aq { 708 } else { 620 }) else { std::process::exit(1) };
     unsafe {
         SetTimer(h, 1, 20000, None);

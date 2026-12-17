@@ -1593,6 +1593,7 @@ fn main() {
         a().tb = 112.0;
         a().side_w = 218.5;
     }
+    pedir_vidro_lateral();
     let Some(h) = create_main("CalendarioJanela", &tr("Calendário"), proc_, if aq { 1137 } else { 1100 }, 760) else { std::process::exit(1) };
     unsafe {
         SetTimer(h, 1, 30000, None);

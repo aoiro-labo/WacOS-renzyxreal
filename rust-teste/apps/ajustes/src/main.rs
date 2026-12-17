@@ -2850,7 +2850,7 @@ fn render_pagina(rt: &ID2D1RenderTarget) {
         } else if tahoe {
             // Tahoe: janela inteira na cor do conteúdo; a barra lateral é um painel de vidro flutuante
             let panel = panel_rect(sh);
-            if main_dc.is_some() {
+            if main_dc.is_some() && a().win_active {
                 comum::tahoe::set_panel(hw, panel, panel_r());
                 type TahoeGeoKey = (u32, u32, u32, u32, u32);
                 static TAHOE_GEO: Global<Option<(TahoeGeoKey, Option<ID2D1PathGeometry>, Option<ID2D1PathGeometry>)>> = Global::new(None);
@@ -2880,6 +2880,12 @@ fn render_pagina(rt: &ID2D1RenderTarget) {
                         rt.FillGeometry(hole, &br, None);
                     }
                 }
+            } else if main_dc.is_some() {
+                // Tahoe sem foco: painel flutuante opaco e neutro (sem o vidro do papel de parede)
+                comum::tahoe::set_panel(hw, rf(0.0, 0.0, 0.0, 0.0), 0.0);
+                rt.Clear(Some(&pal.content));
+                fill_rr(&c, panel, panel_r(), pal.side);
+                stroke_rr(&c, inflate(panel, -0.25), panel_r() - 0.25, if dark { col(1.0, 1.0, 1.0, 0.10) } else { col(0.0, 0.0, 0.0, 0.07) }, 0.5);
             } else {
                 rt.Clear(Some(&pal.content));
                 fill_rr(&c, panel, panel_r(), acrilico());
@@ -3078,9 +3084,9 @@ fn render_pagina(rt: &ID2D1RenderTarget) {
             // com o cartão de destaque (Tahoe/Golden) ou na Geral do macOS 27 o título não se repete na barra
             text(&c, &a().page.title.clone(), rf(m.side_w + if tahoe { 94.0 } else { 88.0 }, 0.0, sw - 20.0, 50.0), &a().f.title.clone(), pal.text);
         }
-        if tahoe && !golden() && main_dc.is_some() {
+        if tahoe && !golden() && main_dc.is_some() && a().win_active {
             comum::tahoe::panel(rt, &br, panel_rect(sh), panel_r(), dark);
-        } else if tahoe && !golden() {
+        } else if tahoe && !golden() && main_dc.is_none() {
             // a borda de luz do painel de vidro (tahoe::Panel)
             stroke_rr(&c, inflate(panel_rect(sh), -0.5), panel_r() - 0.5, if dark { col(1.0, 1.0, 1.0, 0.14) } else { col(1.0, 1.0, 1.0, 0.8) }, 1.0);
             stroke_rr(&c, inflate(panel_rect(sh), 0.5), panel_r() + 0.5, if dark { col(0.0, 0.0, 0.0, 0.35) } else { col(0.0, 0.0, 0.0, 0.08) }, 1.0);

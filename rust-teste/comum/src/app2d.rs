@@ -45,6 +45,14 @@ pub struct Estado {
     pub hrt: Option<ID2D1HwndRenderTarget>,
     pub hbr: Option<ID2D1SolidColorBrush>,
     pub br: Option<ID2D1SolidColorBrush>,
+    gfx: Option<crate::tahoe::Gfx>,
+    gfx_br: Option<ID2D1SolidColorBrush>,
+    gfx_clip: bool,
+    gfx_win_r: f32,
+    gfx_dark: bool,
+    shadow: Option<crate::tahoe::Shadow>,
+    gfx_falhou: bool,
+    glass: bool,
     pub bar: f32,
     pub bar_wanted: f32,
     pub bar_buttons: Vec<RectF>,
@@ -70,6 +78,14 @@ static S: Global<Estado> = Global::new(Estado {
     hrt: None,
     hbr: None,
     br: None,
+    gfx: None,
+    gfx_br: None,
+    gfx_clip: false,
+    gfx_win_r: 0.0,
+    gfx_dark: false,
+    shadow: None,
+    gfx_falhou: false,
+    glass: false,
     bar: 0.0,
     bar_wanted: 0.0,
     bar_buttons: Vec::new(),
@@ -493,6 +509,56 @@ pub fn begin_paint() -> bool {
             st.bar_buttons.clear();
             return true;
         }
+        if st.glass {
+            if st.gfx.is_none() && !st.gfx_falhou {
+                let w = st.wnd;
+                let _ = DwmExtendFrameIntoClientArea(w, &windows::Win32::UI::Controls::MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 });
+                match crate::tahoe::Gfx::init(w) {
+                    Some(g) => {
+                        st.gfx = Some(g);
+                        crate::tahoe::frame(w, true);
+                        let reduce = crate::ajustes::setting("reduzir_transparencia", "0") == "1";
+                        crate::tahoe::size_estilo(w, dark(), reduce, false);
+                        let sh = crate::tahoe::Shadow::create(w);
+                        st.shadow = Some(sh);
+                        if let Some(sh) = st.shadow.as_mut() {
+                            sh.set_radius(if semaforo::liquid() { crate::tahoe::window_r(semaforo::aqua()) } else { 10.0 });
+                            sh.set_active(ativo());
+                            sh.update();
+                        }
+                    }
+                    None => st.gfx_falhou = true,
+                }
+            }
+            if let Some(g) = st.gfx.as_ref() {
+                if g.minimizada() {
+                    return false;
+                }
+                let w = st.wnd;
+                let dpi = GetDpiForWindow(w) as f32;
+                let Some(dc) = g.begin(dpi) else { return false };
+                let rt: ID2D1RenderTarget = dc.cast().unwrap();
+                st.rt = Some(rt.clone());
+                st.gfx_br = dc.CreateSolidColorBrush(&col(0.0, 0.0, 0.0, 1.0), None).ok();
+                st.br = st.gfx_br.clone();
+                st.bar_buttons.clear();
+                let mut rc = RECT::default();
+                let _ = GetClientRect(w, &mut rc);
+                let sc = dpi / 96.0;
+                let (cw, ch) = (rc.right as f32 / sc, rc.bottom as f32 / sc);
+                let radius = if IsZoomed(w).as_bool() {
+                    0.0
+                } else if semaforo::liquid() {
+                    crate::tahoe::window_r(semaforo::aqua())
+                } else {
+                    10.0
+                };
+                st.gfx_win_r = radius;
+                st.gfx_dark = dark();
+                st.gfx_clip = radius > 0.0 && cw > 0.0 && ch > 0.0 && crate::tahoe::push_window_clip(&dc, cw, ch, radius);
+                return true;
+            }
+        }
         if st.hrt.is_none() {
             let mut r = RECT::default();
             let _ = GetClientRect(st.wnd, &mut r);
@@ -519,6 +585,40 @@ pub fn begin_paint() -> bool {
 pub fn end_paint() {
     let st = s();
     unsafe {
+        if st.gfx.is_some() {
+            if st.gfx_clip {
+                if let Some(rt) = st.rt.clone() {
+                    if let Ok(dc) = rt.cast::<ID2D1DeviceContext>() {
+                        dc.PopLayer();
+                    }
+                    if let Some(b) = &st.gfx_br {
+                        let w = st.wnd;
+                        let mut rc = RECT::default();
+                        let _ = GetClientRect(w, &mut rc);
+                        let sc = GetDpiForWindow(w) as f32 / 96.0;
+                        let (cw, ch) = (rc.right as f32 / sc, rc.bottom as f32 / sc);
+                        if semaforo::liquid() {
+                            crate::tahoe::window_rim(&rt, b, cw, ch, st.gfx_win_r, st.gfx_dark);
+                        } else {
+                            crate::tahoe::sequoia_rim(&rt, b, cw, ch, st.gfx_win_r, st.gfx_dark);
+                        }
+                    }
+                }
+                st.gfx_clip = false;
+            }
+            let res = st.gfx.as_ref().map(|g| g.end());
+            st.rt = None;
+            st.br = None;
+            st.gfx_br = None;
+            if let Some(Err(e)) = res {
+                if e.code() == D2DERR_RECREATE_TARGET {
+                    crate::controls::d2d::limpar_cache();
+                    st.gfx = None;
+                    let _ = InvalidateRect(st.wnd, None, FALSE);
+                }
+            }
+            return;
+        }
         let Some(r) = &st.rt else { return };
         let res = r.EndDraw(None, None);
         let eh_janela = st.foto_rt.is_none();
@@ -536,8 +636,12 @@ pub fn end_paint() {
 }
 pub fn on_size(l: LPARAM) {
     unsafe {
+        let (w_, h_) = (loword(l.0 as usize), hiword(l.0 as usize));
+        if let Some(g) = s().gfx.as_mut() {
+            g.resize(w_, h_);
+        }
         if let Some(h) = &s().hrt {
-            let _ = h.Resize(&D2D_SIZE_U { width: loword(l.0 as usize), height: hiword(l.0 as usize) });
+            let _ = h.Resize(&D2D_SIZE_U { width: w_, height: h_ });
         }
         let _ = InvalidateRect(wnd(), None, FALSE);
     }
@@ -981,8 +1085,9 @@ pub fn create_main(cls: &str, titulo: &str, proc_: Proc, w_: i32, h: i32) -> Opt
         let k = GetDpiForSystem() as f32 / 96.0;
         let (ww, hh) = ((w_ as f32 * k) as i32, (h as f32 * k) as i32);
         let mac = !modo_foto() && barramac::ligar();
+        let ex = if s().glass { WS_EX_NOREDIRECTIONBITMAP } else { WINDOW_EX_STYLE(0) };
         let hw = CreateWindowExW(
-            WINDOW_EX_STYLE(0),
+            ex,
             pc(&c),
             pc(&t),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
@@ -1071,6 +1176,12 @@ pub fn tinted(base: Cor) -> Cor {
     let cl = |v: f32| v.clamp(0.0, 1.0);
     col(cl(base.r + dr * k), cl(base.g + dg * k), cl(base.b + db * k), base.a)
 }
+/// Pede janela com Composicao (D3D/D2D + swap chain com alfa) para o painel lateral ser vidro de verdade
+/// (papel de parede desfocado por tras no Tahoe). Chamar antes de `create_main`.
+pub fn pedir_vidro_lateral() {
+    s().glass = true;
+}
+
 /// A janela do app esta em foco? (no modo foto conta como ativa)
 pub fn ativo() -> bool {
     if modo_foto() {
@@ -1121,14 +1232,38 @@ pub fn side_panel_rect(sb: f32, h: f32) -> RectF {
         rf(0.0, 0.0, sb, h)
     }
 }
+/// Apaga (deixa transparente) uma area ja pintada na swap chain: ali aparece o vidro da Composicao.
+fn furar_painel(r: RectF, rad: f32) {
+    unsafe {
+        if let Ok(dc) = rt().cast::<ID2D1DeviceContext>() {
+            dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
+            fill(r, col(0.0, 0.0, 0.0, 0.0), rad);
+            dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+        }
+    }
+}
 /// Desenha o fundo do painel esquerdo no estilo liquido (Tahoe/Golden) e devolve o retangulo do painel.
 pub fn side_backdrop(sb: f32, h: f32, dark: bool) -> RectF {
     let r = side_panel_rect(sb, h);
+    let vidro = s().gfx.is_some() && !modo_foto() && !semaforo::leopard();
     if side_tahoe() {
         let k = 18.0;
+        let ativo = ativo();
+        if !ativo && vidro {
+            crate::tahoe::set_panel(wnd(), rf(0.0, 0.0, 0.0, 0.0), 0.0);
+        }
         for i in (1..=4).rev() {
             let i = i as f32;
             fill(rf(r.left - i * 0.5, r.top + i * 0.6, r.right + i * 0.5, r.bottom + i * 1.2), col(0.0, 0.0, 0.0, if dark { 0.10 } else { 0.03 }), k + i);
+        }
+        if ativo && vidro {
+            // Tahoe ativo: painel e um furo transparente na swap chain; o vidro desfocado da Composicao aparece por baixo.
+            crate::tahoe::set_panel(wnd(), r, k);
+            furar_painel(r, k);
+            unsafe {
+                crate::tahoe::panel(rt(), br(), r, k, dark);
+            }
+            return r;
         }
         fill(r, sidebar_color(), k);
         stroke_rect(
@@ -1138,6 +1273,9 @@ pub fn side_backdrop(sb: f32, h: f32, dark: bool) -> RectF {
             0.5,
         );
     } else {
+        if vidro {
+            crate::tahoe::set_panel(wnd(), rf(0.0, 0.0, 0.0, 0.0), 0.0);
+        }
         fill(rf(0.0, 0.0, sb, h), sidebar_color(), 0.0);
         fill(rf(sb - 0.5, 0.0, sb, h), if dark { rgb(0, 0, 0, 0.5) } else { rgb(0, 0, 0, 0.08) }, 0.0);
     }
@@ -1201,6 +1339,12 @@ pub fn run() -> i32 {
                 ultimo_ativo = agora_ativo;
                 if !wnd().0.is_null() {
                     let _ = InvalidateRect(wnd(), None, FALSE);
+                }
+            }
+            if matches!(m.message, WM_ACTIVATE | WM_SHOWWINDOW | WM_WINDOWPOSCHANGED | WM_SIZE | WM_MOVE) {
+                if let Some(sh) = s().shadow.as_mut() {
+                    sh.set_active(agora_ativo);
+                    sh.update();
                 }
             }
         }
