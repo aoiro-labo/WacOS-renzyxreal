@@ -137,6 +137,9 @@ struct App {
     g_hourly: Option<RectF>,
     g_hourly_max: f32,
     dia_aberto: Option<i32>,
+    swipe_aberto: Option<i32>,
+    swipe_dx: f32,
+    swipe_arrasto: Option<(i32, f32, f32)>,
     mapa: Option<Mapa>,
     mapa_bmps: Vec<BmpTile>,
     mapa_aberto: bool,
@@ -319,6 +322,32 @@ fn save() {
         out.push(format!("C\t{}\t{}\t{}", esc(&p.name), p.lat, p.lon));
     }
     write_lines(&a().file, &out);
+}
+/// apaga uma cidade da lista (usado pelo menu de contexto e pelo botao vermelho do deslize)
+fn apagar_place(i: usize) {
+    if a().places.len() <= 1 || i >= a().places.len() {
+        a().swipe_aberto = None;
+        a().swipe_dx = 0.0;
+        a().swipe_arrasto = None;
+        invalidate();
+        return;
+    }
+    a().places.remove(i);
+    if i == 0 {
+        set_my_place(0);
+    }
+    a().sel = 0;
+    a().dia_aberto = None;
+    a().h_scroll = 0.0;
+    a().g_scroll = 0.0;
+    a().swipe_aberto = None;
+    a().swipe_dx = 0.0;
+    a().swipe_arrasto = None;
+    a().mapa = None;
+    a().mapa_bmps.clear();
+    a().mapa_aberto = false;
+    save();
+    invalidate();
 }
 fn set_my_place(i: usize) {
     let p = a().places[i].clone();
@@ -988,6 +1017,9 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                         a().places.swap(0, last);
                         set_my_place(0);
                         a().sel = 0;
+                        a().swipe_aberto = None;
+                        a().swipe_dx = 0.0;
+                        a().swipe_arrasto = None;
                         save();
                         fetch(0);
                         fetch(last);
@@ -1047,6 +1079,84 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 return LRESULT(0);
             }
+            0x020E => {
+                // gesto horizontal (dois dedos no trackpad / inclinacao do mouse): revela ou fecha o botao de apagar
+                if bar() > 0.0 && a().side && !a().mapa_aberto && a().achados.is_empty() {
+                    let d = ((w_.0 >> 16) & 0xFFFF) as u16 as i16;
+                    let p = screen_to_client(h, l);
+                    let (x, y) = (p.x as f32 / sc(), p.y as f32 / sc());
+                    if d > 0 {
+                        if let Some(i) = a().hits.iter().find(|ht| ht.kind == 1 && in_rect(&ht.r, x, y)).map(|ht| ht.arg) {
+                            if a().places.len() > 1 {
+                                a().swipe_aberto = Some(i);
+                                a().swipe_dx = -tahoe_ui::SWIPE_W;
+                                a().swipe_arrasto = None;
+                                invalidate();
+                            }
+                        }
+                    } else if d < 0 && a().swipe_aberto.is_some() {
+                        a().swipe_aberto = None;
+                        a().swipe_dx = 0.0;
+                        invalidate();
+                    }
+                }
+                return LRESULT(0);
+            }
+            WM_MOUSEMOVE => {
+                if let Some((idx, sx, sy)) = a().swipe_arrasto {
+                    let s_ = sc();
+                    let (x, y) = (get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_);
+                    let (dx, dy) = (x - sx, y - sy);
+                    if a().places.len() > 1 && (dx.abs() > 6.0 || dy.abs() > 6.0) {
+                        a().swipe_dx = dx.min(0.0).clamp(-tahoe_ui::SWIPE_W, 0.0);
+                        invalidate();
+                    }
+                    let _ = idx;
+                    return LRESULT(0);
+                }
+                return DefWindowProcW(h, m, w_, l);
+            }
+            WM_LBUTTONUP => {
+                if let Some((idx, sx, sy)) = a().swipe_arrasto.take() {
+                    let _ = ReleaseCapture();
+                    let s_ = sc();
+                    let (x, y) = (get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_);
+                    let arrastou = (x - sx).abs() > 7.0 || (y - sy).abs() > 7.0;
+                    if arrastou {
+                        if a().swipe_dx <= -tahoe_ui::SWIPE_W * 0.45 && a().places.len() > 1 {
+                            a().swipe_aberto = Some(idx);
+                            a().swipe_dx = -tahoe_ui::SWIPE_W;
+                        } else {
+                            a().swipe_aberto = None;
+                            a().swipe_dx = 0.0;
+                        }
+                    } else {
+                        // clique simples: escolhe a cidade
+                        a().swipe_aberto = None;
+                        a().swipe_dx = 0.0;
+                        a().sel = idx;
+                        a().dia_aberto = None;
+                        a().h_scroll = 0.0;
+                        a().g_scroll = 0.0;
+                    }
+                    invalidate();
+                    return LRESULT(0);
+                }
+                return DefWindowProcW(h, m, w_, l);
+            }
+            WM_CAPTURECHANGED => {
+                if let Some((idx, _, _)) = a().swipe_arrasto.take() {
+                    if a().swipe_dx <= -tahoe_ui::SWIPE_W * 0.45 && a().places.len() > 1 {
+                        a().swipe_aberto = Some(idx);
+                        a().swipe_dx = -tahoe_ui::SWIPE_W;
+                    } else {
+                        a().swipe_aberto = None;
+                        a().swipe_dx = 0.0;
+                    }
+                    invalidate();
+                }
+                return LRESULT(0);
+            }
             WM_LBUTTONDOWN | WM_RBUTTONUP => {
                 if !app2d::s().field.h.0.is_null() {
                     field_close();
@@ -1078,6 +1188,12 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                         continue;
                     }
                     match ht.kind {
+                        9 => {
+                            if m == WM_LBUTTONDOWN {
+                                apagar_place(ht.arg as usize);
+                            }
+                            return LRESULT(0);
+                        }
                         3 => {
                             a().side = !a().side;
                             invalidate();
@@ -1092,6 +1208,9 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                         }
                         1 => {
                             if m == WM_RBUTTONUP {
+                                a().swipe_aberto = None;
+                                a().swipe_dx = 0.0;
+                                a().swipe_arrasto = None;
                                 let scr = to_screen(h, get_x_lparam(l), get_y_lparam(l));
                                 if let Ok(mm) = CreatePopupMenu() {
                                     if ht.arg > 0 {
@@ -1110,21 +1229,22 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                                         a().sel = 0;
                                         save();
                                     } else if k == 1 && a().places.len() > 1 {
-                                        a().places.remove(ht.arg as usize);
-                                        if ht.arg == 0 {
-                                            set_my_place(0);
-                                        }
-                                        a().sel = 0;
-                                        save();
+                                        apagar_place(ht.arg as usize);
                                     }
                                 }
+                            } else if a().swipe_aberto == Some(ht.arg) {
+                                // clique no cartao ja aberto: fecha o botao de apagar
+                                a().swipe_aberto = None;
+                                a().swipe_dx = 0.0;
+                                invalidate();
                             } else {
-                                a().sel = ht.arg;
-                                a().dia_aberto = None;
-                                a().h_scroll = 0.0;
-                                a().g_scroll = 0.0;
+                                // pressiona: pode virar deslize para a esquerda ou clique simples (escolhe no soltar)
+                                a().swipe_aberto = None;
+                                a().swipe_dx = 0.0;
+                                a().swipe_arrasto = Some((ht.arg, x, y));
+                                let _ = SetCapture(h);
+                                invalidate();
                             }
-                            invalidate();
                         }
                         5 => {
                             if m == WM_LBUTTONDOWN {
@@ -1141,6 +1261,11 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                         _ => {}
                     }
                     return LRESULT(0);
+                }
+                if m == WM_LBUTTONDOWN && a().swipe_aberto.is_some() {
+                    a().swipe_aberto = None;
+                    a().swipe_dx = 0.0;
+                    invalidate();
                 }
                 return LRESULT(0);
             }

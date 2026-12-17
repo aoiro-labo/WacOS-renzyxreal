@@ -9,6 +9,7 @@ pub(super) const CONTEUDO_Y: f32 = 224.0;
 const SB: f32 = 270.0;
 const CARD_R: f32 = 16.0;
 const PIF: f32 = std::f32::consts::PI;
+pub(super) const SWIPE_W: f32 = 84.0;
 
 fn w_(a: f32) -> Cor {
     rgb(255, 255, 255, a)
@@ -598,6 +599,29 @@ fn resumo(w: &Wx, now: f64) -> String {
 }
 
 // ---------------------------------------------------------------- lateral
+
+unsafe fn draw_trash(c: Ponto) {
+    let wcol = rgb(255, 255, 255, 1.0);
+    br().SetColor(&wcol);
+    let b: ID2D1Brush = br().cast().unwrap();
+    if comum::simbolo::draw(rt(), "trash", rf(c.x - 11.0, c.y - 11.0, c.x + 11.0, c.y + 11.0), &b) {
+        return;
+    }
+    strokes(
+        &[
+            (pt(c.x - 7.0, c.y - 5.5), pt(c.x + 7.0, c.y - 5.5)),
+            (pt(c.x - 2.5, c.y - 8.0), pt(c.x + 2.5, c.y - 8.0)),
+            (pt(c.x - 5.5, c.y - 5.5), pt(c.x - 4.5, c.y + 8.0)),
+            (pt(c.x + 5.5, c.y - 5.5), pt(c.x + 4.5, c.y + 8.0)),
+            (pt(c.x - 4.5, c.y + 8.0), pt(c.x + 4.5, c.y + 8.0)),
+            (pt(c.x - 2.0, c.y - 2.5), pt(c.x - 1.6, c.y + 5.0)),
+            (pt(c.x, c.y - 2.5), pt(c.x, c.y + 5.0)),
+            (pt(c.x + 2.0, c.y - 2.5), pt(c.x + 1.6, c.y + 5.0)),
+        ],
+        wcol,
+        1.6,
+    );
+}
 
 fn sidebar_card(i: usize, r: RectF, dark: bool, text_c: Cor, gray: Cor) {
     let p = a().places[i].clone();
@@ -1432,7 +1456,20 @@ pub(super) fn paint_golden() {
             push_clip(rf(pr.left + 4.0, 104.0 + sy, pr.right - 4.0, sz.height));
             if a().achados.is_empty() {
                 for i in 0..a().places.len() {
-                    sidebar_card(i, rf(sx0, y, sx1, y + 72.0), escuro, text_c, gray);
+                    let base = rf(sx0, y, sx1, y + 72.0);
+                    let aberto = a().swipe_aberto == Some(i as i32);
+                    let arrastando = a().swipe_arrasto.as_ref().is_some_and(|p| p.0 == i as i32);
+                    let off = if (aberto || arrastando) && a().places.len() > 1 { a().swipe_dx.clamp(-SWIPE_W, 0.0) } else { 0.0 };
+                    if off < -2.0 {
+                        // botao vermelho de apagar atras do cartao (como no deslize do Mac)
+                        let bx = sx1 - 32.0;
+                        let by = y + 36.0;
+                        let raio = 27.0;
+                        circle(pt(bx, by), raio, rgb(255, 59, 48, 1.0), true, 0.0);
+                        draw_trash(pt(bx, by));
+                        hit(9, i as i32, rf(bx - raio - 2.0, by - raio - 2.0, bx + raio + 2.0, by + raio + 2.0));
+                    }
+                    sidebar_card(i, rf(base.left + off, base.top, base.right + off, base.bottom), escuro, text_c, gray);
                     y += 78.0;
                 }
             } else {
