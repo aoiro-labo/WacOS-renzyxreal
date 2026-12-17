@@ -1636,9 +1636,9 @@ pub(super) fn paint_golden() {
             let sx1 = if th { pr.right - 8.0 } else { 262.0 };
             let clip_p = if th { rf(pr.left + 2.0, 0.0, pr.right - 2.0, sz.height) } else { rf(0.0, 0.0, SB, sz.height) };
             push_clip(clip_p);
-            // busca (texto desenhado pelo app, sem o EDIT nativo) e botão + só com o glifo
-            let add = rf(sx1 - 36.0, 63.0 + sy, sx1, 99.0 + sy);
-            let sr = rf(sx0, 63.0 + sy, add.left - 8.0, 97.0 + sy);
+            // busca (texto desenhado pelo app, sem o EDIT nativo); o botão + fica FORA do painel, ao lado do
+            // botão da barra lateral, e só aparece quando um resultado da busca está em prévia
+            let sr = rf(sx0, 63.0 + sy, sx1, 97.0 + sy);
             if a().side {
                 a().g_search = Some(sr);
             }
@@ -1652,7 +1652,7 @@ pub(super) fn paint_golden() {
             }
             icon_search(pt(sr.left + 18.0, sr.top + 17.0), gray, 0.9);
             if foco || !a().search.is_empty() {
-                let trr = rf(sr.left + 30.0, sr.top + 7.0, sr.right - 10.0, sr.bottom - 7.0);
+                let trr = rf(sr.left + 30.0, sr.top + 7.0, sr.right - if a().search.is_empty() { 10.0 } else { 30.0 }, sr.bottom - 7.0);
                 let ac = accent();
                 let fmt: IDWriteTextFormat = tf("searchg").clone();
                 if let (Ok(tb), Ok(sb2), Ok(cb)) = (
@@ -1666,11 +1666,18 @@ pub(super) fn paint_golden() {
             } else if app2d::s().field.h.0.is_null() {
                 text(&tr("Buscar"), tf("searchg"), rf(sr.left + 31.0, sr.top, sr.right - 8.0, sr.bottom), gray);
             }
+            if !a().search.is_empty() {
+                // botao de limpar (x) dentro do campo, como no app do iPhone
+                let (bcx, bcy) = (sr.right - 17.0, (sr.top + sr.bottom) / 2.0);
+                circle(pt(bcx, bcy), 8.5, if escuro { w_(0.22) } else { rgb(0, 0, 0, 0.16) }, true, 0.0);
+                strokes(
+                    &[(pt(bcx - 3.2, bcy - 3.2), pt(bcx + 3.2, bcy + 3.2)), (pt(bcx - 3.2, bcy + 3.2), pt(bcx + 3.2, bcy - 3.2))],
+                    if escuro { rgb(245, 245, 247, 0.95) } else { rgb(29, 29, 31, 0.9) },
+                    1.5,
+                );
+                hit(12, 0, rf(bcx - 14.0, sr.top, sr.right, sr.bottom));
+            }
             hit(2, 0, sr);
-            glass_button_sobre_vidro(add, escuro, false);
-            icon_plus(pt((add.left + add.right) / 2.0, (add.top + add.bottom) / 2.0), text_c, 7.0);
-            bar_button(add);
-            hit(2, 0, add);
             let mut y = 108.0 + sy;
             push_clip(rf(pr.left + 4.0, 104.0 + sy, pr.right - 4.0, sz.height));
             if a().achados.is_empty() {

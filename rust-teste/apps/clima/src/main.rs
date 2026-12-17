@@ -28,6 +28,7 @@ const TIMER_FORECAST: usize = 1;
 const TIMER_SKY: usize = 2;
 const TIMER_ANIM: usize = 3;
 const TIMER_CARETA: usize = 4;
+const TIMER_BUSCA: usize = 5;
 
 #[allow(dead_code)]
 #[derive(Clone, Default)]
@@ -147,6 +148,7 @@ struct App {
     previa: Option<usize>,
     sel_anterior: i32,
     next_token: u64,
+    busca_seq: u64,
     hits: Vec<Hit>,
     g_scroll: f32,
     g_total: f32,
@@ -533,31 +535,62 @@ fn parse_manual_coords(q: &str) -> Option<(String, String, String)> {
     }
     None
 }
-fn search(q: String) {
+fn agendar_busca() {
+    unsafe {
+        let h = wnd();
+        let _ = KillTimer(h, TIMER_BUSCA);
+        let _ = SetTimer(h, TIMER_BUSCA, 320, None);
+    }
+}
+/// busca lugares; ao_vivo=true e a busca enquanto digita (debounce) e sempre devolve a lista (mesmo 1 resultado)
+fn buscar_agora(h: HWND, q: String, ao_vivo: bool) {
+    let q = q.trim().to_string();
     if q.is_empty() {
+        if ao_vivo {
+            a().busca_seq += 1;
+            a().achados.clear();
+            if a().previa.is_some() {
+                cancelar_previa();
+            }
+            a().status.clear();
+            invalidate();
+        }
         return;
     }
     if let Some((name, lat, lon)) = parse_manual_coords(&q) {
-        let h = wnd().0 as usize;
+        if ao_vivo {
+            return; // coordenadas: so no Enter
+        }
+        let hh = h.0 as usize;
         let ptr = Box::into_raw(Box::new(Place { name, lat, lon, ..Default::default() }));
         unsafe {
-            if PostMessageW(HWND(h as *mut _), WM_DATA, WPARAM(usize::MAX), LPARAM(ptr as isize)).is_err() {
+            if PostMessageW(HWND(hh as *mut _), WM_DATA, WPARAM(usize::MAX), LPARAM(ptr as isize)).is_err() {
                 drop(Box::from_raw(ptr));
             }
         }
         return;
     }
-    a().status = tr("Procurando…");
-    invalidate();
-    let h = wnd().0 as usize;
+    a().busca_seq += 1;
+    let seq = a().busca_seq;
+    let hh = h.0 as usize;
+    let custom = bar() > 0.0 && !a().meu_local;
+    if !ao_vivo {
+        a().status = tr("Procurando…");
+        invalidate();
+    }
     std::thread::spawn(move || {
         let mut v = busca_lugares(&q);
-        if v.len() > 1 {
-            postar(h, WM_LISTA, 0, v);
+        if custom && (ao_vivo || !v.is_empty()) {
+            postar(hh, WM_LISTA, 0, (seq, v));
+        } else if v.len() > 1 {
+            postar(hh, WM_LISTA, 0, (seq, v));
         } else {
-            postar(h, WM_DATA, usize::MAX, v.pop().map(|x| x.1).unwrap_or_default());
+            postar(hh, WM_DATA, usize::MAX, v.pop().map(|x| x.1).unwrap_or_default());
         }
     });
+}
+fn search(q: String) {
+    buscar_agora(wnd(), q, false);
 }
 
 #[derive(Clone)]
@@ -736,6 +769,19 @@ fn busca_lugares(q: &str) -> Vec<(String, Place)> {
     if let Some(b) = rede::get("photon.komoot.io", &ppath, "WacOSWeather/1.0", 512 * 1024) {
         parse_photon(&String::from_utf8_lossy(&b), &mut c);
     }
+    // politica de uso do Nominatim: no maximo 1 requisicao por segundo (a busca ao vivo pode disparar varias)
+    {
+        static ULTIMO_NOMINATIM: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+        if let Ok(mut u) = ULTIMO_NOMINATIM.lock() {
+            if let Some(t) = *u {
+                let d = t.elapsed();
+                if d < std::time::Duration::from_millis(1100) {
+                    std::thread::sleep(std::time::Duration::from_millis(1100) - d);
+                }
+            }
+            *u = Some(std::time::Instant::now());
+        }
+    }
     let npath = format!("/search?format=jsonv2&addressdetails=1&accept-language={}&limit=10&q={}", idioma::code(), rede::url_encode(q));
     if let Some(b) = rede::get("nominatim.openstreetmap.org", &npath, "WacOSWeather/1.0 (WacOS weather app)", 512 * 1024) {
         parse_nominatim(&String::from_utf8_lossy(&b), &mut c);
@@ -899,15 +945,22 @@ fn fechar_lista() {
 /// a lista de escolha no lugar dos cartões
 // ponytail: sem rolagem; as 10 linhas cabem numa janela de 590 pt, as de baixo ficam cortadas numa menor
 fn lista(top: f32, x0: f32, x1: f32, text_c: Cor, gray: Cor) {
+    let white = rgb(255, 255, 255, 1.0);
+    let escuro = dark();
     for (i, (onde, p)) in a().achados.iter().enumerate() {
-        let r = rf(x0, top + 48.0 * i as f32, x1, top + 48.0 * i as f32 + 44.0);
+        let r = rf(x0, top + 46.0 * i as f32, x1, top + 46.0 * i as f32 + 42.0);
         let sel = i == a().achado;
         if sel {
-            fill(r, rgb(10, 132, 255, 1.0), 10.0);
+            fill(r, if escuro { rgb(255, 255, 255, 0.15) } else { rgb(0, 0, 0, 0.08) }, 9.0);
         }
-        let white = rgb(255, 255, 255, 1.0);
-        text(&p.name, tf("side"), rf(r.left + 12.0, r.top + 3.0, r.right - 8.0, r.top + 24.0), if sel { white } else { text_c });
-        text(onde, tf("small"), rf(r.left + 12.0, r.top + 24.0, r.right - 8.0, r.bottom - 2.0), if sel { white } else { gray });
+        // nome em branco e regiao em cinza logo em seguida, na mesma linha (como no iPhone)
+        let tx = r.left + 12.0;
+        text(&p.name, tf("listname"), rf(tx, r.top, r.right - 6.0, r.bottom), if escuro || sel { white } else { text_c });
+        let wn = text_w(tf("listname"), &p.name);
+        let rx = tx + wn + 6.0;
+        if rx < r.right - 20.0 {
+            text(onde, tf("listreg"), rf(rx, r.top, r.right - 8.0, r.bottom), if sel { rgb(255, 255, 255, 0.78) } else { gray });
+        }
         hit(4, i as i32, r);
     }
 }
@@ -1331,6 +1384,10 @@ fn abrir_busca_ui() {
 }
 
 fn fechar_busca() {
+    a().busca_seq += 1;
+    unsafe {
+        let _ = KillTimer(wnd(), TIMER_BUSCA);
+    }
     if a().search_foco {
         a().search_foco = false;
         a().search.set_text("", false);
@@ -1457,13 +1514,18 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return LRESULT(0);
             }
             WM_LISTA => {
+                let (seq, v) = *Box::from_raw(l.0 as *mut (u64, Vec<(String, Place)>));
+                if seq != a().busca_seq {
+                    return LRESULT(0);
+                }
                 if a().previa.is_some() {
                     cancelar_previa();
                 }
-                a().achados = *Box::from_raw(l.0 as *mut Vec<(String, Place)>);
+                let vazio = v.is_empty();
+                a().achados = v;
                 a().achado = 0;
                 a().status.clear();
-                if !a().side {
+                if !vazio && !a().side {
                     definir_lateral(h, true);
                 }
                 invalidate();
@@ -1486,6 +1548,14 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     a().side_anim += d * 0.24;
                 }
                 invalidate();
+                return LRESULT(0);
+            }
+            WM_TIMER if w_.0 == TIMER_BUSCA => {
+                let _ = KillTimer(h, TIMER_BUSCA);
+                if a().search_foco && !a().meu_local {
+                    let q = a().search.string();
+                    buscar_agora(h, q, true);
+                }
                 return LRESULT(0);
             }
             WM_TIMER if w_.0 == TIMER_CARETA => {
@@ -1602,20 +1672,6 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 if !app2d::s().field.h.0.is_null() {
                     field_close();
                 }
-                if a().search_foco {
-                    if m == WM_LBUTTONDOWN && a().g_search.as_ref().is_some_and(|r| in_rect(r, x, y)) {
-                        let shift = key_down(VK_SHIFT.0);
-                        let fmt: IDWriteTextFormat = tf("searchg").clone();
-                        a().search.click(dw(), &fmt, pt(x, y), shift);
-                        a().caret_vis = true;
-                        let _ = KillTimer(h, TIMER_CARETA);
-                        let _ = SetTimer(h, TIMER_CARETA, 530, None);
-                        pos_ime_busca();
-                        invalidate();
-                        return LRESULT(0);
-                    }
-                    fechar_busca();
-                }
                 if a().mapa_aberto {
                     if m == WM_LBUTTONDOWN {
                         let fechar = a().g_overlay_close.as_ref().is_some_and(|r| in_rect(r, x, y));
@@ -1646,6 +1702,38 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                         }
                     }
                     return LRESULT(0);
+                }
+                if a().search_foco {
+                    // botao de limpar (x) dentro do campo
+                    let limpar = a().hits.iter().any(|ht| ht.kind == 12 && in_rect(&ht.r, x, y));
+                    if m == WM_LBUTTONDOWN && limpar {
+                        a().search.set_text("", false);
+                        a().achados.clear();
+                        if a().previa.is_some() {
+                            cancelar_previa();
+                        }
+                        a().busca_seq += 1;
+                        let _ = KillTimer(h, TIMER_BUSCA);
+                        a().status.clear();
+                        a().caret_vis = true;
+                        let _ = KillTimer(h, TIMER_CARETA);
+                        let _ = SetTimer(h, TIMER_CARETA, 530, None);
+                        pos_ime_busca();
+                        invalidate();
+                        return LRESULT(0);
+                    }
+                    if m == WM_LBUTTONDOWN && a().g_search.as_ref().is_some_and(|r| in_rect(r, x, y)) {
+                        let shift = key_down(VK_SHIFT.0);
+                        let fmt: IDWriteTextFormat = tf("searchg").clone();
+                        a().search.click(dw(), &fmt, pt(x, y), shift);
+                        a().caret_vis = true;
+                        let _ = KillTimer(h, TIMER_CARETA);
+                        let _ = SetTimer(h, TIMER_CARETA, 530, None);
+                        pos_ime_busca();
+                        invalidate();
+                        return LRESULT(0);
+                    }
+                    fechar_busca();
                 }
                 fechar_lista();
                 for ht in a().hits.clone() {
@@ -1747,6 +1835,9 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                         a().caret_vis = true;
                         let _ = KillTimer(h, TIMER_CARETA);
                         let _ = SetTimer(h, TIMER_CARETA, 530, None);
+                        if !a().meu_local {
+                            agendar_busca();
+                        }
                         pos_ime_busca();
                         invalidate();
                     }
@@ -1764,25 +1855,62 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     match VIRTUAL_KEY(w_.0 as u16) {
                         VK_ESCAPE => {
                             a().meu_local = false;
-                            fechar_busca();
+                            if !a().search.is_empty() || !a().achados.is_empty() || a().previa.is_some() {
+                                fechar_lista();
+                                a().search.set_text("", false);
+                                a().busca_seq += 1;
+                                let _ = KillTimer(h, TIMER_BUSCA);
+                                a().status.clear();
+                                a().caret_vis = true;
+                                let _ = KillTimer(h, TIMER_CARETA);
+                                let _ = SetTimer(h, TIMER_CARETA, 530, None);
+                                pos_ime_busca();
+                                invalidate();
+                            } else {
+                                fechar_busca();
+                            }
                             return LRESULT(0);
                         }
                         VK_RETURN => {
-                            let t = a().search.string();
-                            fechar_busca();
-                            if !t.trim().is_empty() {
-                                search(t);
+                            let _ = KillTimer(h, TIMER_BUSCA);
+                            if !a().achados.is_empty() {
+                                let i = a().achado.min(a().achados.len() - 1);
+                                if a().meu_local || bar() <= 0.0 {
+                                    escolher(i);
+                                } else {
+                                    prever(i);
+                                }
+                            } else {
+                                let t = a().search.string();
+                                if !t.trim().is_empty() {
+                                    buscar_agora(h, t, false);
+                                }
                             }
                             return LRESULT(0);
                         }
                         _ => {}
                     }
+                    let antes = a().search.string();
                     let shift = key_down(VK_SHIFT.0);
                     let ctrl = key_down(VK_CONTROL.0);
                     if a().search.on_key(w_.0 as u16, shift, ctrl) {
                         a().caret_vis = true;
                         let _ = KillTimer(h, TIMER_CARETA);
                         let _ = SetTimer(h, TIMER_CARETA, 530, None);
+                        let agora = a().search.string();
+                        if agora != antes {
+                            if agora.trim().is_empty() {
+                                a().busca_seq += 1;
+                                let _ = KillTimer(h, TIMER_BUSCA);
+                                a().achados.clear();
+                                if a().previa.is_some() {
+                                    cancelar_previa();
+                                }
+                                a().status.clear();
+                            } else if !a().meu_local {
+                                agendar_busca();
+                            }
+                        }
                         pos_ime_busca();
                         invalidate();
                     }
@@ -1884,6 +2012,8 @@ fn main() {
         ("rowr", f(16.0, me, T, false, None)),
         ("emojismall", emoji),
         ("side", f(15.0, sb_, L, false, None)),
+        ("listname", f(15.0, me, L, false, None)),
+        ("listreg", f(13.0, me, L, false, None)),
         ("sidetemp", f(30.0, DWRITE_FONT_WEIGHT_LIGHT, T, false, Some(&disp))),
         ("icon", f(16.0, DWRITE_FONT_WEIGHT_NORMAL, C, false, Some(&ic))),
         ("cityg", f(22.0, me, C, false, Some(&disp))),
