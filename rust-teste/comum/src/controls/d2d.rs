@@ -53,7 +53,7 @@ struct Chave {
     pos: u8,
     /// Quantized press/lens spring (-0.12..=1.15 mapped to 0..=255).
     press: u8,
-    /// Quantized slider velocity stretch (-0.04..=0.04) / switch lens wobble (-0.26..=0.26).
+    /// Quantized lens wobble (-0.26..=0.26) for switches and sliders.
     estica: i16,
     /// Quantized value (0..=65535) of sliders/progress bars; part of the key so the bitmap follows changes.
     valor: u16,
@@ -134,9 +134,6 @@ fn quant_press(p: f32) -> u8 {
     (((p + 0.12) / 1.27).clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-fn quant_estica(e: f32) -> i16 {
-    ((e / 0.04).clamp(-1.0, 1.0) * 127.0).round() as i16
-}
 
 fn quant_balanco(b: f32) -> i16 {
     ((b / 0.26).clamp(-1.0, 1.0) * 127.0).round() as i16
@@ -371,10 +368,10 @@ pub fn slider_state(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32,
 }
 
 /// Slider with the Liquid Glass press spring (`press`: 0 resting frosted pill,
-/// 1 held clear expanding lens, may overshoot) and velocity squash/stretch
-/// (`stretch`: -0.04..=0.04, applied to the lens only while it grows).
+/// 1 held clear expanding lens, may overshoot) and lens wobble (`balanco`:
+/// -0.26..=0.26 horizontal stretch, may ring negative).
 pub fn slider_state_anim(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, w: f32, valor: f32,
-                         press: f32, stretch: f32, estado: ControlState) {
+                         press: f32, balanco: f32, estado: ControlState) {
     let th = if tema.generation == Generation::Sequoia { 4.0 } else { 6.0 };
     let v = valor.clamp(0.0, 1.0);
     let mut k = chave(6, tema, estado, 0, w, th);
@@ -382,12 +379,12 @@ pub fn slider_state_anim(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y:
     // botão não acompanhava o arrasto nem mudanças externas
     k.valor = (v * 65535.0).round() as u16;
     k.press = quant_press(press);
-    k.estica = quant_estica(stretch);
+    k.estica = quant_balanco(balanco);
     // The clear lens (29x23 at most), its lead/shift and the soft drop shadow
     // need room on every side.
     let m = if tema.generation == Generation::Sequoia { 12.0 } else { 24.0 };
     desenhar(rt, k, x, y, w, th, m, |c, o| {
-        canvas_slider_state_anim(c, o, o, w, v, press, stretch, estado, 0, tema)
+        canvas_slider_state_anim(c, o, o, w, v, press, balanco, estado, 0, tema)
     });
 }
 

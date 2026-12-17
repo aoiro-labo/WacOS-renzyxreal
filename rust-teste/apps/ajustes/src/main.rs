@@ -344,15 +344,17 @@ struct ToggleDrag {
     trail: Vec<(f32, std::time::Instant)>,
     drag_pos: Option<f32>,
 }
-/// Animação de um slider: valor exibido (mola ω30), pressão da lente (mola ω16, ζ0.6) e o
-/// esticamento por velocidade (squash & stretch).
+/// Animação de um slider: valor exibido (mola ω30), pressão da lente (mola ω16, ζ0.6) e o balanço
+/// (esticamento horizontal da lente, que oscila como gelatina enquanto o botão se move).
 struct SliderAnim {
     valor: comum::movimento::Animado,
     press: comum::movimento::Animado,
-    stretch: f32,
+    balanco: comum::movimento::Animado,
+    /// valor no último quadro e velocidade suavizada do botão (frações da pista por segundo)
+    pos_visto: f32,
+    vel: f32,
     dragging: bool,
     last: std::time::Instant,
-    length: f32,
 }
 /// Arrasto relativo do slider: ao segurar o botão o valor não salta para o ponteiro; clicar no
 /// trilho fora da lente pula para ali e segue relativo dali em diante.
@@ -1680,10 +1682,10 @@ fn toggle_view(key: &str, on: bool) -> (f32, f32, f32) {
     }
 }
 
-/// Estado visual atual de um slider: (fração exibida, pressão da lente, esticamento).
+/// Estado visual atual de um slider: (fração exibida, pressão da lente, balanço da lente).
 fn slider_view(key: &str, actual: f32) -> (f32, f32, f32) {
     if let Some(sa) = a().slider_anim.get(key) {
-        (sa.valor.valor.clamp(0.0, 1.0), sa.press.valor, sa.stretch)
+        (sa.valor.valor.clamp(0.0, 1.0), sa.press.valor, sa.balanco.valor)
     } else {
         (actual, 0.0, 0.0)
     }
@@ -3185,7 +3187,7 @@ fn row_of(h: &Hit) -> Option<Row> {
     a().page.groups.get(h.a as usize)?.rows.get(h.b as usize).cloned()
 }
 /// Aplica uma fração 0..1 de um slider à linha (valor exibido/previsto + alvo da mola do valor).
-fn slider_apply_fraction(h: &Hit, r: &Row, v: f32, travel: f32) {
+fn slider_apply_fraction(h: &Hit, r: &Row, v: f32) {
     let v = v.clamp(0.0, 1.0);
     let Some(set) = r.set_f.clone() else { return };
     let value = r.min + v * (r.max - r.min);
@@ -3197,7 +3199,6 @@ fn slider_apply_fraction(h: &Hit, r: &Row, v: f32, travel: f32) {
     let key = row_key(h.a.max(0) as usize, h.b.max(0) as usize);
     if let Some(sa) = a().slider_anim.get_mut(&key) {
         sa.valor.animar_para(v, mola_valor_slider());
-        sa.length = travel.max(1.0);
     }
     invalidate();
 }
@@ -3222,22 +3223,23 @@ fn begin_slider(h: &Hit, r: &Row, x: f32) {
     let entry = a().slider_anim.entry(key).or_insert_with(|| {
         let mut valor = comum::movimento::Animado::new(actual, mola_valor_slider());
         valor.alvo = actual;
+        let v0 = valor.valor;
         SliderAnim {
             valor,
             press: comum::movimento::Animado::new(0.0, mola_press()),
-            stretch: 0.0,
+            balanco: comum::movimento::Animado::new(0.0, mola_balanco()),
+            pos_visto: v0,
+            vel: 0.0,
             dragging: true,
             last: now,
-            length: travel,
         }
     });
     entry.dragging = true;
     entry.last = now;
-    entry.length = travel;
     entry.press.animar_para(1.0, mola_press());
     if clicked_track {
         entry.valor.animar_para(start_v, mola_valor_slider());
-        slider_apply_fraction(h, r, start_v, travel);
+        slider_apply_fraction(h, r, start_v);
     } else {
         entry.valor.animar_para(actual, mola_valor_slider());
         invalidate();
@@ -3262,7 +3264,7 @@ fn slider_drag_to(x: f32) {
             v = def;
         }
     }
-    slider_apply_fraction(&h, &r, v, d.travel);
+    slider_apply_fraction(&h, &r, v);
 }
 
 fn finish_slider(commit: bool) {
@@ -3682,7 +3684,9 @@ fn step_anims() -> bool {
         });
     }
     more |= mais_chaves;
-    // sliders: valor (mola ω30), pressão (ω16, ζ0.6) e esticamento por velocidade.
+    // sliders: valor (mola ω30), pressão da lente (mola ω16, ζ0.6) e balanço (mola ω15,5, ζ0.16).
+    // A lente fica clara enquanto o botão é arrastado, o valor viaja ou o balanço ainda oscila;
+    // o balanço segue a velocidade do botão e "fuyo-fuyo" ao parar.
     let mut mais_sliders = false;
     {
         let mapa = &mut a().slider_anim;
@@ -3692,16 +3696,38 @@ fn step_anims() -> bool {
             if reduzir {
                 sa.valor.snap(sa.valor.alvo);
                 sa.press.snap(if sa.dragging { 1.0 } else { 0.0 });
-                sa.stretch = 0.0;
+                sa.balanco.snap(0.0);
+                sa.pos_visto = sa.valor.valor;
+                sa.vel = 0.0;
                 return sa.dragging;
             }
-            sa.press.animar_para(if sa.dragging { 1.0 } else { 0.0 }, mola_press());
-            let mp = sa.press.step(dt);
             let mv = sa.valor.step(dt);
-            let speed = sa.valor.velocidade * sa.length.max(1.0);
-            let alvo_s = (speed * 3e-5 * 3.0).clamp(-0.04, 0.04);
-            sa.stretch += (alvo_s - sa.stretch) * (dt * 18.0).min(1.0);
-            let mexendo = mp || mv || sa.stretch.abs() > 1e-4;
+            // velocidade do botão (frações da pista por segundo), suavizada em ~28 ms para a lente
+            let bruta = if dt > 1e-4 { ((sa.valor.valor - sa.pos_visto) / dt).clamp(-40.0, 40.0) } else { 0.0 };
+            sa.vel += (bruta - sa.vel) * (dt * 36.0).min(1.0);
+            if sa.vel.abs() < 0.002 {
+                sa.vel = 0.0;
+            }
+            sa.pos_visto = sa.valor.valor;
+            let viajando = (sa.valor.valor - sa.valor.alvo).abs() > 0.012;
+            let oscilando = vidro && (sa.balanco.valor.abs() > 0.008 || sa.balanco.velocidade.abs() > 0.1);
+            sa.press.animar_para(if sa.dragging || viajando || oscilando { 1.0 } else { 0.0 }, mola_press());
+            let mp = sa.press.step(dt);
+            let mw = if vidro {
+                let alvo_b = (sa.vel * 0.045).clamp(-0.20, 0.20);
+                sa.balanco.animar_para(alvo_b, mola_ba);
+                let mexendo = sa.balanco.step(dt);
+                if sa.balanco.valor.abs() < 0.008 && sa.balanco.velocidade.abs() < 0.10 {
+                    sa.balanco.snap(0.0);
+                    false
+                } else {
+                    mexendo
+                }
+            } else {
+                sa.balanco.snap(0.0);
+                false
+            };
+            let mexendo = mp || mv || mw;
             mais_sliders |= mexendo;
             sa.dragging || mexendo
         });

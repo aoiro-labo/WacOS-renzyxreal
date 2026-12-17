@@ -88,8 +88,8 @@ fn panel(c: &mut Canvas, px: f32, py: f32, gen: Generation, mode: Mode, bg: Rgb)
     // Liquid Glass: lente de vidro no switch viajando/balançando (esticada e comprimida) e no slider.
     switch_pos_press_anim_state(c, x(16.0), y(348.0), true, 0.55, 1.0, 0.18, ControlState::Normal, &t);
     switch_mini_pos_press_anim_state(c, x(76.0), y(352.0), false, 0.5, 1.0, -0.14, ControlState::Normal, &t);
-    slider_state_anim(c, x(130.0), y(362.0), 130.0, 0.55, 1.0, 0.035, ControlState::Normal, 0, &t);
-    slider_state_anim(c, x(280.0), y(362.0), 120.0, 0.55, 0.55, 0.0, ControlState::Normal, 0, &t);
+    slider_state_anim(c, x(130.0), y(362.0), 130.0, 0.55, 1.0, 0.18, ControlState::Normal, 0, &t);
+    slider_state_anim(c, x(280.0), y(362.0), 120.0, 0.55, 1.0, -0.14, ControlState::Normal, 0, &t);
 }
 
 fn main() {

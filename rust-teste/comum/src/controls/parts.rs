@@ -981,7 +981,7 @@ pub fn slider_large(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32, theme: &
 /// thumbs are the Liquid Glass lens (`vidro`): a flat frosted pill at
 /// rest and, with state Pressed, the held clear lens refracting the
 /// track/fill; `slider_state_anim` exposes the press spring and
-/// velocity stretch for interactive drags. Track/fill/ticks keep the
+/// lens wobble for interactive drags. Track/fill/ticks keep the
 /// measured colours: Tahoe light fill accent (13,111,254), pressed
 /// accent x0.85 (11,94,215), disabled accent ~18% (212,224,243),
 /// unfilled 242 (black 5%); GG track/disabled are the kit overlays;
@@ -995,11 +995,12 @@ pub fn slider_state(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32,
 }
 
 /// Regular slider with the press spring (`press`: 0 resting frosted thumb,
-/// 1 held clear lens, may overshoot) and velocity squash/stretch
-/// (`stretch`: -0.04..=0.04) used by interactive apps.
+/// 1 held clear lens, may overshoot) and lens wobble (`balanco`:
+/// -0.26..=0.26 horizontal stretch, may ring negative) used by
+/// interactive apps; negative squashes the lens and makes it taller.
 pub fn slider_state_anim(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32,
-                         press: f32, stretch: f32, state: ControlState, ticks: u32, theme: &ControlTheme) {
-    slider_impl(c, x, y, w, value, press, stretch, state, ticks, theme, SliderSize::Regular);
+                         press: f32, balanco: f32, state: ControlState, ticks: u32, theme: &ControlTheme) {
+    slider_impl(c, x, y, w, value, press, balanco, state, ticks, theme, SliderSize::Regular);
 }
 
 pub fn slider_small_state(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32,
@@ -1015,14 +1016,14 @@ pub fn slider_large_state(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32,
 }
 
 fn slider_impl(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32,
-               press: f32, stretch: f32, state: ControlState, ticks: u32,
+               press: f32, balanco: f32, state: ControlState, ticks: u32,
                theme: &ControlTheme, size: SliderSize) {
     let dark = theme.dark();
     let pal = theme.palette();
     let disabled = state == ControlState::Disabled;
     let gg = theme.generation == Generation::GoldenGate;
     let press = press.clamp(-0.12, 1.15);
-    let stretch = stretch.clamp(-0.04, 0.04);
+    let balanco = balanco.clamp(-0.26, 0.26);
     // Track height and thumb extents: resting pill and held clear lens.
     let (th, knob_w, knob_h, held_w, held_h, frost_rest) = if modern(theme) {
         match (size, gg) {
@@ -1093,10 +1094,12 @@ fn slider_impl(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32,
     let lo = x + inset_pt;
     let hi = (x + w - inset_pt).max(lo);
     let lens_cx = (cx - lead).clamp(lo, hi);
-    let s_abs = stretch.abs();
-    lens.stretch_x = 1.0 + s_abs;
-    lens.stretch_y = 1.0 - 0.45 * s_abs;
-    lens.shift_x = stretch * -60.0;
+    // Movement wobble: positive `balanco` stretches the lens along the track and slims it
+    // vertically; negative recoil squashes it horizontally and makes it taller, like jelly.
+    let b = balanco.clamp(-0.26, 0.26);
+    lens.stretch_x = 1.0 + b;
+    lens.stretch_y = 1.0 - 0.55 * b;
+    lens.shift_x = -b * 60.0;
     let (fc, fe) = slider_frost_colors(theme, state);
     let alpha_mul = match (state, dark) {
         (ControlState::Disabled, true) => 0.35,
