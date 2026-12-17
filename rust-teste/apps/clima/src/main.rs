@@ -65,6 +65,13 @@ struct DayW {
 }
 #[allow(dead_code)]
 #[derive(Clone, Default)]
+struct MinW {
+    t: f64,
+    precip: f32,
+    prob: f32,
+}
+#[allow(dead_code)]
+#[derive(Clone, Default)]
 struct Wx {
     ok: bool,
     temp: f32,
@@ -78,11 +85,13 @@ struct Wx {
     precip: f32,
     aqi: f32,
     aqi_ok: bool,
+    pm25: f32,
     code: i32,
     day: bool,
     off: i64,
     hours: Vec<HourW>,
     days: Vec<DayW>,
+    mins: Vec<MinW>,
 }
 #[derive(Clone, Default)]
 struct MapaTile {
@@ -287,6 +296,16 @@ fn parse(j: &str) -> Wx {
             dir: g(&ddm, i),
         });
     }
+    let mn = section(j, "minutely_15");
+    if !mn.is_empty() {
+        let (mt, mp, mpr) = (array(&mn, "time"), array(&mn, "precipitation"), array(&mn, "precipitation_probability"));
+        let n = mt.len().min(mp.len());
+        for i in 0..n {
+            if let Some(pv) = mp.get(i).copied().filter(|x| x.is_finite()) {
+                w.mins.push(MinW { t: mt[i], precip: pv as f32, prob: g(&mpr, i) });
+            }
+        }
+    }
     w.ok = !w.temp.is_nan() && !w.days.is_empty();
     w
 }
@@ -301,7 +320,7 @@ fn fetch(i: usize) {
     let h = wnd().0 as usize;
     std::thread::spawn(move || {
         let path = format!(
-            "/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m&hourly=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,cloud_cover,visibility,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,is_day,dew_point_2m&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant&timezone=auto&forecast_days=10&timeformat=unixtime"
+            "/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m&hourly=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,cloud_cover,visibility,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,is_day,dew_point_2m&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant&minutely_15=precipitation,precipitation_probability&timezone=auto&forecast_days=10&timeformat=unixtime"
         );
         let body = rede::get("api.open-meteo.com", &path, "SequoiaClima/1.0", 1024 * 1024).unwrap_or_default();
         let mut w = parse(&String::from_utf8_lossy(&body));
@@ -309,10 +328,15 @@ fn fetch(i: usize) {
             let ap = format!("/v1/air-quality?latitude={lat}&longitude={lon}&current=us_aqi,pm2_5&timezone=auto");
             if let Some(b) = rede::get("air-quality-api.open-meteo.com", &ap, "SequoiaClima/1.0", 128 * 1024) {
                 let j = String::from_utf8_lossy(&b);
-                let v = number(&section(&j, "current"), "us_aqi");
+                let ac = section(&j, "current");
+                let v = number(&ac, "us_aqi");
                 if v.is_finite() {
                     w.aqi = v as f32;
                     w.aqi_ok = true;
+                }
+                let pm = number(&ac, "pm2_5");
+                if pm.is_finite() {
+                    w.pm25 = pm as f32;
                 }
             }
         }
@@ -517,14 +541,214 @@ fn search(q: String) {
     invalidate();
     let h = wnd().0 as usize;
     std::thread::spawn(move || {
-        let path = format!("/v1/search?count=10&language={}&name={}", idioma::code(), rede::url_encode(&q));
-        let mut v = achados(&String::from_utf8_lossy(&rede::get("geocoding-api.open-meteo.com", &path, "SequoiaClima/1.0", 512 * 1024).unwrap_or_default()));
+        let mut v = busca_lugares(&q);
         if v.len() > 1 {
             postar(h, WM_LISTA, 0, v);
         } else {
             postar(h, WM_DATA, usize::MAX, v.pop().map(|x| x.1).unwrap_or_default());
         }
     });
+}
+
+#[derive(Clone)]
+struct Cand {
+    name: String,
+    onde: String,
+    lat: f64,
+    lon: f64,
+    rank: i32,
+}
+
+/// "regiao, pais" sem vazios nem repeticoes vizinhas
+fn onde_de(parts: &[String]) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for p in parts {
+        let t = p.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if let Some(last) = out.last() {
+            if last.eq_ignore_ascii_case(t) {
+                continue;
+            }
+        }
+        out.push(t);
+    }
+    out.join(", ")
+}
+
+/// objetos de topo de um array `marcador` (ex.: ""features":[" ou "[")
+fn objetos_em<'a>(j: &'a str, marcador: &str) -> Vec<&'a str> {
+    let Some(p) = j.find(marcador) else { return Vec::new() };
+    let start = p + marcador.len();
+    let (mut v, mut nivel, mut ini, mut texto, mut escape) = (Vec::new(), 0usize, 0usize, false, false);
+    for (i, c) in j.bytes().enumerate().skip(start) {
+        if texto {
+            if escape {
+                escape = false;
+            } else if c == b'\\' {
+                escape = true;
+            } else if c == b'"' {
+                texto = false;
+            }
+            continue;
+        }
+        match c {
+            b'"' => texto = true,
+            b'{' => {
+                if nivel == 0 {
+                    ini = i;
+                }
+                nivel += 1;
+            }
+            b'}' if nivel > 0 => {
+                nivel -= 1;
+                if nivel == 0 {
+                    v.push(&j[ini..=i]);
+                }
+            }
+            b']' if nivel == 0 => break,
+            _ => {}
+        }
+    }
+    v
+}
+
+/// Photon (OpenStreetMap/Komoot): bairros, cidades e estacoes com nomes em japones
+fn parse_photon(j: &str, out: &mut Vec<Cand>) {
+    for o in objetos_em(j, "\"features\":[") {
+        let geo = section(o, "geometry");
+        let Some(cp) = geo.find("\"coordinates\":[") else { continue };
+        let ini = cp + "\"coordinates\":[".len();
+        let Some(fim) = geo[ini..].find(']') else { continue };
+        let nums: Vec<f64> = geo[ini..ini + fim].split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        if nums.len() < 2 {
+            continue;
+        }
+        let (lon, lat) = (nums[0], nums[1]);
+        let pr = section(o, "properties");
+        let name = rede::json_field(&pr, "name");
+        if name.is_empty() {
+            continue;
+        }
+        let key = rede::json_field(&pr, "osm_key");
+        let val = rede::json_field(&pr, "osm_value");
+        let rank = match (key.as_str(), val.as_str()) {
+            ("place", "city" | "town" | "village" | "municipality") => 6,
+            ("place", "county" | "state" | "province") => 14,
+            ("place", "quarter" | "suburb" | "neighbourhood" | "locality" | "district" | "hamlet" | "isolated_dwelling") => 21,
+            ("railway", "station" | "halt" | "tram_stop") | ("aeroway", "aerodrome") => 33,
+            ("tourism", "attraction" | "museum" | "viewpoint" | "zoo" | "theme_park") => 44,
+            ("historic", "castle" | "monument" | "memorial") => 46,
+            ("place", _) => 40,
+            _ => continue,
+        };
+        let cc = rede::json_field(&pr, "countrycode").to_lowercase();
+        let state = rede::json_field(&pr, "state");
+        let city = rede::json_field(&pr, "city");
+        let district = rede::json_field(&pr, "district");
+        let country = rede::json_field(&pr, "country");
+        let parts: Vec<String> = if cc == "jp" {
+            let reg = if city != name { city.clone() } else { state.clone() };
+            if district != name && district != city && !district.is_empty() {
+                vec![district, reg, country]
+            } else {
+                vec![reg, country]
+            }
+        } else {
+            let city2 = if city != name && city != state { city } else { String::new() };
+            vec![state, city2, country]
+        };
+        out.push(Cand { name, onde: onde_de(&parts), lat, lon, rank });
+    }
+}
+
+/// Nominatim (OpenStreetMap): cidades do mundo todo e estacoes em japones
+fn parse_nominatim(j: &str, out: &mut Vec<Cand>) {
+    for o in objetos_em(j, "[") {
+        let (Ok(lat), Ok(lon)) = (rede::json_field(o, "lat").parse::<f64>(), rede::json_field(o, "lon").parse::<f64>()) else { continue };
+        let display = rede::json_field(o, "display_name");
+        let mut name = rede::json_field(o, "name");
+        if name.is_empty() {
+            name = display.split(',').next().unwrap_or("").trim().to_string();
+        }
+        if name.is_empty() {
+            continue;
+        }
+        let category = rede::json_field(o, "category");
+        let typ = rede::json_field(o, "type");
+        let ad = section(o, "address");
+        let state = rede::json_field(&ad, "state");
+        let city = ["city", "town", "village", "municipality"].iter().map(|k| rede::json_field(&ad, k)).find(|s| !s.is_empty()).unwrap_or_default();
+        let country = rede::json_field(&ad, "country");
+        let cc = rede::json_field(&ad, "country_code").to_lowercase();
+        let rank = match (category.as_str(), typ.as_str()) {
+            ("place", "city" | "town" | "village" | "municipality") => 4,
+            ("boundary", "administrative") if !city.is_empty() => 5,
+            ("boundary", "administrative") => 10,
+            ("place", "county" | "state" | "province" | "region") => 13,
+            ("place", "quarter" | "suburb" | "neighbourhood" | "hamlet" | "locality" | "isolated_dwelling") => 22,
+            ("railway", "station" | "halt" | "tram_stop") | ("aeroway", "aerodrome") => 34,
+            ("building", "train_station") => 34,
+            ("boundary", _) | ("place", _) => 28,
+            _ => continue,
+        };
+        let parts: Vec<String> = if cc == "jp" {
+            if city != name && !city.is_empty() {
+                vec![city, state, country]
+            } else {
+                vec![state, country]
+            }
+        } else {
+            let city2 = if city != name && city != state { city } else { String::new() };
+            vec![state, city2, country]
+        };
+        let onde = onde_de(&parts);
+        if onde.is_empty() {
+            continue;
+        }
+        out.push(Cand { name, onde, lat, lon, rank });
+    }
+}
+
+/// busca de lugares: Open-Meteo (cidades, population) + Photon + Nominatim (OSM, japones)
+fn busca_lugares(q: &str) -> Vec<(String, Place)> {
+    let mut c: Vec<Cand> = Vec::new();
+    let path = format!("/v1/search?count=10&language={}&name={}", idioma::code(), rede::url_encode(q));
+    if let Some(b) = rede::get("geocoding-api.open-meteo.com", &path, "SequoiaClima/1.0", 512 * 1024) {
+        for (onde, pl) in achados(&String::from_utf8_lossy(&b)) {
+            if let (Ok(la), Ok(lo)) = (pl.lat.parse::<f64>(), pl.lon.parse::<f64>()) {
+                c.push(Cand { name: pl.name, onde, lat: la, lon: lo, rank: 17 });
+            }
+        }
+    }
+    let ppath = format!("/api/?q={}&limit=15", rede::url_encode(q));
+    if let Some(b) = rede::get("photon.komoot.io", &ppath, "WacOSWeather/1.0", 512 * 1024) {
+        parse_photon(&String::from_utf8_lossy(&b), &mut c);
+    }
+    let npath = format!("/search?format=jsonv2&addressdetails=1&accept-language={}&limit=10&q={}", idioma::code(), rede::url_encode(q));
+    if let Some(b) = rede::get("nominatim.openstreetmap.org", &npath, "WacOSWeather/1.0 (WacOS weather app)", 512 * 1024) {
+        parse_nominatim(&String::from_utf8_lossy(&b), &mut c);
+    }
+    c.sort_by_key(|x| x.rank);
+    let mut kept: Vec<Cand> = Vec::new();
+    for x in c {
+        if x.name.is_empty() || x.onde.is_empty() {
+            continue;
+        }
+        let dup = kept.iter().any(|k| {
+            k.name.eq_ignore_ascii_case(&x.name) && (k.lat - x.lat).abs() < 0.25 && (k.lon - x.lon).abs() < 0.25
+        });
+        if !dup {
+            kept.push(x);
+        }
+        if kept.len() >= 10 {
+            break;
+        }
+    }
+    kept.into_iter()
+        .map(|x| (x.onde, Place { name: x.name, lat: format!("{:.4}", x.lat), lon: format!("{:.4}", x.lon), ..Default::default() }))
+        .collect()
 }
 /// entrega `v` à janela numa caixa; quem recebe a mensagem é o dono
 fn postar<T>(h: usize, m: u32, w: usize, v: T) {
@@ -1595,7 +1819,7 @@ fn main() {
         fetch(i);
     }
     unsafe {
-        SetTimer(h, TIMER_FORECAST, 15 * 60 * 1000, None);
+        SetTimer(h, TIMER_FORECAST, 10 * 60 * 1000, None);
     }
     show(h, SW_SHOWNORMAL);
     if a().meu_local {

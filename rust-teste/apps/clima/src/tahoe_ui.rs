@@ -587,27 +587,43 @@ fn hour_now(w: &Wx, now: f64) -> Option<&HourW> {
 }
 
 fn resumo(w: &Wx, now: f64) -> String {
-    let start = w.hours.iter().rposition(|h| h.t <= now).unwrap_or(0);
-    let mut chuva: Option<f64> = None;
-    for h in w.hours.iter().skip(start).take(12) {
-        if h.prob >= 40.0 || h.precip > 0.15 || h.code >= 51 {
-            chuva = Some(h.t);
-            break;
-        }
-    }
     let chuva_agora = matches!(w.code, 51..=99);
-    let base = if chuva_agora && chuva.is_some_and(|t| t <= now + 3600.0) {
-        cf!(tr("Chuva agora. Deve diminuir nas próximas horas."))
-    } else if let Some(t) = chuva {
-        cf!(tr("Chuva prevista por volta das %s."), hm_of(t, w.off))
+    // nowcast de 15 min (minutely_15): quando a chuva comeca nas proximas 24 h
+    let base = if !w.mins.is_empty() {
+        let prox = w.mins.iter().find(|m| m.t + 900.0 >= now && m.t <= now + 86400.0 && m.precip >= 0.1).map(|m| m.t);
+        let chove_ja = w.mins.iter().find(|m| m.t + 900.0 >= now).is_some_and(|m| m.precip >= 0.1);
+        if let Some(t0) = prox {
+            if chove_ja && chuva_agora {
+                tr("Chuva agora. Deve diminuir nas próximas horas.")
+            } else if t0 <= now + 1200.0 {
+                tr("Chuva prevista nos próximos minutos.")
+            } else {
+                cf!(tr("Chuva prevista por volta das %s."), hm_of(t0, w.off))
+            }
+        } else {
+            cf!(tr("%s agora. Sem chuva nas próximas 24 horas."), cond_text(w.code))
+        }
     } else {
-        cf!(tr("%s agora. Sem chuva nas próximas 24 horas."), cond_text(w.code))
+        let start = w.hours.iter().rposition(|h| h.t <= now).unwrap_or(0);
+        let chuva = w.hours.iter().skip(start).take(24).find(|h| h.prob >= 40.0 || h.precip > 0.15 || h.code >= 51).map(|h| h.t);
+        if chuva_agora && chuva.is_some_and(|t| t <= now + 3600.0) {
+            tr("Chuva agora. Deve diminuir nas próximas horas.")
+        } else if let Some(t) = chuva {
+            cf!(tr("Chuva prevista por volta das %s."), hm_of(t, w.off))
+        } else {
+            cf!(tr("%s agora. Sem chuva nas próximas 24 horas."), cond_text(w.code))
+        }
     };
     if w.gust >= w.wind + 8.0 || w.gust >= 22.0 {
         format!("{} {}", base, cf!(tr("Rajadas de até %d km/h."), w.gust.round() as i32))
     } else {
         base
     }
+}
+
+/// proximas n amostras de 15 min (a partir de agora)
+fn proximos_min(w: &Wx, now: f64, n: usize) -> Vec<(f64, f32)> {
+    w.mins.iter().filter(|m| m.t + 900.0 >= now).take(n).map(|m| (m.t, m.precip)).collect()
 }
 
 // ---------------------------------------------------------------- lateral
@@ -882,7 +898,10 @@ fn card_ar(r: RectF, wy: &Wx) {
     );
     let px = bar.left + (bar.right - bar.left) * (v / 300.0).clamp(0.0, 1.0);
     marker(pt(px, (bar.top + bar.bottom) / 2.0), cat);
-    text(&aqi_desc(v), tf("desc"), rf(r.left + 14.0, r.top + 100.0, r.right - 14.0, r.bottom - 8.0), w_(0.9));
+    text(&aqi_desc(v), tf("desc"), rf(r.left + 14.0, r.top + 100.0, r.right - 14.0, r.top + 138.0), w_(0.9));
+    if wy.pm25 > 0.0 {
+        text(&format!("PM2.5: {:.1} µg/m³", wy.pm25), tf("metric"), rf(r.left + 14.0, r.top + 140.0, r.right - 14.0, r.top + 158.0), w_(0.68));
+    }
 }
 
 fn card_vento(r: RectF, wy: &Wx) {
@@ -969,38 +988,80 @@ fn card_uv(r: RectF, wy: &Wx, now: f64) {
     text(&desc, tf("desc"), rf(r.left + 14.0, r.top + 100.0, r.right - 14.0, r.bottom - 8.0), w_(0.9));
 }
 
-fn card_precip(r: RectF, wy: &Wx) {
+fn card_precip(r: RectF, wy: &Wx, now: f64) {
     glass_card(r);
     card_title(r, "drop", &tr("PRECIPITAÇÃO"));
+    let l = r.left + 14.0;
+    let rr = r.right - 14.0;
     let hoje = wy.days.first().map(|d| d.precip).unwrap_or(0.0);
-    text(&format!("{} mm", fmt_mm(hoje)), tf("bigval"), rf(r.left + 14.0, r.top + 24.0, r.right - 14.0, r.top + 56.0), rgb(255, 255, 255, 1.0));
-    text(&tr("Hoje"), tf("metric"), rf(r.left + 14.0, r.top + 54.0, r.right - 14.0, r.top + 70.0), w_(0.68));
+    text(&format!("{} mm", fmt_mm(hoje)), tf("bigval"), rf(l, r.top + 22.0, rr, r.top + 52.0), rgb(255, 255, 255, 1.0));
+    text(&tr("Hoje"), tf("metric"), rf(l, r.top + 50.0, rr, r.top + 64.0), w_(0.68));
+    // proxima hora em barras de 15 min (minutely_15 do Open-Meteo)
+    let prox = proximos_min(wy, now, 8);
+    let soma1h: f32 = prox.iter().take(4).map(|x| x.1).sum();
+    let soma2h: f32 = prox.iter().map(|x| x.1).sum();
+    text(&tr("Próxima hora"), tf("metric"), rf(l, r.top + 68.0, rr, r.top + 82.0), w_(0.62));
+    let txtr = if soma1h >= 0.05 { format!("{} mm", fmt_mm(soma1h)) } else { "0 mm".to_string() };
+    text(&txtr, tf("smallr"), rf(l, r.top + 68.0, rr, r.top + 82.0), w_(0.72));
+    let (bx0, bx1) = (l, rr);
+    let base = r.top + 116.0;
+    let top = r.top + 86.0;
+    let n = 8usize;
+    let slot = (bx1 - bx0) / n as f32;
+    let bw = (slot - 4.0).max(3.0);
+    fill(rf(bx0, base, bx1, base + 0.8), w_(0.20), 0.0);
+    let maxv = prox.iter().map(|x| x.1).fold(0.12f32, f32::max);
+    for k in 0..n {
+        let v = prox.get(k).map(|x| x.1).unwrap_or(0.0);
+        let x = bx0 + k as f32 * slot + (slot - bw) / 2.0;
+        if v > 0.005 {
+            let bh = ((v / maxv) * (base - top)).max(2.5);
+            grad_fill(rf(x, base - bh, x + bw, base), rgb(110, 200, 255, 0.55), rgb(120, 215, 255, 0.95), pt(x, base - bh), pt(x, base), (bw / 2.0).min(3.0));
+        } else {
+            fill(rf(x, base - 1.5, x + bw, base), w_(0.18), 1.0);
+        }
+    }
+    let nowcast_txt = if prox.is_empty() {
+        tr("Sem dados de precipitação por minuto.")
+    } else if soma1h >= 0.05 {
+        let primeira = prox.iter().find(|x| x.1 >= 0.05).map(|x| x.0).unwrap_or(now);
+        if primeira <= now + 900.0 {
+            tr("Chuva nos próximos minutos.")
+        } else {
+            cf!(tr("Chuva prevista por volta das %s."), hm_of(primeira, wy.off))
+        }
+    } else if soma2h >= 0.05 {
+        tr("Chuva prevista em menos de 2 horas.")
+    } else {
+        tr("Sem chuva nas próximas 2 horas.")
+    };
+    text(&nowcast_txt, tf("desc"), rf(l, r.top + 120.0, rr, r.top + 148.0), w_(0.9));
     let total: f32 = wy.days.iter().map(|d| d.precip).sum();
     let desc = if total < 0.05 {
         tr("Nenhuma precipitação esperada nos próximos 10 dias.")
     } else {
         cf!(tr("Total de %s mm nos próximos 10 dias."), fmt_mm(total))
     };
-    text(&desc, tf("desc"), rf(r.left + 14.0, r.top + 74.0, r.right - 14.0, r.top + 116.0), w_(0.9));
+    text(&desc, tf("desc"), rf(l, r.top + 146.0, rr, r.top + 172.0), w_(0.86));
     // mini gráfico de 10 dias
-    let bx0 = r.left + 16.0;
-    let bx1 = r.right - 16.0;
-    let base = r.bottom - 16.0;
-    let top = r.top + 120.0;
-    let hmax = (base - top).max(10.0);
-    let n = 10usize;
-    let slot = (bx1 - bx0) / n as f32;
-    let bw = (slot - 6.0).max(4.0);
+    let gx0 = r.left + 16.0;
+    let gx1 = r.right - 16.0;
+    let gbase = r.bottom - 14.0;
+    let gtop = r.top + 176.0;
+    let hmax = (gbase - gtop).max(10.0);
+    let nd = 10usize;
+    let gslot = (gx1 - gx0) / nd as f32;
+    let gbw = (gslot - 6.0).max(4.0);
     let maxv = wy.days.iter().map(|d| d.precip).fold(0.2f32, f32::max);
-    fill(rf(bx0, base, bx1, base + 0.8), w_(0.22), 0.0);
-    for k in 0..n {
+    fill(rf(gx0, gbase, gx1, gbase + 0.8), w_(0.22), 0.0);
+    for k in 0..nd {
         let d = wy.days.get(k);
         let v = d.map(|d| d.precip).unwrap_or(0.0);
-        let x = bx0 + k as f32 * slot + (slot - bw) / 2.0;
+        let x = gx0 + k as f32 * gslot + (gslot - gbw) / 2.0;
         if v > 0.01 {
             let bh = ((v / maxv) * hmax).max(3.0);
             let c = if k == 0 { rgb(130, 220, 255, 1.0) } else { rgb(96, 190, 255, 0.9) };
-            grad_fill(rf(x, base - bh, x + bw, base), col(c.r, c.g, c.b, 0.55), c, pt(x, base - bh), pt(x, base), (bw / 2.0).min(4.0));
+            grad_fill(rf(x, gbase - bh, x + gbw, gbase), col(c.r, c.g, c.b, 0.55), c, pt(x, gbase - bh), pt(x, gbase), (gbw / 2.0).min(4.0));
         }
     }
 }
@@ -1649,10 +1710,10 @@ pub(super) fn paint_golden() {
         // ordem de prioridade (o alocador escolhe sempre a coluna mais baixa)
         let r = place(altura_diaria(wy));
         card_diario(r, wy, now);
-        let r = place(148.0);
+        let r = place(168.0);
         card_ar(r, wy);
-        let r = place(188.0);
-        card_precip(r, wy);
+        let r = place(226.0);
+        card_precip(r, wy, now);
         let r = place(182.0);
         card_vento(r, wy);
         let r = place(150.0);
