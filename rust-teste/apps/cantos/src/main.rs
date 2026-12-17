@@ -238,12 +238,14 @@ fn abrir(pid: u32) -> Option<Alvo> {
         if let Ok(s) = std::fs::read_to_string(estado_arq()) {
             let v: Vec<u64> = s.split_whitespace().filter_map(|x| x.parse().ok()).collect();
             if v.len() == 4 && v[0] as u32 == pid {
-                let a = Alvo { h, pid, ins: v[1] as usize, disp_orig: (v[2] as u32).to_le_bytes(), cave: v[3] as usize, aplicado: 0.0, maxi: 0, maxi_aplicado: None };
-                if let Some(atual) = ler(h, a.ins, 8) {
+                let ins = v[1] as usize;
+                if let Some(atual) = ler(h, ins, 8) {
                     if movss_rip(&atual, 0) {
                         log(&format!("dwm {pid}: retomado do estado gravado"));
-                        let mut a = a;
-                        a.aplicado = if atual[4..8] == a.disp_orig { 8.0 } else { -1.0 };
+                        let disp_orig = (v[2] as u32).to_le_bytes();
+                        // so cria o Alvo (que fecha o handle no Drop) quando o estado vale mesmo: antes, um estado
+                        // velho de outro boot com o mesmo pid do dwm fechava o handle e a busca seguinte lia nada
+                        let mut a = Alvo { h, pid, ins, disp_orig, cave: v[3] as usize, aplicado: if atual[4..8] == disp_orig { 8.0 } else { -1.0 }, maxi: 0, maxi_aplicado: None };
                         a.maxi = achar_maxi(&t, trva, base, a.ins).unwrap_or(0);
                         return Some(a);
                     }

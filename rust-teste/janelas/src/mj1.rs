@@ -1146,8 +1146,12 @@ pub fn bar_rect(i: &mut Info) -> RECT {
     // o mouse de verdade chegava ao Fechar (dica "Close" e o vermelho)
     let mut h = if i.bar_h != 0 { i.bar_h } else { (32.0 * sc) as i32 }.max(i.botoes_h);
     // a cópia de uma aba levada (Windows Terminal) vai até o pé da barra, abaixo dos botões do app: a faixa também
-    if i.custom && i.chunk_w != 0 {
+    if i.custom && i.chunk_w != 0 && !titulo_padrao_custom(i) {
         h = h.max(i.chunk_top + i.chunk_h);
+    }
+    if titulo_padrao_custom(i) {
+        // a barra dos apps de barra propria com titulo padrao do Mac tem a altura do Kyoshin (32 pt)
+        h = (32.0 * sc).round() as i32;
     }
     if i.capas {
         f.left = i.capas_vis.left;
@@ -1483,7 +1487,7 @@ pub fn paint(i: &mut Info) {
                 if pr > 0.0 {
                     add(w_ - (pr * sc).ceil() as i32, 0, w_, if i.bar_h > 0 && abas { h.min(i.bar_h.max(i.botoes_h)) } else { h });
                 }
-                if i.chunk_w > 0 {
+                if i.chunk_w > 0 && !icone_app_cromo(i) {
                     if titulo_padrao_custom(i) {
                         // o titulo padrao do Mac e desenhado no centro da barra
                         add(ox + (80.0 * sc) as i32, oy, ox + w_ - (80.0 * sc) as i32, oy + h);
@@ -1539,6 +1543,16 @@ unsafe fn line(rt: &ID2D1RenderTarget, b: &ID2D1SolidColorBrush, x1: f32, y1: f3
 /// copiar o desenho do app para depois dos semaforos, a faixa cobre ele e desenha o titulo padrao do Mac centralizado
 fn titulo_padrao_custom(i: &Info) -> bool {
     i.custom && !i.cromo && !i.phoenix && !i.tool && i.chunk_w > 0
+}
+/// app WPF (HwndWrapper) de barra propria: a regiao recorta o conteudo dele, entao recebe o mesmo canto continuo dos
+/// apps de barra do Windows (recorte squircle + MacJanelaCanto com a borda), como o Kyoshin
+fn cantos_mac_custom(i: &Info) -> bool {
+    i.custom && !i.cromo && !i.phoenix && class_name(i.owner).starts_with("HwndWrapper[")
+}
+/// Chromium/Electron com um icone pequeno copiado para o lado dos semaforos: o icone do app nao aparece no Mac ao
+/// lado dos botoes; a faixa cobre o original e nao desenha a copia
+fn icone_app_cromo(i: &Info) -> bool {
+    i.custom && i.cromo && !i.phoenix && !i.tool && i.chunk_w > 0 && i.chunk_w <= (28.0 * scale(i.owner)) as i32
 }
 /// o conteúdo da faixa (pt): o fundo da barra própria, o metal do Leopard, a barra das janelas pela placa de vídeo, os
 /// três botões e o título
@@ -1652,7 +1666,7 @@ unsafe fn paint_conteudo(i: &mut Info, rt: &ID2D1RenderTarget, b: &ID2D1SolidCol
                     rt.FillRoundedRectangle(&rr(rf(x0, dy + 1.0, x1, dy + ih as f32 / sc - 1.0), 6.0, 6.0), b);
                 }
             };
-            if i.chunk_w > 0 && !titulo_padrao_custom(i) {
+            if i.chunk_w > 0 && !titulo_padrao_custom(i) && !icone_app_cromo(i) {
                 img(&i.img_grupo, i.chunk_w, i.chunk_h, ox + i.chunk_dst as f32 / sc, oy + i.chunk_top as f32 / sc, false);
             }
             if i.seta_w > 0 {
@@ -2260,6 +2274,10 @@ pub fn update_corners(i: &mut Info, vis: RECT) {
                     i.topc[k] = topo;
                     continue;
                 }
+                if cantos_mac_custom(i) {
+                    i.topc[k] = if k == 0 { i.left_color } else { i.right_color };
+                    continue;
+                }
                 i.topc[k] = CLR_INVALID;
             }
         }
@@ -2418,8 +2436,12 @@ pub fn update_shadow(i: &mut Info) {
     i.shadow.dark = dark(); // Tahoe: sombra medida no macOS 26
     if i.custom {
         let f = frame_rect(i.owner);
+        if cantos_mac_custom(i) {
+            update_corners(i, f);
+        } else {
+            hide_corners(i);
+        }
         i.shadow.update(i.active, Some(f)); // rente à parte visível
-        hide_corners(i);
         return;
     }
     if i.rgn.cx == 0 {
