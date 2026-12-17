@@ -9,7 +9,8 @@ use comum::windows::Win32::Foundation::*;
 use comum::windows::Win32::Graphics::Direct2D::Common::*;
 use comum::windows::Win32::Graphics::Direct2D::*;
 use comum::windows::Win32::Graphics::DirectWrite::*;
-use comum::windows::Win32::Graphics::Gdi::HDC;
+use comum::windows::Win32::Graphics::Gdi::*;
+use comum::windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use comum::windows::Win32::System::Time::*;
 use comum::windows::Win32::UI::Input::Ime::*;
 use comum::windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -24,6 +25,8 @@ const WM_DATA: u32 = WM_APP + 5;
 const WM_LISTA: u32 = WM_APP + 6; // várias cidades com o mesmo nome (Vec<(String, Place)>)
 const WM_FIELDLOST: u32 = WM_APP + 77;
 const WM_MAPA: u32 = WM_APP + 7;
+const WM_POP_LEAVE: u32 = WM_APP + 40;
+const WM_POP_WHEEL: u32 = WM_APP + 41;
 const TIMER_FORECAST: usize = 1;
 const TIMER_SKY: usize = 2;
 const TIMER_ANIM: usize = 3;
@@ -173,6 +176,23 @@ struct App {
     g_overlay_rect: Option<RectF>,
     g_overlay_close: Option<RectF>,
     reduce_motion: bool,
+    detalhe: Option<(i32, i32)>,
+    detalhe_hora: Option<f32>,
+    pop_arrastando: bool,
+    g_pop_tile: Option<RectF>,
+    g_pop_rect: Option<RectF>,
+    g_pop_plot: Option<RectF>,
+    pop_hwnd: Option<HWND>,
+    pop_off: Option<app2d::Offscreen>,
+    pop_dst: Option<(i32, i32)>,
+    pop_scroll: f32,
+    pop_full_h: f32,
+    pop_vis_h: f32,
+    pop_content_top: f32,
+    pop_tx: f32,
+    pop_ty: f32,
+    pop_clip: bool,
+    pop_layer: bool,
     sky_started: Option<Instant>,
     sky_photos: SkyPhotos,
     side_photos: Vec<SkyPhotos>,
@@ -1694,7 +1714,47 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 return LRESULT(0);
             }
+            WM_POP_LEAVE => {
+                // saiu do balao: volta ao estado padrao do dia (sem hora selecionada)
+                if a().detalhe.is_some() && !a().pop_arrastando && a().detalhe_hora.is_some() {
+                    a().detalhe_hora = None;
+                    invalidate();
+                }
+                return LRESULT(0);
+            }
+            WM_POP_WHEEL => {
+                if a().detalhe.is_some() {
+                    let maxs = (a().pop_full_h - a().pop_vis_h).max(0.0);
+                    if maxs > 0.0 {
+                        let delta = w_.0 as i32 as f32;
+                        a().pop_scroll = (a().pop_scroll - delta / 120.0 * 48.0).clamp(0.0, maxs);
+                        invalidate();
+                    }
+                }
+                return LRESULT(0);
+            }
             WM_MOUSEMOVE => {
+                if a().detalhe.is_some() {
+                    if let Some(pr) = a().g_pop_plot {
+                        let s_ = sc();
+                        let x = get_x_lparam(l) as f32 / s_;
+                        let y = get_y_lparam(l) as f32 / s_;
+                        if in_rect(&pr, x, y) {
+                            let hr = ((x - pr.left) / (pr.right - pr.left).max(1.0) * 24.0).clamp(0.0, 23.75);
+                            let hq = (hr * 2.0).round() / 2.0;
+                            if a().detalhe_hora != Some(hq) {
+                                a().detalhe_hora = Some(hq);
+                                invalidate();
+                            }
+                        } else if !a().pop_arrastando && a().detalhe_hora.is_some() {
+                            a().detalhe_hora = None;
+                            invalidate();
+                        }
+                    }
+                    if a().pop_arrastando {
+                        return LRESULT(0);
+                    }
+                }
                 if let Some((idx, sx, sy)) = a().swipe_arrasto {
                     let s_ = sc();
                     let (x, y) = (get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_);
@@ -1709,6 +1769,11 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return DefWindowProcW(h, m, w_, l);
             }
             WM_LBUTTONUP => {
+                if a().pop_arrastando {
+                    a().pop_arrastando = false;
+                    let _ = ReleaseCapture();
+                    return LRESULT(0);
+                }
                 if let Some((idx, sx, sy)) = a().swipe_arrasto.take() {
                     let _ = ReleaseCapture();
                     let s_ = sc();
@@ -1737,6 +1802,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return DefWindowProcW(h, m, w_, l);
             }
             WM_CAPTURECHANGED => {
+                a().pop_arrastando = false;
                 if let Some((idx, _, _)) = a().swipe_arrasto.take() {
                     if a().swipe_dx <= -tahoe_ui::SWIPE_W * 0.45 && a().places.len() > 1 {
                         a().swipe_aberto = Some(idx);
@@ -1763,6 +1829,44 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                             a().mapa_aberto = false;
                             invalidate();
                         }
+                    }
+                    return LRESULT(0);
+                }
+                // popover de detalhe: setas/dias, arrasto no grafico (hora), clique dentro consome, clique fora fecha
+                if a().detalhe.is_some() {
+                    if m == WM_LBUTTONDOWN {
+                        let pk = a().detalhe.map(|d| d.0).unwrap_or(0);
+                        let n = a().places.get(a().sel.max(0) as usize).map(|p| p.wx.days.len().max(1) as i32).unwrap_or(1);
+                        let pop_hit = a().hits.iter().find(|ht| (20..=22).contains(&ht.kind) && in_rect(&ht.r, x, y)).cloned();
+                        if let Some(ht) = pop_hit {
+                            let cur = a().detalhe.map(|d| d.1).unwrap_or(0);
+                            let novo = match ht.kind {
+                                20 => (cur - 1).max(0),
+                                21 => (cur + 1).min(n - 1),
+                                22 => ht.arg.clamp(0, n - 1),
+                                _ => cur,
+                            };
+                            a().detalhe = Some((pk, novo));
+                            a().detalhe_hora = None;
+                            a().pop_scroll = 0.0;
+                            invalidate();
+                            return LRESULT(0);
+                        }
+                        if let Some(pr) = a().g_pop_plot {
+                            if in_rect(&pr, x, y) {
+                                let hr = ((x - pr.left) / (pr.right - pr.left).max(1.0) * 24.0).clamp(0.0, 23.75);
+                                a().detalhe_hora = Some((hr * 4.0).round() / 4.0);
+                                a().pop_arrastando = true;
+                                let _ = SetCapture(h);
+                                invalidate();
+                                return LRESULT(0);
+                            }
+                        }
+                        a().detalhe = None;
+                        a().detalhe_hora = None;
+                        a().pop_arrastando = false;
+                        a().pop_scroll = 0.0;
+                        invalidate();
                     }
                     return LRESULT(0);
                 }
@@ -1883,14 +1987,28 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                             }
                         }
                         5 => {
+                            // linha da previsao de 10 dias: abre o detalhe do dia (popover) ancorado na linha
                             if m == WM_LBUTTONDOWN {
-                                a().dia_aberto = if a().dia_aberto == Some(ht.arg) { None } else { Some(ht.arg) };
+                                a().dia_aberto = None;
+                                a().detalhe = Some((31, ht.arg));
+                                a().detalhe_hora = None;
+                                a().pop_scroll = 0.0;
+                                a().g_pop_tile = Some(ht.r);
                                 invalidate();
                             }
                         }
                         8 => {
                             if m == WM_LBUTTONDOWN {
                                 a().mapa_aberto = true;
+                                invalidate();
+                            }
+                        }
+                        k @ 30..=40 => {
+                            if m == WM_LBUTTONDOWN {
+                                a().detalhe = Some((k, 0));
+                                a().detalhe_hora = None;
+                                a().pop_scroll = 0.0;
+                                a().g_pop_tile = Some(ht.r);
                                 invalidate();
                             }
                         }
@@ -2130,6 +2248,70 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
     }
 }
 
+/// janela propria (em camadas) do balao de detalhe: pode sair da janela do Tempo como um NSPopover
+unsafe extern "system" fn proc_popup(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_RBUTTONUP => {
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            let main_h = app2d::wnd();
+            let _ = ScreenToClient(main_h, &mut pt);
+            if msg == WM_MOUSEMOVE {
+                let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                let _ = TrackMouseEvent(&mut tme);
+            }
+            let lp_main = (((pt.y as isize) & 0xFFFF) << 16) | ((pt.x as isize) & 0xFFFF);
+            let _ = PostMessageW(main_h, msg, wp, LPARAM(lp_main));
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL => {
+            let delta = ((wp.0 >> 16) as i16) as i32;
+            let _ = PostMessageW(app2d::wnd(), WM_POP_WHEEL, WPARAM(delta as usize), LPARAM(0));
+            LRESULT(0)
+        }
+        0x02A3 => {
+            // WM_MOUSELEAVE
+            let _ = PostMessageW(app2d::wnd(), WM_POP_LEAVE, WPARAM(0), LPARAM(0));
+            LRESULT(0)
+        }
+        WM_NCHITTEST => LRESULT(HTCLIENT as isize),
+        WM_ERASEBKGND => LRESULT(1),
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+fn criar_popup(owner: HWND) -> Option<HWND> {
+    unsafe {
+        let inst: HINSTANCE = GetModuleHandleW(None).ok()?.into();
+        let cls = wz("ClimaPopover");
+        let t = wz("");
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(proc_popup),
+            hInstance: inst,
+            lpszClassName: pc(&cls),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+        CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+            pc(&cls),
+            pc(&t),
+            WS_POPUP,
+            0,
+            0,
+            1,
+            1,
+            owner,
+            None,
+            inst,
+            None,
+        )
+        .ok()
+    }
+}
+
 fn main() {
     if !app2d::init() {
         std::process::exit(1);
@@ -2151,6 +2333,7 @@ fn main() {
     pedir_vidro_lateral();
     let aq = !semaforo::leopard();
     let Some(h) = create_main("ClimaJanela", &tr("Clima"), proc_, if aq { 1070 } else { 1080 }, if aq { 768 } else { 760 }) else { std::process::exit(1) };
+    a().pop_hwnd = criar_popup(h);
     for i in 0..a().places.len() {
         fetch(i);
     }
@@ -2234,6 +2417,23 @@ fn main() {
         ("attr", f(9.5, me, T, false, None)),
         ("sidesub", f(11.5, me, L, false, None)),
         ("sidetemp2", f(28.0, DWRITE_FONT_WEIGHT_LIGHT, T, false, Some(&disp))),
+        ("pop_header_l", f(13.5, sb_, L, false, None)),
+        ("pop_week", f(11.5, me, C, false, None)),
+        ("pop_wdnum", f(15.0, sb_, C, false, None)),
+        ("pop_date", f(12.0, sb_, C, false, None)),
+        ("pop_bigleft", f(30.0, me, L, false, Some(&disp))),
+        ("pop_bigc", f(27.0, sb_, C, false, Some(&disp))),
+        ("pop_big", f(25.0, sb_, C, false, Some(&disp))),
+        ("pop_hl", f(11.5, me, L, false, None)),
+        ("pop_caption", f(11.0, me, L, false, None)),
+        ("pop_captionc", f(11.0, me, C, false, None)),
+        ("pop_axisr", f(10.5, me, L, false, None)),
+        ("pop_axisc", f(10.5, me, C, false, None)),
+        ("pop_mark", f(10.0, sb_, C, false, None)),
+        ("pop_sect", f(15.0, sb_, L, false, None)),
+        ("pop_h2", f(19.0, sb_, L, false, None)),
+        ("pop_body", f(13.0, me, L, true, None)),
+        ("pop_b", f(12.5, sb_, L, true, None)),
     ] {
         t.insert(k, v);
     }

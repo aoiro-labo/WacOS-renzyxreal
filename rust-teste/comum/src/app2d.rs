@@ -1764,3 +1764,94 @@ pub fn foto_timer(ms: u32) {
         }
     }
 }
+
+/// Alvo de desenho fora da tela (bitmap WIC) para baloes/popovers em janela propria.
+pub struct Offscreen {
+    old_rt: Option<ID2D1RenderTarget>,
+    old_br: Option<ID2D1SolidColorBrush>,
+    bmp: IWICBitmap,
+    rt: ID2D1RenderTarget,
+    pub w: u32,
+    pub h: u32,
+}
+
+/// Cria um alvo D2D offscreen (WIC, PBGRA), limpa transparente, aplica translacao (tx,ty) em unidades
+/// logicas e troca temporariamente os globais rt()/br() do app2d para desenhar nele com os helpers do app.
+pub fn offscreen_begin(w_px: u32, h_px: u32, dpi: f32, tx: f32, ty: f32) -> Option<Offscreen> {
+    unsafe {
+        let w_ = wic()?;
+        let bmp = w_.CreateBitmap(w_px.max(1), h_px.max(1), &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad).ok()?;
+        let props = D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: dpi,
+            dpiY: dpi,
+            ..Default::default()
+        };
+        let rt_ = d2d().CreateWicBitmapRenderTarget(&bmp, &props).ok()?;
+        let br_ = rt_.CreateSolidColorBrush(&crate::col(0.0, 0.0, 0.0, 1.0), None).ok()?;
+        rt_.BeginDraw();
+        rt_.SetTransform(&crate::mat::trans(tx, ty));
+        let _ = rt_.Clear(Some(&crate::col(0.0, 0.0, 0.0, 0.0)));
+        let st = s();
+        let old_rt = st.rt.take();
+        let old_br = st.br.take();
+        st.rt = Some(rt_.clone());
+        st.br = Some(br_);
+        Some(Offscreen { old_rt, old_br, bmp, rt: rt_, w: w_px.max(1), h: h_px.max(1) })
+    }
+}
+
+pub fn offscreen_pixels(off: &Offscreen) -> Vec<u8> {
+    let mut v = vec![0u8; (off.w as usize) * (off.h as usize) * 4];
+    unsafe {
+        let _ = off.rt.EndDraw(None, None);
+        let _ = off.bmp.CopyPixels(std::ptr::null(), off.w * 4, &mut v);
+    }
+    v
+}
+
+/// Restaura os globais rt()/br() do app (o alvo offscreen e destruido ao cair aqui).
+pub fn offscreen_end(off: Offscreen) {
+    let st = s();
+    st.rt = off.old_rt;
+    st.br = off.old_br;
+}
+
+/// Apresenta pixels PBGRA numa janela em camadas (WS_EX_LAYERED) via UpdateLayeredWindow.
+pub fn present_layered(hwnd: HWND, x: i32, y: i32, w: u32, h: u32, px: &[u8]) {
+    if hwnd.0.is_null() || w == 0 || h == 0 {
+        return;
+    }
+    unsafe {
+        let dc = CreateCompatibleDC(None);
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w as i32,
+                biHeight: -(h as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let Ok(bmp) = CreateDIBSection(None, &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+            let _ = DeleteDC(dc);
+            return;
+        };
+        if !bits.is_null() {
+            let n = px.len().min((w as usize) * (h as usize) * 4);
+            std::ptr::copy_nonoverlapping(px.as_ptr(), bits as *mut u8, n);
+        }
+        let old = SelectObject(dc, bmp);
+        let pt_dst = POINT { x, y };
+        let sz = SIZE { cx: w as i32, cy: h as i32 };
+        let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8 };
+        let _ = UpdateLayeredWindow(hwnd, None, Some(&pt_dst), Some(&sz), dc, Some(&POINT { x: 0, y: 0 }), COLORREF(0), Some(&blend), ULW_ALPHA);
+        let _ = SelectObject(dc, old);
+        let _ = DeleteObject(bmp);
+        let _ = DeleteDC(dc);
+    }
+}
