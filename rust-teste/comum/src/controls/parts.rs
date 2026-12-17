@@ -527,8 +527,14 @@ pub fn switch_pos_state(c: &mut Canvas, x: f32, y: f32, on: bool, pos: f32, stat
 /// Switch with the knob at `pos` and the press/lens spring at `press`
 /// (0 = resting frosted pill, 1 = clear Liquid Glass lens, may overshoot).
 pub fn switch_pos_press_state(c: &mut Canvas, x: f32, y: f32, on: bool, pos: f32, press: f32, state: ControlState, theme: &ControlTheme) {
+    switch_pos_press_anim_state(c, x, y, on, pos, press, 0.0, state, theme);
+}
+
+/// Regular switch with the lens wobble (`balanco`: -0.26..=0.26 horizontal
+/// stretch, may ring negative) driven by the knob velocity in the app.
+pub fn switch_pos_press_anim_state(c: &mut Canvas, x: f32, y: f32, on: bool, pos: f32, press: f32, balanco: f32, state: ControlState, theme: &ControlTheme) {
     let value = if on { ToggleState::On } else { ToggleState::Off };
-    switch_render(c, x, y, value, state, SwitchSize::Regular, false, pos, press, theme);
+    switch_render(c, x, y, value, state, SwitchSize::Regular, false, pos, press, balanco, theme);
 }
 
 /// Mini switch with the knob at position `pos` (0 = off side, 1 = on side).
@@ -539,8 +545,14 @@ pub fn switch_mini_pos_state(c: &mut Canvas, x: f32, y: f32, on: bool, pos: f32,
 
 /// Mini switch with knob position `pos` and press/lens spring progress `press`.
 pub fn switch_mini_pos_press_state(c: &mut Canvas, x: f32, y: f32, on: bool, pos: f32, press: f32, state: ControlState, theme: &ControlTheme) {
+    switch_mini_pos_press_anim_state(c, x, y, on, pos, press, 0.0, state, theme);
+}
+
+/// Mini switch with the lens wobble (`balanco`: -0.26..=0.26 horizontal
+/// stretch, may ring negative) driven by the knob velocity in the app.
+pub fn switch_mini_pos_press_anim_state(c: &mut Canvas, x: f32, y: f32, on: bool, pos: f32, press: f32, balanco: f32, state: ControlState, theme: &ControlTheme) {
     let value = if on { ToggleState::On } else { ToggleState::Off };
-    switch_render(c, x, y, value, state, SwitchSize::Mini, false, pos, press, theme);
+    switch_render(c, x, y, value, state, SwitchSize::Mini, false, pos, press, balanco, theme);
 }
 
 /// Knob travel (pt) between the off and on rest positions; used by apps that
@@ -593,14 +605,14 @@ pub fn switch_state(
 ) {
     let pos = if value == ToggleState::Off { 0.0 } else { 1.0 };
     let press = if state == ControlState::Pressed { 1.0 } else { 0.0 };
-    switch_render(c, x, y, value, state, size, glyphs, pos, press, theme);
+    switch_render(c, x, y, value, state, size, glyphs, pos, press, 0.0, theme);
 }
 
 /// Shared switch renderer with knob animation position (`pos` 0 = off side,
-/// 1 = on side). Real windows animate `pos`; static on/off use 1/0 and
-/// reproduce the measured pictures. Sequoia keeps its opaque circle knob and
-/// asset state colors; Tahoe/Golden Gate use the measured track/glass knob
-/// geometry and pressed glass states.
+/// 1 = on side) and lens wobble (`balanco`). Real windows animate `pos` and
+/// `balanco`; static on/off use 1/0 and 0.0 and reproduce the measured pictures.
+/// Sequoia keeps its opaque circle knob and asset state colors; Tahoe/Golden
+/// Gate use the measured track/glass knob geometry and pressed glass states.
 #[allow(clippy::too_many_arguments)]
 fn switch_render(
     c: &mut Canvas,
@@ -612,6 +624,7 @@ fn switch_render(
     glyphs: bool,
     pos: f32,
     press: f32,
+    balanco: f32,
     theme: &ControlTheme,
 ) {
     let dark = theme.dark();
@@ -732,7 +745,13 @@ fn switch_render(
         let held_h = kh * lens_scale;
         let k_pt = held_h / 120.0;
         let optics = vidro::LensOptics::switch_lens();
-        let lens = vidro::pressed_lens(press, kw / k_pt, kh / k_pt, held_w / k_pt, held_h / k_pt, 1.0, &optics);
+        let mut lens = vidro::pressed_lens(press, kw / k_pt, kh / k_pt, held_w / k_pt, held_h / k_pt, 1.0, &optics);
+        // Movement wobble: positive `balanco` stretches the lens along the track and slims it
+        // vertically; negative recoil squashes it horizontally and makes it taller, like jelly.
+        let b = balanco.clamp(-0.26, 0.26);
+        lens.stretch_x = 1.0 + b;
+        lens.stretch_y = 1.0 - 0.55 * b;
+        lens.shift_x = -b * 60.0;
         let (fc, fe) = switch_frost_colors(theme, state, on);
         let d = vidro::LensDraw {
             center: (kx + kw / 2.0, ky + kh / 2.0),

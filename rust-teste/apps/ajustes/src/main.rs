@@ -320,10 +320,15 @@ struct M {
     search_y: f32,
     account_y: f32,
 }
-/// Animação de uma chave: posição do pino (0 = lado desligado, 1 = ligado) e mola de pressão da lente.
+/// Animação de uma chave: posição do pino (0 = lado desligado, 1 = ligado), mola de pressão da lente
+/// e o balanço (esticamento horizontal da lente, que oscila como gelatina enquanto o pino anda).
 struct ToggleAnim {
     pos: comum::movimento::Animado,
     press: comum::movimento::Animado,
+    balanco: comum::movimento::Animado,
+    /// posição do pino no último quadro e velocidade suavizada (frações da pista por segundo)
+    pos_visto: f32,
+    vel: f32,
 }
 /// Arrasto de uma chave no estilo Liquid Glass: o pino segue o ponteiro e, ao soltar, um toque alterna
 /// ou um arrasto/flick decide pelo lado em que parou ou pela velocidade.
@@ -1654,9 +1659,9 @@ fn mola_pos_chave() -> comum::movimento::Mola {
         comum::movimento::Mola::new(std::f32::consts::TAU / 15.0, 0.3)
     }
 }
-fn mola_pos_arrasto() -> comum::movimento::Mola {
-    // enquanto o ponteiro arrasta: omega 40, zeta 1
-    comum::movimento::Mola::new(std::f32::consts::TAU / 40.0, 0.0)
+fn mola_balanco() -> comum::movimento::Mola {
+    // lente gelatinosa: ω ≈ 15,5, ζ ≈ 0,16 (quique 0,84) — estica ao andar e oscila "fuyo-fuyo" ao parar
+    comum::movimento::Mola::new(std::f32::consts::TAU / 15.5, 0.84)
 }
 fn mola_valor_slider() -> comum::movimento::Mola {
     // motionSmoothing 30, amortecimento crítico
@@ -1666,12 +1671,12 @@ fn reduzir_movimento() -> bool {
     setting("reduzir_movimento", "0") == "1"
 }
 
-/// Estado visual atual de uma chave: (posição do pino, pressão da lente).
-fn toggle_view(key: &str, on: bool) -> (f32, f32) {
+/// Estado visual atual de uma chave: (posição do pino, pressão da lente, balanço da lente).
+fn toggle_view(key: &str, on: bool) -> (f32, f32, f32) {
     if let Some((an, _)) = a().toggle_anim.get(key) {
-        (an.pos.valor.clamp(0.0, 1.0), an.press.valor)
+        (an.pos.valor.clamp(0.0, 1.0), an.press.valor, an.balanco.valor)
     } else {
-        (if on { 1.0 } else { 0.0 }, 0.0)
+        (if on { 1.0 } else { 0.0 }, 0.0, 0.0)
     }
 }
 
@@ -1684,7 +1689,7 @@ fn slider_view(key: &str, actual: f32) -> (f32, f32, f32) {
     }
 }
 
-fn draw_toggle(c: &Ctx, r: RectF, on: bool, t: f32, press: f32, enabled: bool, grande: bool) {
+fn draw_toggle(c: &Ctx, r: RectF, on: bool, t: f32, press: f32, balanco: f32, enabled: bool, grande: bool) {
     let dark = a().dark;
     unsafe {
         if leo() {
@@ -1710,9 +1715,9 @@ fn draw_toggle(c: &Ctx, r: RectF, on: bool, t: f32, press: f32, enabled: bool, g
         let pos = t.clamp(0.0, 1.0);
         let estado = if enabled { comum::controls::ControlState::Normal } else { comum::controls::ControlState::Disabled };
         if grande {
-            comum::controls::d2d::switch_pos_press(&c.rt, &tema, x, y, on, pos, press, estado);
+            comum::controls::d2d::switch_pos_press_anim(&c.rt, &tema, x, y, on, pos, press, balanco, estado);
         } else {
-            comum::controls::d2d::switch_mini_pos_press(&c.rt, &tema, x, y, on, pos, press, estado);
+            comum::controls::d2d::switch_mini_pos_press_anim(&c.rt, &tema, x, y, on, pos, press, balanco, estado);
         }
     }
 }
@@ -1952,8 +1957,8 @@ fn draw_row(c: &Ctx, r: &Row, rr_: RectF, gi: usize, ri: usize) {
             Kind::Toggle => {
                 let on = r.get.as_ref().map(|g| g()).unwrap_or(false);
                 let key = row_key(gi, ri);
-                let (pos, press) = toggle_view(&key, on);
-                draw_toggle(c, rr_, on, pos, press, r.enabled, r.switch_large);
+                let (pos, press, balanco) = toggle_view(&key, on);
+                draw_toggle(c, rr_, on, pos, press, balanco, r.enabled, r.switch_large);
                 a().hits.push(hit(H::Toggle, rr_, gi_, ri_));
                 // regular: Sequoia 38 / Tahoe 44 / Golden Gate 54 + 12 de respiro; mini: 26/36 + 14
                 right -= if golden() && r.switch_large {
@@ -3306,10 +3311,19 @@ fn begin_toggle(h: &Hit, p: Ponto) {
     let travel = comum::controls::switch_travel(&tema, size).max(1.0);
     let mola_pos = mola_pos_chave();
     let mola_pr = mola_press();
+    let mola_ba = mola_balanco();
     let entry = a().toggle_anim.entry(key.clone()).or_insert_with(|| {
         let mut pos = comum::movimento::Animado::new(if on { 1.0 } else { 0.0 }, mola_pos);
         pos.alvo = if on { 1.0 } else { 0.0 };
-        (ToggleAnim { pos, press: comum::movimento::Animado::new(0.0, mola_pr) }, now)
+        let v = pos.valor;
+        let an = ToggleAnim {
+            pos,
+            press: comum::movimento::Animado::new(0.0, mola_pr),
+            balanco: comum::movimento::Animado::new(0.0, mola_ba),
+            pos_visto: v,
+            vel: 0.0,
+        };
+        (an, now)
     });
     entry.1 = now;
     entry.0.press.animar_para(1.0, mola_pr);
@@ -3332,8 +3346,9 @@ fn begin_toggle(h: &Hit, p: Ponto) {
     invalidate();
 }
 
-/// Movimento do ponteiro durante o toque/arrasto da chave. O pino segue `startPos + dx/travel`;
-/// a velocidade recente (janela de 80 ms) fica guardada para o flick na soltura.
+/// Movimento do ponteiro durante o toque/arrasto da chave. O pino acompanha o ponteiro 1:1
+/// (`startPos + dx/travel`, sem mola atrasando nem zona morta); o deslocamento mínimo só decide
+/// se foi toque ou arrasto. A velocidade recente (janela de 80 ms) fica guardada para o flick.
 fn toggle_drag_to(p: Ponto) {
     let now = std::time::Instant::now();
     let Some(d) = a().toggle_drag.as_mut() else { return };
@@ -3342,16 +3357,18 @@ fn toggle_drag_to(p: Ponto) {
         d.trail.remove(0);
     }
     let dx = p.x - d.start_x;
-    if !d.moved && dx.abs() < 3.0 {
-        return;
+    if dx.abs() >= 3.0 {
+        d.moved = true;
     }
-    d.moved = true;
     let drag_pos = (d.start_pos + dx / d.travel.max(1.0)).clamp(0.0, 1.0);
     d.drag_pos = Some(drag_pos);
     let key = d.key.clone();
-    if let Some((an, ultimo)) = a().toggle_anim.get_mut(&key) {
-        an.pos.animar_para(drag_pos, mola_pos_arrasto());
-        *ultimo = now;
+    if let Some((an, _)) = a().toggle_anim.get_mut(&key) {
+        // Seguimento direto: o pino não fica para trás do ponteiro (a lente recebe a velocidade
+        // pelo passo do quadro e balança).
+        an.pos.valor = drag_pos;
+        an.pos.alvo = drag_pos;
+        an.pos.velocidade = 0.0;
     }
     invalidate();
 }
@@ -3389,10 +3406,9 @@ fn finish_toggle(commit: bool, release_x: f32) {
     }
     let mola_pos = mola_pos_chave();
     let mola_pr = mola_press();
-    if let Some((an, ultimo)) = a().toggle_anim.get_mut(&d.key) {
+    if let Some((an, _)) = a().toggle_anim.get_mut(&d.key) {
         an.pos.animar_para(if next { 1.0 } else { 0.0 }, mola_pos);
         an.press.animar_para(0.0, mola_pr);
-        *ultimo = now;
     }
     if unsafe { GetCapture() } == a().hwnd {
         unsafe { let _ = ReleaseCapture(); }
@@ -3611,8 +3627,12 @@ fn step_anims() -> bool {
     }
     more |= a().side_s.step(now, side_max_scroll(), sc);
     let reduzir = reduzir_movimento();
-    // chaves: posição (mola ω15) + pressão da lente (mola ω16, ζ0.6). A lente enche enquanto o
-    // ponteiro segura ou enquanto o pino ainda viaja |pos − alvo| > 0,08.
+    // chaves: posição (mola ω15), pressão da lente (mola ω16, ζ0.6) e balanço (mola ω15,5, ζ0.16).
+    // A lente fica clara enquanto o ponteiro segura, o pino viaja (|pos − alvo| > 0,08) ou o
+    // balanço ainda oscila; o balanço segue a velocidade do pino (esticada no sentido do movimento
+    // e depois "fuyo-fuyo" em torno de zero até assentar).
+    let vidro = ctl_tema(a().dark).generation != comum::controls::Generation::Sequoia;
+    let mola_ba = mola_balanco();
     let mut mais_chaves = false;
     let drag_key = a().toggle_drag.as_ref().map(|d| d.key.clone());
     {
@@ -3624,16 +3644,41 @@ fn step_anims() -> bool {
             if reduzir {
                 an.pos.snap(an.pos.alvo);
                 an.press.snap(if segurando { 1.0 } else { 0.0 });
+                an.balanco.snap(0.0);
+                an.pos_visto = an.pos.valor;
+                an.vel = 0.0;
                 return segurando;
             }
-            let viajando = !segurando && (an.pos.valor - an.pos.alvo).abs() > 0.08;
-            an.press.animar_para(if segurando || viajando { 1.0 } else { 0.0 }, mola_press());
-            let mp = an.press.step(dt);
             let mv = an.pos.step(dt);
-            mais_chaves |= mp || mv;
+            // velocidade do pino (frações da pista por segundo), suavizada em ~28 ms para a lente
+            let bruta = if dt > 1e-4 { ((an.pos.valor - an.pos_visto) / dt).clamp(-40.0, 40.0) } else { 0.0 };
+            an.vel += (bruta - an.vel) * (dt * 36.0).min(1.0);
+            if an.vel.abs() < 0.002 {
+                an.vel = 0.0;
+            }
+            an.pos_visto = an.pos.valor;
+            let viajando = !segurando && (an.pos.valor - an.pos.alvo).abs() > 0.08;
+            let oscilando = vidro && (an.balanco.valor.abs() > 0.015 || an.balanco.velocidade.abs() > 0.12);
+            an.press.animar_para(if segurando || viajando || oscilando { 1.0 } else { 0.0 }, mola_press());
+            let mp = an.press.step(dt);
+            let mw = if vidro {
+                let alvo_b = (an.vel * 0.045).clamp(-0.20, 0.20);
+                an.balanco.animar_para(alvo_b, mola_ba);
+                let mexendo = an.balanco.step(dt);
+                if an.balanco.valor.abs() < 0.008 && an.balanco.velocidade.abs() < 0.10 {
+                    an.balanco.snap(0.0);
+                    false
+                } else {
+                    mexendo
+                }
+            } else {
+                an.balanco.snap(0.0);
+                false
+            };
+            mais_chaves |= mp || mv || mw;
             // Enquanto o ponteiro segura a chave a entrada fica viva mesmo parada (a lente
-            // continua pressionada); fora disso some quando as duas molas assentam.
-            mp || mv || segurando
+            // continua pressionada); fora disso some quando as molas assentam.
+            mp || mv || mw || segurando
         });
     }
     more |= mais_chaves;

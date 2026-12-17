@@ -26,7 +26,7 @@ use super::parts::{
     checkbox_value_state, combo_box as canvas_combo_box, date_field as canvas_date_field,
     help_button as canvas_help_button, popup_face, progress as canvas_progress,
     radio_value_state, search_field as canvas_search_field, slider_state_anim as canvas_slider_state_anim,
-    stepper_state, switch_mini_pos_press_state, switch_pos_press_state, switch_size_for,
+    stepper_state, switch_mini_pos_press_anim_state, switch_pos_press_anim_state, switch_size_for,
     text_field as canvas_text_field, ToggleState, StepperPress,
 };
 use super::theme::{Accent, ControlState, ControlTheme, Generation, Mode};
@@ -53,7 +53,7 @@ struct Chave {
     pos: u8,
     /// Quantized press/lens spring (-0.12..=1.15 mapped to 0..=255).
     press: u8,
-    /// Quantized slider velocity stretch (-0.04..=0.04 mapped to -127..=127).
+    /// Quantized slider velocity stretch (-0.04..=0.04) / switch lens wobble (-0.26..=0.26).
     estica: i16,
     /// Quantized value (0..=65535) of sliders/progress bars; part of the key so the bitmap follows changes.
     valor: u16,
@@ -136,6 +136,10 @@ fn quant_press(p: f32) -> u8 {
 
 fn quant_estica(e: f32) -> i16 {
     ((e / 0.04).clamp(-1.0, 1.0) * 127.0).round() as i16
+}
+
+fn quant_balanco(b: f32) -> i16 {
+    ((b / 0.26).clamp(-1.0, 1.0) * 127.0).round() as i16
 }
 
 fn chave(tipo: u8, tema: &ControlTheme, estado: ControlState, flags: u8, w: f32, h: f32) -> Chave {
@@ -305,17 +309,24 @@ pub fn switch_pos(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, l
 }
 
 /// Animated switch with the Liquid Glass press/lens spring (`press`: 0 resting
-/// frosted pill, 1 held clear lens, may overshoot past 1). While pressed or
+/// frosted pill, 1 held clear lens, may overshoot). While pressed or
 /// travelling the knob swells into a refracting pill.
 pub fn switch_pos_press(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, ligado: bool, pos: f32, press: f32, estado: ControlState) {
+    switch_pos_press_anim(rt, tema, x, y, ligado, pos, press, 0.0, estado);
+}
+
+/// Animated switch with press spring and movement wobble (`balanco`: -0.26..=0.26
+/// horizontal stretch of the lens, negative squashes it and makes it taller).
+pub fn switch_pos_press_anim(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, ligado: bool, pos: f32, press: f32, balanco: f32, estado: ControlState) {
     let (w, h) = switch_size(tema);
     let pos = pos.clamp(0.0, 1.0);
     let mut k = chave(5, tema, estado, ligado as u8, w, h);
     k.pos = (pos * 127.0).round() as u8;
     k.press = quant_press(press);
+    k.estica = quant_balanco(balanco);
     let m = margem_chave(tema);
     desenhar(rt, k, x, y, w, h, m, |c, o| {
-        switch_pos_press_state(c, o, o, ligado, pos, press, estado, tema)
+        switch_pos_press_anim_state(c, o, o, ligado, pos, press, balanco, estado, tema)
     });
 }
 
@@ -332,15 +343,21 @@ pub fn switch_mini_pos(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f
 
 /// Animated mini switch with the Liquid Glass press/lens spring.
 pub fn switch_mini_pos_press(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, ligado: bool, pos: f32, press: f32, estado: ControlState) {
+    switch_mini_pos_press_anim(rt, tema, x, y, ligado, pos, press, 0.0, estado);
+}
+
+/// Animated mini switch with press spring and movement wobble (`balanco`).
+pub fn switch_mini_pos_press_anim(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, ligado: bool, pos: f32, press: f32, balanco: f32, estado: ControlState) {
     let (w, h) = switch_size_mini(tema);
     let pos = pos.clamp(0.0, 1.0);
     // flag 0x80 distinguishes the mini bitmap from the regular one in the cache
     let mut k = chave(5, tema, estado, (ligado as u8) | 0x80, w, h);
     k.pos = (pos * 127.0).round() as u8;
     k.press = quant_press(press);
+    k.estica = quant_balanco(balanco);
     let m = margem_chave(tema);
     desenhar(rt, k, x, y, w, h, m, |c, o| {
-        switch_mini_pos_press_state(c, o, o, ligado, pos, press, estado, tema)
+        switch_mini_pos_press_anim_state(c, o, o, ligado, pos, press, balanco, estado, tema)
     });
 }
 
