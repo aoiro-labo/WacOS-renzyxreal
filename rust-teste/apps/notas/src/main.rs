@@ -1738,6 +1738,14 @@ unsafe fn render(rt: &ID2D1RenderTarget) {
         rt.FillRectangle(&rf(0.0, 0.0, sw, ch), &br);
     }
     if th {
+        // no Tahoe ativo o painel e um furo transparente na swap chain e o vidro desfocado da Composicao aparece por
+        // baixo (tahoe::frame + set_panel), como no Finder/Ajustes/Musica; inativo/fallback e opaco neutro
+        let vidro = GFX.get().is_some() && a().active;
+        if vidro {
+            comum::tahoe::set_panel(a().hwnd, pr, 18.0);
+        } else {
+            comum::tahoe::set_panel(a().hwnd, rf(0.0, 0.0, 0.0, 0.0), 0.0);
+        }
         let mut furou = false;
         let mut pintou = false;
         if let Ok(f) = rt.GetFactory() {
@@ -1756,8 +1764,11 @@ unsafe fn render(rt: &ID2D1RenderTarget) {
                 let kf = k as f32;
                 comum::squircle::fill(rt, &br, rf(pr.left - kf * 0.5, pr.top + kf * 0.6, pr.right + kf * 0.5, pr.bottom + kf * 1.2), 18.0 + kf, col(0.0, 0.0, 0.0, if a().dark { 0.10 } else { 0.03 }));
             }
-            // o painel de vidro usa o mesmo canto continuo (squircle 18) do furo e dos apps do app2d/Finder
-            if let (Some(body), Some(linha)) = (comum::squircle::squircle(&f, pr, 18.0), comum::squircle::squircle(&f, inflate(pr, -0.5), 17.5)) {
+            if vidro {
+                furar_painel(rt, pr, 18.0);
+                comum::tahoe::panel(rt, &br, pr, 18.0, a().dark);
+                pintou = true;
+            } else if let (Some(body), Some(linha)) = (comum::squircle::squircle(&f, pr, 18.0), comum::squircle::squircle(&f, inflate(pr, -0.5), 17.5)) {
                 br.SetColor(&pal.side);
                 rt.FillGeometry(&body, &br, None);
                 br.SetColor(&if a().dark { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.08) });
@@ -1773,8 +1784,7 @@ unsafe fn render(rt: &ID2D1RenderTarget) {
             fill_rr(rt, &br, pr, 18.0, pal.side);
             stroke_rr(rt, &br, inflate(pr, -0.5), 17.5, if a().dark { col(1.0, 1.0, 1.0, 0.12) } else { col(0.0, 0.0, 0.0, 0.08) }, 1.0);
         }
-    } else {
-        br.SetColor(&pal.side);
+
         rt.FillRectangle(&rf(0.0, 0.0, sw, ch), &br);
     }
     let gal = a().gallery;
@@ -1852,25 +1862,68 @@ fn sombra_update() {
         sh.update();
     }
 }
+static ESTILO_VIDRO: Global<Option<(bool, bool)>> = Global::new(None);
+/// aplica o quadro do tema: no Tahoe/Golden o vidro da Composicao (frame + veu) e os cantos continuos 26/16 com
+/// contorno (como o Finder/Ajustes/Musica); no Sequoia/Leopard o DWM volta a cuidar do quadro e do acrilico
+unsafe fn aplicar_estilo_vidro() {
+    let h = a().hwnd;
+    if h.0.is_null() || GFX.get().is_none() {
+        return;
+    }
+    let reduce = comum::ajustes::setting("reduzir_transparencia", "0") == "1";
+    *ESTILO_VIDRO.get() = Some((a().dark, reduce));
+    if semaforo::liquid() && !semaforo::leopard() {
+        comum::tahoe::frame(h, true);
+        comum::tahoe::size_estilo(h, a().dark, reduce, false);
+        if let Some(sh) = SOMBRA.get().as_mut() {
+            sh.set_radius(comum::tahoe::window_r(semaforo::aqua()));
+            sh.refresh();
+        }
+    } else {
+        comum::tahoe::frame(h, false);
+        let border = if a().dark { app2d::colorref(88, 88, 92) } else { app2d::colorref(196, 196, 200) };
+        let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(34), &border as *const _ as *const c_void, 4);
+        if !semaforo::leopard() {
+            let backdrop = 3i32;
+            let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(38), &backdrop as *const _ as *const c_void, 4);
+        }
+    }
+}
+/// apaga (deixa transparente) uma area ja pintada na swap chain: ali aparece o vidro da Composicao
+unsafe fn furar_painel(rt: &ID2D1RenderTarget, r: RectF, rad: f32) {
+    let Ok(dc) = rt.cast::<ID2D1DeviceContext>() else { return };
+    let Ok(f) = rt.GetFactory() else { return };
+    let Some(g) = comum::squircle::squircle(&f, r, rad) else { return };
+    let Ok(bb) = rt.CreateSolidColorBrush(&col(0.0, 0.0, 0.0, 0.0), None) else { return };
+    dc.SetPrimitiveBlend(comum::windows::Win32::Graphics::Direct2D::D2D1_PRIMITIVE_BLEND_COPY);
+    dc.FillGeometry(&g, &bb, None);
+    dc.SetPrimitiveBlend(comum::windows::Win32::Graphics::Direct2D::D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+}
 unsafe fn paint_gfx(g: &comum::tahoe::Gfx) {
     let h = a().hwnd;
+    let reduce = comum::ajustes::setting("reduzir_transparencia", "0") == "1";
+    if *ESTILO_VIDRO.get() != Some((a().dark, reduce)) {
+        aplicar_estilo_vidro();
+    }
     let Some(dc) = g.begin(GetDpiForWindow(h) as f32) else { return };
     let rt: ID2D1RenderTarget = dc.cast().unwrap();
     a().rt = Some(rt.clone());
     rt.Clear(Some(&col(0.0, 0.0, 0.0, 0.0)));
-    // os cantos redondos da janela (16 no Tahoe e no Golden Gate, 12 no Sequoia): sem isso o conteúdo ia até o canto
-    // reto e sobrava um pedaço branco fora do arco da borda
+    // cantos: no Tahoe/Golden canto continuo de 26/16 (como Finder/Ajustes/Musica); no Sequoia o recorte de 12
     let (cw, ch) = client_dip();
+    let liquido = semaforo::liquid() && !semaforo::leopard();
     let r_ = if IsZoomed(h).as_bool() {
         0.0
-    } else if semaforo::liquid() {
-        16.0
+    } else if liquido {
+        comum::tahoe::window_r(semaforo::aqua())
     } else {
         12.0
     };
     let mut pushed = false;
     if r_ > 0.0 {
-        if let Ok(f) = rt.GetFactory() {
+        if liquido {
+            pushed = comum::tahoe::push_window_clip(&dc, cw, ch, r_);
+        } else if let Ok(f) = rt.GetFactory() {
             if let Ok(g) = f.CreateRoundedRectangleGeometry(&rr(rf(0.0, 0.0, cw, ch), r_, r_)) {
                 let lp = D2D1_LAYER_PARAMETERS {
                     contentBounds: rf(-1e9, -1e9, 1e9, 1e9),
@@ -1890,17 +1943,13 @@ unsafe fn paint_gfx(g: &comum::tahoe::Gfx) {
     render(&rt);
     if pushed {
         rt.PopLayer();
-        if cantos_win10() {
-            // o contorno do Mac (no Windows 11 é a borda fina do DWM): Sequoia, um fio escuro por fora e, no escuro, um
-            // claro por dentro (o mesmo de tahoe::sequoia_rim, no retângulo arredondado do recorte acima)
-            let dark = a().dark;
-            if semaforo::liquid() {
-                br_rim(&rt, rf(0.5, 0.5, cw - 0.5, ch - 0.5), r_ - 0.5, if dark { col(1.0, 1.0, 1.0, 0.16) } else { col(0.0, 0.0, 0.0, 0.16) });
-            } else {
-                br_rim(&rt, rf(0.5, 0.5, cw - 0.5, ch - 0.5), r_ - 0.5, if dark { col(0.0, 0.0, 0.0, 0.85) } else { col(0.0, 0.0, 0.0, 0.22) });
-                if dark {
-                    br_rim(&rt, rf(1.5, 1.5, cw - 1.5, ch - 1.5), r_ - 1.5, col(1.0, 1.0, 1.0, 0.13));
-                }
+        if liquido {
+            if let Ok(rb) = rt.CreateSolidColorBrush(&col(1.0, 1.0, 1.0, 1.0), None) {
+                comum::tahoe::window_rim(&rt, &rb, cw, ch, r_, a().dark);
+            }
+        } else if cantos_win10() {
+            if let Ok(rb) = rt.CreateSolidColorBrush(&col(1.0, 1.0, 1.0, 1.0), None) {
+                comum::tahoe::sequoia_rim(&rt, &rb, cw, ch, r_, a().dark);
             }
         }
     }
@@ -1930,7 +1979,7 @@ fn quadro_win10(h: HWND) {
         sh.set_radius(if !w10 {
             0.0
         } else if semaforo::liquid() {
-            16.0
+            comum::tahoe::window_r(semaforo::aqua())
         } else {
             12.0
         });
@@ -2911,6 +2960,7 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 a().dark = app2d::dark() && !semaforo::leopard();
                 let dm = BOOL::from(a().dark);
                 let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(20), &dm as *const _ as *const c_void, 4);
+                aplicar_estilo_vidro();
                 editor::set_dark(a().dark);
                 invalidate();
             }
@@ -3436,6 +3486,7 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
         // tema trocado nos Ajustes (comum::tema::avisar)
             _ if comum::tema::mudou(m) => {
                 a().dark = app2d::dark() && !semaforo::leopard();
+                aplicar_estilo_vidro();
                 editor::set_dark(a().dark);
                 invalidate();
             }
@@ -3897,18 +3948,15 @@ fn main() {
         let _ = DwmExtendFrameIntoClientArea(h, &mg);
         let dm = BOOL::from(dark);
         let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(20), &dm as *const _ as *const c_void, 4);
-        let border = if dark { app2d::colorref(88, 88, 92) } else { app2d::colorref(196, 196, 200) };
-        let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(34), &border as *const _ as *const c_void, 4);
-        let backdrop = 3i32; // DWMSBT_TRANSIENTWINDOW: acrílico (a barra lateral é transparente)
-        let _ = DwmSetWindowAttribute(h, DWMWINDOWATTRIBUTE(38), &backdrop as *const _ as *const c_void, 4);
         match comum::tahoe::Gfx::init(h) {
             Some(g) => *GFX.get() = Some(g),
             None => {
-                MessageBoxW(None, &HSTRING::from(tr("Não foi possível iniciar o Direct2D. Veja notas.log.")), &HSTRING::from(tr("Notas")), MB_ICONERROR);
+                MessageBoxW(None, &HSTRING::from(tr("Nao foi possivel iniciar o Direct2D. Veja notas.log.")), &HSTRING::from(tr("Notas")), MB_ICONERROR);
                 std::process::exit(1);
             }
         }
         *SOMBRA.get() = Some(comum::tahoe::Shadow::create(h));
+        aplicar_estilo_vidro();
         quadro_win10(h);
         let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         // primeira nota da pasta (ou a última aberta)
