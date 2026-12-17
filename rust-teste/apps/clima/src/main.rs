@@ -11,6 +11,7 @@ use comum::windows::Win32::Graphics::Direct2D::*;
 use comum::windows::Win32::Graphics::DirectWrite::*;
 use comum::windows::Win32::Graphics::Gdi::HDC;
 use comum::windows::Win32::System::Time::*;
+use comum::windows::Win32::UI::Input::Ime::*;
 use comum::windows::Win32::UI::Input::KeyboardAndMouse::*;
 use comum::windows::Win32::UI::WindowsAndMessaging::*;
 use comum::*;
@@ -25,6 +26,8 @@ const WM_FIELDLOST: u32 = WM_APP + 77;
 const WM_MAPA: u32 = WM_APP + 7;
 const TIMER_FORECAST: usize = 1;
 const TIMER_SKY: usize = 2;
+const TIMER_ANIM: usize = 3;
+const TIMER_CARETA: usize = 4;
 
 #[allow(dead_code)]
 #[derive(Clone, Default)]
@@ -140,6 +143,12 @@ struct App {
     swipe_aberto: Option<i32>,
     swipe_dx: f32,
     swipe_arrasto: Option<(i32, f32, f32)>,
+    side_anim: f32,
+    side_animando: bool,
+    search: comum::campo::TextField,
+    search_foco: bool,
+    caret_vis: bool,
+    g_search: Option<RectF>,
     mapa: Option<Mapa>,
     mapa_bmps: Vec<BmpTile>,
     mapa_aberto: bool,
@@ -911,6 +920,8 @@ fn renomear(i: usize) {
         return; // o "Meu Local" tem o rótulo do app
     }
     a().side = true;
+    a().side_anim = 1.0;
+    fechar_busca();
     let g = bar() > 0.0;
     // as mesmas posições dos cartões em tahoe_ui::sidebar_card e paint()
     let (y, x0, x1) = if g {
@@ -935,20 +946,92 @@ fn renomear(i: usize) {
     invalidate();
 }
 
+/// abre/fecha a barra lateral: no Tahoe desliza como no Safari (mola suave), nos outros temas troca na hora
+fn definir_lateral(h: HWND, aberto: bool) {
+    a().side = aberto;
+    a().swipe_aberto = None;
+    a().swipe_dx = 0.0;
+    a().swipe_arrasto = None;
+    if !aberto {
+        fechar_busca();
+    }
+    if !side_tahoe() || a().reduce_motion {
+        a().side_anim = if aberto { 1.0 } else { 0.0 };
+        a().side_animando = false;
+        unsafe {
+            let _ = KillTimer(h, TIMER_ANIM);
+        }
+    } else {
+        let alvo = if aberto { 1.0 } else { 0.0 };
+        if (a().side_anim - alvo).abs() <= 0.001 {
+            a().side_anim = alvo;
+        } else if !a().side_animando {
+            a().side_animando = true;
+            unsafe {
+                let _ = SetTimer(h, TIMER_ANIM, 15, None);
+            }
+        }
+    }
+    invalidate();
+}
+
+/// posiciona a janela de composição do IME logo abaixo do campo de busca (campo desenhado pelo app)
+fn pos_ime_busca() {
+    let Some(sr) = a().g_search else { return };
+    let s_ = sc();
+    let tw = text_w(tf("searchg"), &a().search.string());
+    let x = (sr.left + 30.0 + tw.min((sr.right - sr.left - 44.0).max(0.0))) * s_;
+    let y = (sr.bottom - 6.0) * s_;
+    unsafe {
+        let h = wnd();
+        let imc = ImmGetContext(h);
+        if imc.is_invalid() {
+            return;
+        }
+        let cf = COMPOSITIONFORM { dwStyle: CFS_POINT, ptCurrentPos: POINT { x: x.round() as i32, y: y.round() as i32 }, ..Default::default() };
+        let _ = ImmSetCompositionWindow(imc, &cf);
+        let _ = ImmReleaseContext(h, imc);
+    }
+}
+
+/// campo de busca do painel lateral: desenhado com DirectWrite (sem o EDIT nativo, que ficava um retângulo
+/// opaco feio dentro do vidro), com cursor piscando, seleção, IME e teclado tratados em proc_
+fn abrir_busca_ui() {
+    a().search_foco = true;
+    a().caret_vis = true;
+    a().side = true;
+    a().swipe_aberto = None;
+    a().swipe_dx = 0.0;
+    a().swipe_arrasto = None;
+    unsafe {
+        let h = wnd();
+        let _ = KillTimer(h, TIMER_CARETA);
+        let _ = SetTimer(h, TIMER_CARETA, 530, None);
+    }
+    pos_ime_busca();
+    invalidate();
+}
+
+fn fechar_busca() {
+    if a().search_foco {
+        a().search_foco = false;
+        a().search.set_text("", false);
+        a().caret_vis = false;
+        unsafe {
+            let _ = KillTimer(wnd(), TIMER_CARETA);
+        }
+        invalidate();
+    }
+}
+
 fn open_search() {
     let g = bar() > 0.0;
-    // o campo de edição fica dentro do campo de busca desenhado em tahoe_ui::paint_golden (à esquerda do "+")
-    let fr = if g {
-        let th = side_tahoe();
-        let sy = if th { 8.0 } else { 0.0 };
-        let pr = side_panel_rect(270.0, size().height);
-        let sx0 = if th { pr.left + 9.0 } else { 9.0 };
-        let sx1 = if th { pr.right - 8.0 } else { 262.0 };
-        rf(sx0 + 28.0, 63.0 + sy, sx1 - 36.0 - 16.0, 97.0 + sy)
-    } else {
-        rf(12.0, 12.0, SB_W - 46.0, 36.0)
-    };
-    field_open(fr, "", if g { 14.0 } else { 13.0 }, false, |t, key| {
+    if g {
+        abrir_busca_ui();
+        return;
+    }
+    let fr = rf(12.0, 12.0, SB_W - 46.0, 36.0);
+    field_open(fr, "", 13.0, false, |t, key| {
         if key == VK_RETURN.0 as i32 {
             search(t);
         } else if key == VK_ESCAPE.0 as i32 {
@@ -1054,8 +1137,38 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 a().achados = *Box::from_raw(l.0 as *mut Vec<(String, Place)>);
                 a().achado = 0;
                 a().status.clear();
-                a().side = true;
+                if !a().side {
+                    definir_lateral(h, true);
+                }
                 invalidate();
+                return LRESULT(0);
+            }
+            WM_TIMER if w_.0 == TIMER_ANIM => {
+                let alvo = if a().side { 1.0 } else { 0.0 };
+                let d = alvo - a().side_anim;
+                if d.abs() <= 0.012 {
+                    a().side_anim = alvo;
+                    a().side_animando = false;
+                    let _ = KillTimer(h, TIMER_ANIM);
+                    if !a().side {
+                        a().g_search = None;
+                        if a().search_foco {
+                            fechar_busca();
+                        }
+                    }
+                } else {
+                    a().side_anim += d * 0.24;
+                }
+                invalidate();
+                return LRESULT(0);
+            }
+            WM_TIMER if w_.0 == TIMER_CARETA => {
+                if a().search_foco {
+                    a().caret_vis = !a().caret_vis;
+                    invalidate();
+                } else {
+                    let _ = KillTimer(h, TIMER_CARETA);
+                }
                 return LRESULT(0);
             }
             WM_TIMER if w_.0 == TIMER_FORECAST => {
@@ -1158,11 +1271,25 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return LRESULT(0);
             }
             WM_LBUTTONDOWN | WM_RBUTTONUP => {
+                let s_ = sc();
+                let (x, y) = (get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_);
                 if !app2d::s().field.h.0.is_null() {
                     field_close();
                 }
-                let s_ = sc();
-                let (x, y) = (get_x_lparam(l) as f32 / s_, get_y_lparam(l) as f32 / s_);
+                if a().search_foco {
+                    if m == WM_LBUTTONDOWN && a().g_search.as_ref().is_some_and(|r| in_rect(r, x, y)) {
+                        let shift = key_down(VK_SHIFT.0);
+                        let fmt: IDWriteTextFormat = tf("searchg").clone();
+                        a().search.click(dw(), &fmt, pt(x, y), shift);
+                        a().caret_vis = true;
+                        let _ = KillTimer(h, TIMER_CARETA);
+                        let _ = SetTimer(h, TIMER_CARETA, 530, None);
+                        pos_ime_busca();
+                        invalidate();
+                        return LRESULT(0);
+                    }
+                    fechar_busca();
+                }
                 if a().mapa_aberto {
                     if m == WM_LBUTTONDOWN {
                         let fechar = a().g_overlay_close.as_ref().is_some_and(|r| in_rect(r, x, y));
@@ -1187,6 +1314,9 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     if !in_rect(&ht.r, x, y) {
                         continue;
                     }
+                    if !a().side && matches!(ht.kind, 1 | 2 | 9) {
+                        continue;
+                    }
                     match ht.kind {
                         9 => {
                             if m == WM_LBUTTONDOWN {
@@ -1195,14 +1325,9 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                             return LRESULT(0);
                         }
                         3 => {
-                            a().side = !a().side;
-                            invalidate();
+                            definir_lateral(h, !a().side);
                         }
                         2 => {
-                            if !a().side {
-                                a().side = true;
-                                paint();
-                            }
                             open_search();
                             invalidate();
                         }
@@ -1269,10 +1394,60 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 return LRESULT(0);
             }
+            WM_CHAR => {
+                if a().search_foco {
+                    let c = w_.0 as u32;
+                    if c >= 32 && c != 127 {
+                        if c <= 0xFFFF {
+                            a().search.on_char(c as u16);
+                        } else if let Some(ch) = char::from_u32(c) {
+                            let mut b = [0u16; 2];
+                            for u_ in ch.encode_utf16(&mut b) {
+                                a().search.on_char(*u_);
+                            }
+                        }
+                        a().caret_vis = true;
+                        let _ = KillTimer(h, TIMER_CARETA);
+                        let _ = SetTimer(h, TIMER_CARETA, 530, None);
+                        pos_ime_busca();
+                        invalidate();
+                    }
+                    return LRESULT(0);
+                }
+                return DefWindowProcW(h, m, w_, l);
+            }
             WM_KEYDOWN => {
                 if w_.0 == VK_ESCAPE.0 as usize && a().mapa_aberto {
                     a().mapa_aberto = false;
                     invalidate();
+                    return LRESULT(0);
+                }
+                if a().search_foco {
+                    match VIRTUAL_KEY(w_.0 as u16) {
+                        VK_ESCAPE => {
+                            a().meu_local = false;
+                            fechar_busca();
+                            return LRESULT(0);
+                        }
+                        VK_RETURN => {
+                            let t = a().search.string();
+                            fechar_busca();
+                            if !t.trim().is_empty() {
+                                search(t);
+                            }
+                            return LRESULT(0);
+                        }
+                        _ => {}
+                    }
+                    let shift = key_down(VK_SHIFT.0);
+                    let ctrl = key_down(VK_CONTROL.0);
+                    if a().search.on_key(w_.0 as u16, shift, ctrl) {
+                        a().caret_vis = true;
+                        let _ = KillTimer(h, TIMER_CARETA);
+                        let _ = SetTimer(h, TIMER_CARETA, 530, None);
+                        pos_ime_busca();
+                        invalidate();
+                    }
                     return LRESULT(0);
                 }
                 let ctrl = key_down(VK_CONTROL.0);
@@ -1309,6 +1484,8 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_DESTROY => {
                 let _ = KillTimer(h, TIMER_SKY);
                 let _ = KillTimer(h, TIMER_FORECAST);
+                let _ = KillTimer(h, TIMER_ANIM);
+                let _ = KillTimer(h, TIMER_CARETA);
                 PostQuitMessage(0);
                 return LRESULT(0);
             }
@@ -1324,6 +1501,7 @@ fn main() {
     }
     *A.get() = Some(App {
         side: true,
+        side_anim: 1.0,
         file: data_path("clima.txt"),
         meu_local: tem_arg("--meu-local"),
         reduce_motion: reduced_motion(),
@@ -1422,6 +1600,7 @@ fn main() {
     show(h, SW_SHOWNORMAL);
     if a().meu_local {
         a().side = true;
+        a().side_anim = 1.0;
         paint();
         open_search();
         a().status = tr("Digite a cidade do Meu Local");

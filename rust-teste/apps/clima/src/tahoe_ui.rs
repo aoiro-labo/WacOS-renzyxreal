@@ -59,6 +59,18 @@ unsafe fn push_rr_clip(r: RectF, rad: f32) -> bool {
     true
 }
 
+/// apaga (deixa transparente) a area do painel na swap chain: ali aparece o vidro da Composicao
+unsafe fn furar_painel_pr(r: RectF, rad: f32) {
+    if let Ok(dc) = rt().cast::<ID2D1DeviceContext>() {
+        let Ok(f) = rt().GetFactory() else { return };
+        let Some(g) = comum::squircle::squircle(&f, r, rad) else { return };
+        dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
+        br().SetColor(&col(0.0, 0.0, 0.0, 0.0));
+        dc.FillGeometry(&g, br(), None);
+        dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
+    }
+}
+
 fn glass_card(r: RectF) {
     unsafe {
         let top = w_(0.20);
@@ -1419,32 +1431,99 @@ pub(super) fn paint_golden() {
         let white1 = rgb(255, 255, 255, 1.0);
         let escuro = dark();
         clear(if escuro { rgb(30, 30, 30, 1.0) } else { rgb(255, 255, 255, 1.0) });
-        let side = a().side;
-        let sbg = if side { SB } else { 0.0 };
+        let th = side_tahoe();
+        // Tahoe: o painel desliza como no Safari (side_anim 0..1); nos outros temas troca direto
+        let anim = if th {
+            a().side_anim.clamp(0.0, 1.0)
+        } else if a().side {
+            1.0
+        } else {
+            0.0
+        };
+        let painel = anim > 0.001;
+        let fora = (1.0 - anim) * (SB + 16.0);
+        let pr_painel = rf(8.0 - fora, 8.0, 8.0 + (SB - 12.0) - fora, sz.height - 8.0);
+        let sbg = if th {
+            if painel { (pr_painel.right + 4.0 * anim).max(0.0) } else { 0.0 }
+        } else if painel {
+            SB
+        } else {
+            0.0
+        };
         let sel = a().sel;
         let have = sel >= 0 && (sel as usize) < a().places.len();
         let pl = if have { a().places[sel as usize].clone() } else { Place::default() };
         sky_fill(rf(sbg, 0.0, sz.width, sz.height), &pl.wx);
 
-        if side {
-            let text_c = if escuro { rgb(245, 245, 247, 1.0) } else { rgb(29, 29, 31, 1.0) };
-            let gray = if escuro { rgb(152, 152, 157, 1.0) } else { rgb(134, 134, 139, 1.0) };
-            let pr = side_backdrop(sbg, sz.height, escuro);
-            let th = side_tahoe();
+        let text_c = if escuro { rgb(245, 245, 247, 1.0) } else { rgb(29, 29, 31, 1.0) };
+        let gray = if escuro { rgb(152, 152, 157, 1.0) } else { rgb(134, 134, 139, 1.0) };
+        if painel {
+            let pr: RectF;
+            if th {
+                pr = pr_painel;
+                let ativo = app2d::ativo();
+                for i in (1..=4).rev() {
+                    let i = i as f32;
+                    comum::squircle::fill(
+                        rt(),
+                        br(),
+                        rf(pr.left - i * 0.5, pr.top + i * 0.6, pr.right + i * 0.5, pr.bottom + i * 1.2),
+                        18.0 + i,
+                        col(0.0, 0.0, 0.0, if escuro { 0.10 } else { 0.03 }),
+                    );
+                }
+                if ativo {
+                    comum::tahoe::set_panel(wnd(), pr, 18.0);
+                    furar_painel_pr(pr, 18.0);
+                    comum::tahoe::panel(rt(), br(), pr, 18.0, escuro);
+                } else {
+                    comum::tahoe::set_panel(wnd(), rf(0.0, 0.0, 0.0, 0.0), 0.0);
+                    comum::squircle::fill(rt(), br(), pr, 18.0, app2d::sidebar_inativa(escuro));
+                    comum::squircle::stroke(
+                        rt(),
+                        br(),
+                        rf(pr.left + 0.25, pr.top + 0.25, pr.right - 0.25, pr.bottom - 0.25),
+                        17.75,
+                        if escuro { rgb(255, 255, 255, 0.12) } else { rgb(0, 0, 0, 0.07) },
+                        0.5,
+                    );
+                }
+            } else {
+                pr = side_backdrop(SB, sz.height, escuro);
+            }
             let sy = if th { 8.0 } else { 0.0 };
             let sx0 = if th { pr.left + 9.0 } else { 9.0 };
             let sx1 = if th { pr.right - 8.0 } else { 262.0 };
-            let tb = rf(if th { pr.right - 44.0 } else { 226.0 }, 8.0 + sy, if th { pr.right - 8.0 } else { 262.0 }, 44.0 + sy);
-            glass_button_sobre_vidro(tb, escuro, false);
-            icon_sidebar(pt((tb.left + tb.right) / 2.0, (tb.top + tb.bottom) / 2.0), text_c);
-            bar_button(tb);
-            hit(3, 0, tb);
-            // busca e botão de adicionar à direita do campo (sem base de vidro no painel: só o glifo)
+            let clip_p = if th { rf(pr.left + 2.0, 0.0, pr.right - 2.0, sz.height) } else { rf(0.0, 0.0, SB, sz.height) };
+            push_clip(clip_p);
+            // busca (texto desenhado pelo app, sem o EDIT nativo) e botão + só com o glifo
             let add = rf(sx1 - 36.0, 63.0 + sy, sx1, 99.0 + sy);
             let sr = rf(sx0, 63.0 + sy, add.left - 8.0, 97.0 + sy);
+            if a().side {
+                a().g_search = Some(sr);
+            }
             glass_field(sr, escuro);
+            let foco = a().search_foco;
+            let rad_sr = (sr.bottom - sr.top) / 2.0;
+            if foco {
+                fill(sr, if escuro { w_(0.06) } else { rgb(255, 255, 255, 0.35) }, rad_sr);
+                let ac = accent();
+                stroke_rect(inflate(sr, 1.5), col(ac.r, ac.g, ac.b, 0.55), rad_sr + 1.5, 2.5);
+            }
             icon_search(pt(sr.left + 18.0, sr.top + 17.0), gray, 0.9);
-            if app2d::s().field.h.0.is_null() {
+            if foco || !a().search.is_empty() {
+                let trr = rf(sr.left + 30.0, sr.top + 7.0, sr.right - 10.0, sr.bottom - 7.0);
+                let ac = accent();
+                let fmt: IDWriteTextFormat = tf("searchg").clone();
+                if let (Ok(tb), Ok(sb2), Ok(cb)) = (
+                    rt().CreateSolidColorBrush(&text_c, None),
+                    rt().CreateSolidColorBrush(&col(ac.r, ac.g, ac.b, 0.38), None),
+                    rt().CreateSolidColorBrush(&ac, None),
+                ) {
+                    let mostra = foco && a().caret_vis && app2d::ativo();
+                    a().search.draw(rt(), dw(), &fmt, trr, &tb.cast().unwrap(), &sb2.cast().unwrap(), &cb.cast().unwrap(), mostra, false);
+                }
+            } else if app2d::s().field.h.0.is_null() {
                 text(&tr("Buscar"), tf("searchg"), rf(sr.left + 31.0, sr.top, sr.right - 8.0, sr.bottom), gray);
             }
             hit(2, 0, sr);
@@ -1467,7 +1546,9 @@ pub(super) fn paint_golden() {
                         let raio = 27.0;
                         circle(pt(bx, by), raio, rgb(255, 59, 48, 1.0), true, 0.0);
                         draw_trash(pt(bx, by));
-                        hit(9, i as i32, rf(bx - raio - 2.0, by - raio - 2.0, bx + raio + 2.0, by + raio + 2.0));
+                        if a().side {
+                            hit(9, i as i32, rf(bx - raio - 2.0, by - raio - 2.0, bx + raio + 2.0, by + raio + 2.0));
+                        }
                     }
                     sidebar_card(i, rf(base.left + off, base.top, base.right + off, base.bottom), escuro, text_c, gray);
                     y += 78.0;
@@ -1479,15 +1560,35 @@ pub(super) fn paint_golden() {
             if !a().status.is_empty() {
                 text(&a().status.clone(), tf("small"), rf(pr.left + 12.0, sz.height - 30.0 - sy, pr.right - 10.0, sz.height - 8.0 - sy), gray);
             }
+            pop_clip();
         } else {
-            // botão da barra lateral sobre o céu (fora do painel, aí sim com o vidro do macOS 27)
-            let lx = comum::semaforo::faixa_esq() + 5.0;
-            let tb = rf(lx, 8.0, lx + 36.0, 44.0);
-            glass_button(tb, true, false);
-            icon_sidebar(pt(lx + 18.0, 26.0), white1);
-            bar_button(tb);
-            hit(3, 0, tb);
+            a().g_search = None;
+            if th {
+                comum::tahoe::set_panel(wnd(), rf(0.0, 0.0, 0.0, 0.0), 0.0);
+            }
         }
+        // botao da barra lateral na barra unificada: sempre com o glifo em y=26 (mesma altura de antes);
+        // aberto fica no canto superior direito do painel e sem base de vidro (como no Safari)
+        let fechado_cx = comum::semaforo::faixa_esq() + 5.0 + 18.0;
+        let (tb_cx, sobre_painel) = if !th {
+            if painel { (244.0, true) } else { (fechado_cx, false) }
+        } else if painel {
+            let sobre = pr_painel.right >= fechado_cx;
+            let cx = if sobre { fechado_cx.max(pr_painel.right - 26.0) } else { fechado_cx };
+            (cx, sobre)
+        } else {
+            (fechado_cx, false)
+        };
+        let tb = rf(tb_cx - 18.0, 8.0, tb_cx + 18.0, 44.0);
+        if sobre_painel {
+            glass_button_sobre_vidro(tb, escuro, false);
+            icon_sidebar(pt(tb_cx, 26.0), text_c);
+        } else {
+            glass_button(tb, true, false);
+            icon_sidebar(pt(tb_cx, 26.0), white1);
+        }
+        bar_button(tb);
+        hit(3, 0, tb);
 
         let x0c = sbg;
         if !have {
