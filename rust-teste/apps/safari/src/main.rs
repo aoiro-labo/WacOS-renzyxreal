@@ -849,7 +849,9 @@ pub fn comando(c: u16) {
             if a().tela_cheia {
                 tela_cheia(false);
             }
-            let _ = ShowWindow(h, if IsZoomed(h).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
+            if !a().ajustes_janela {
+                comum::ampliacao::alternar(h);
+            }
         },
         FIXAR_ABA => fixar_aba(atual),
         MUDO_ABA => alternar_mudo(atual),
@@ -2381,6 +2383,7 @@ fn criar_janela() -> Option<HWND> {
         let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         if !app2d::modo_foto() && !a().ajustes_janela {
             app2d::lembrar(h);
+            comum::ampliacao::janela_com_cantos(h); // ampliar/desampliar com cantos redondos e animação do Shell
         }
         Some(h)
     }

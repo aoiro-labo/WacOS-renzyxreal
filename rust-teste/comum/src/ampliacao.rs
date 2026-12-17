@@ -128,10 +128,10 @@ pub fn alternar_cantos(h: HWND, restaurar_apenas: bool) -> bool {
         let vis = visivel(h);
         let area = mi.rcWork;
         let destino = RECT {
-            left: area.left + 2 - (vis.left - atual.left),
-            top: area.top + 2 - (vis.top - atual.top),
-            right: area.right - 2 + (atual.right - vis.right),
-            bottom: area.bottom - 2 + (atual.bottom - vis.bottom),
+            left: area.left - (vis.left - atual.left),
+            top: area.top - (vis.top - atual.top),
+            right: area.right + (atual.right - vis.right),
+            bottom: area.bottom + (atual.bottom - vis.bottom),
         };
         if !posicionar(h, destino) {
             aplicar_canto(h, canto);
