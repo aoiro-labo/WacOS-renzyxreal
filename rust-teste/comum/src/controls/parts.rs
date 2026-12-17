@@ -28,6 +28,7 @@
 //! difference suspected); current per-part alphas are kept as-is and
 //! only recorded here, not unified.
 
+use super::vidro;
 use super::canvas::{mask_ellipse, mask_rounded, mask_super, Canvas, Mask, Rgba};
 use super::text::{text_center, text_left};
 use super::theme::{ControlState, ControlTheme, Generation, Rgb};
@@ -519,14 +520,47 @@ pub fn switch_size_mini(theme: &ControlTheme) -> (f32, f32) {
 /// In the WacOS style this is the real drawing used by windows; in the
 /// Measured style the static switch picture is used.
 pub fn switch_pos_state(c: &mut Canvas, x: f32, y: f32, on: bool, pos: f32, state: ControlState, theme: &ControlTheme) {
+    let press = if state == ControlState::Pressed { 1.0 } else { 0.0 };
+    switch_pos_press_state(c, x, y, on, pos, press, state, theme);
+}
+
+/// Switch with the knob at `pos` and the press/lens spring at `press`
+/// (0 = resting frosted pill, 1 = clear Liquid Glass lens, may overshoot).
+pub fn switch_pos_press_state(c: &mut Canvas, x: f32, y: f32, on: bool, pos: f32, press: f32, state: ControlState, theme: &ControlTheme) {
     let value = if on { ToggleState::On } else { ToggleState::Off };
-    switch_render(c, x, y, value, state, SwitchSize::Regular, false, pos, theme);
+    switch_render(c, x, y, value, state, SwitchSize::Regular, false, pos, press, theme);
 }
 
 /// Mini switch with the knob at position `pos` (0 = off side, 1 = on side).
 pub fn switch_mini_pos_state(c: &mut Canvas, x: f32, y: f32, on: bool, pos: f32, state: ControlState, theme: &ControlTheme) {
+    let press = if state == ControlState::Pressed { 1.0 } else { 0.0 };
+    switch_mini_pos_press_state(c, x, y, on, pos, press, state, theme);
+}
+
+/// Mini switch with knob position `pos` and press/lens spring progress `press`.
+pub fn switch_mini_pos_press_state(c: &mut Canvas, x: f32, y: f32, on: bool, pos: f32, press: f32, state: ControlState, theme: &ControlTheme) {
     let value = if on { ToggleState::On } else { ToggleState::Off };
-    switch_render(c, x, y, value, state, SwitchSize::Mini, false, pos, theme);
+    switch_render(c, x, y, value, state, SwitchSize::Mini, false, pos, press, theme);
+}
+
+/// Knob travel (pt) between the off and on rest positions; used by apps that
+/// let the pointer drag the knob (Liquid Glass switch behaviour).
+pub fn switch_travel(theme: &ControlTheme, size: SwitchSize) -> f32 {
+    if modern(theme) {
+        if theme.generation == Generation::GoldenGate && size == SwitchSize::Regular {
+            18.0
+        } else {
+            match size {
+                SwitchSize::Regular => 14.0,
+                SwitchSize::Mini => 12.0,
+            }
+        }
+    } else {
+        match size {
+            SwitchSize::Regular => 16.0,
+            SwitchSize::Mini => 11.0,
+        }
+    }
 }
 
 /// Switch with value (off/on/mixed) x interaction (idle=Normal /
@@ -558,7 +592,8 @@ pub fn switch_state(
     theme: &ControlTheme,
 ) {
     let pos = if value == ToggleState::Off { 0.0 } else { 1.0 };
-    switch_render(c, x, y, value, state, size, glyphs, pos, theme);
+    let press = if state == ControlState::Pressed { 1.0 } else { 0.0 };
+    switch_render(c, x, y, value, state, size, glyphs, pos, press, theme);
 }
 
 /// Shared switch renderer with knob animation position (`pos` 0 = off side,
@@ -576,6 +611,7 @@ fn switch_render(
     size: SwitchSize,
     glyphs: bool,
     pos: f32,
+    press: f32,
     theme: &ControlTheme,
 ) {
     let dark = theme.dark();
@@ -684,50 +720,29 @@ fn switch_render(
                 }
             }
         }
-        // Knob.
+        // Knob: Liquid Glass lens. At rest it is a frosted white pill; while
+        // pressed or travelling across the track the press spring swells it
+        // into a clear lens that refracts the track/fill beneath it.
         let off_kx = x + inset;
         let on_kx = x + w - inset - kw;
         let kx = off_kx + (on_kx - off_kx) * pos;
         let ky = y + inset;
-        let knob = mask_rounded(c.ss, kx, ky, kw, kh, kh / 2.0);
-        match state {
-            ControlState::Pressed => {
-                // Liquid Glass knob: no expansion, translucent interior
-                // (pressed track shows through), white edge highlight
-                // ring ~0.9pt, soft inner shadow at the bottom.
-                if on {
-                    c.fill_mask(&knob, track_color);
-                }
-                // off: interior is the pressed track itself (222),
-                // no extra fill (measured).
-                let inner = mask_rounded(c.ss, kx + 0.9, ky + 0.9, kw - 1.8, kh - 1.8, (kh - 1.8) / 2.0);
-                let edge = mask_ring(&knob, &inner);
-                let data: Vec<u8> = edge.data.iter().map(|v| (*v as u32 * 190 / 255) as u8).collect();
-                c.paste_mask(&data, edge.w, edge.h, edge.ox, edge.oy, (255, 255, 255));
-                let inner2 = mask_rounded(c.ss, kx + 0.45, ky + 0.45, kw - 0.9, kh - 0.9, (kh - 0.9) / 2.0);
-                let edge2 = mask_ring(&knob, &inner2);
-                let data2: Vec<u8> = edge2.data.iter().map(|v| (*v as u32 * 120 / 255) as u8).collect();
-                c.paste_mask(&data2, edge2.w, edge2.h, edge2.ox, edge2.oy, (255, 255, 255));
-                c.shadow(&knob, 40, 0.0, 0.6, 0.7, (0, 0, 0), Some(&mask_ring(&m, &knob)));
-            }
-            _ => {
-                let shadow_alpha = if state == ControlState::Disabled { 8 } else if dark { 50 } else { 18 };
-                c.shadow(&knob, shadow_alpha, 0.0, 0.8, 0.8, (0, 0, 0), None);
-                let knob_color = match (state, dark) {
-                    // Inactive dark knob 228 measured (Tahoe background
-                    // window); GG estimate. Light stays 255 (measured).
-                    (ControlState::Inactive, true) if on => gray(228),
-                    (ControlState::Disabled, false) => {
-                        if on { blend(pal.fill, gray(255), 0.94) } else { gray(252) }
-                    }
-                    (ControlState::Disabled, true) => gray(200),
-                    (_, false) => gray(255),
-                    (_, true) if theme.generation == Generation::GoldenGate => gray(217),
-                    (_, true) => gray(235),
-                };
-                c.fill_mask(&knob, knob_color);
-            }
-        }
+        let lens_scale = 1.55f32;
+        let held_w = kw * lens_scale;
+        let held_h = kh * lens_scale;
+        let k_pt = held_h / 120.0;
+        let optics = vidro::LensOptics::switch_lens();
+        let lens = vidro::pressed_lens(press, kw / k_pt, kh / k_pt, held_w / k_pt, held_h / k_pt, 1.0, &optics);
+        let (fc, fe) = switch_frost_colors(theme, state, on);
+        let d = vidro::LensDraw {
+            center: (kx + kw / 2.0, ky + kh / 2.0),
+            k: k_pt,
+            state: lens,
+            frost_center: rgb_f(fc),
+            frost_edge: rgb_f(fe),
+            alpha_mul: 1.0,
+        };
+        vidro::draw_lens(c, &d);
         return;
     }
     // Sequoia regular 38x21 knob 20 (measured); mini 26x15 knob 13
@@ -833,6 +848,55 @@ fn switch_render(
     }
 }
 
+fn rgb_f(c: Rgb) -> (f32, f32, f32) {
+    (c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0)
+}
+
+/// Resting frost colours of the switch knob: white pill in light mode and
+/// the generation's measured near-white pill in dark mode; muted for
+/// disabled/inactive states.
+fn switch_frost_colors(theme: &ControlTheme, state: ControlState, on: bool) -> (Rgb, Rgb) {
+    let dark = theme.dark();
+    let pal = theme.palette();
+    let gg = theme.generation == Generation::GoldenGate;
+    match (state, dark) {
+        (ControlState::Disabled, false) => {
+            if on {
+                let c = blend(pal.fill, gray(255), 0.94);
+                (c, blend(c, gray(255), 0.35))
+            } else {
+                (gray(252), gray(244))
+            }
+        }
+        (ControlState::Disabled, true) => (gray(200), gray(190)),
+        (ControlState::Inactive, true) => (gray(228), gray(218)),
+        (ControlState::Inactive, false) => (gray(250), gray(240)),
+        (_, true) => {
+            let c: u8 = if gg { 222 } else { 235 };
+            (gray(c), gray(c - 10))
+        }
+        (_, false) => (gray(255), (233, 235, 239)),
+    }
+}
+
+/// Resting frost colours of the slider thumb (white pill light, near-white
+/// dark; muted for disabled/inactive).
+fn slider_frost_colors(theme: &ControlTheme, state: ControlState) -> (Rgb, Rgb) {
+    let dark = theme.dark();
+    let gg = theme.generation == Generation::GoldenGate;
+    match (state, dark) {
+        (ControlState::Disabled, false) => (gray(244), (233, 236, 242)),
+        (ControlState::Disabled, true) => (gray(205), gray(196)),
+        (ControlState::Inactive, true) => (gray(228), gray(218)),
+        (ControlState::Inactive, false) => (gray(246), gray(238)),
+        (_, true) => {
+            let c: u8 = if gg { 222 } else { 235 };
+            (gray(c), gray(c - 10))
+        }
+        (_, false) => (gray(255), (233, 235, 239)),
+    }
+}
+
 /// Blend `a` toward `b` by `t` (0 = a, 1 = b).
 fn blend(a: Rgb, b: Rgb, t: f32) -> Rgb {
     let f = |u: u8, v: u8| (u as f32 + (v as f32 - u as f32) * t).round().clamp(0.0, 255.0) as u8;
@@ -856,50 +920,6 @@ fn mask_ring(outer: &Mask, inner: &Mask) -> Mask {
 }
 
 
-/// Box-blur a mask edge (glass knob soft rim), sigma in pt approx.
-fn blur_mask(m: &Mask, ss: usize, sigma_pt: f32) -> Mask {
-    let r = ((sigma_pt * ss as f32) as i32).max(1);
-    let pad = r as usize;
-    let (w, h) = (m.w + 2 * pad, m.h + 2 * pad);
-    let mut src = vec![0u32; w * h];
-    for j in 0..m.h {
-        for i in 0..m.w {
-            src[(j + pad) * w + i + pad] = m.data[j * m.w + i] as u32;
-        }
-    }
-    for _ in 0..2 {
-        let mut tmp = vec![0u32; w * h];
-        for j in 0..h {
-            for i in 0..w {
-                let (mut sum, mut n) = (0u32, 0u32);
-                for d in -r..=r {
-                    let x = i as i32 + d;
-                    if x >= 0 && (x as usize) < w {
-                        sum += src[j * w + x as usize]; n += 1;
-                    }
-                }
-                tmp[j * w + i] = sum / n.max(1);
-            }
-        }
-        for j in 0..h {
-            for i in 0..w {
-                let (mut sum, mut n) = (0u32, 0u32);
-                for d in -r..=r {
-                    let y = j as i32 + d;
-                    if y >= 0 && (y as usize) < h {
-                        sum += tmp[y as usize * w + i]; n += 1;
-                    }
-                }
-                src[j * w + i] = sum / n.max(1);
-            }
-        }
-    }
-    Mask {
-        data: src.iter().map(|v| (*v).min(255) as u8).collect(),
-        w, h, ox: m.ox - r, oy: m.oy - r,
-    }
-}
-
 /// Slider size class. The knob is a Liquid Glass capsule in every
 /// modern (Tahoe/GoldenGate) size class and state; only its extent
 /// changes: idle/disabled/inactive share the rest extent, pressed
@@ -922,97 +942,86 @@ enum SliderSize { Small, Regular, Large }
 /// The fill runs under the knob and ends at the knob center; the
 /// unfilled track starts at the center.
 pub fn slider(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32, theme: &ControlTheme) {
-    slider_impl(c, x, y, w, value, ControlState::Normal, 0, theme, SliderSize::Regular);
+    slider_impl(c, x, y, w, value, 0.0, 0.0, ControlState::Normal, 0, theme, SliderSize::Regular);
 }
 
 /// Slider, small/mini size (track 4, knob 17x13.5 rest extent).
 pub fn slider_small(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32, theme: &ControlTheme) {
-    slider_impl(c, x, y, w, value, ControlState::Normal, 0, theme, SliderSize::Small);
+    slider_impl(c, x, y, w, value, 0.0, 0.0, ControlState::Normal, 0, theme, SliderSize::Small);
 }
 
 /// Slider, large size: the user-reference picture (track 6, glass
 /// knob 29x23 in idle/clicked/disabled alike, value 0.40 there).
 pub fn slider_large(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32, theme: &ControlTheme) {
-    slider_impl(c, x, y, w, value, ControlState::Normal, 0, theme, SliderSize::Large);
+    slider_impl(c, x, y, w, value, 0.0, 0.0, ControlState::Normal, 0, theme, SliderSize::Large);
 }
 
 /// Slider with interaction state and optional tick marks. `ticks` is
 /// the tick-mark count (0 or 1 = none; display is opt-in, NSSlider
-/// numberOfTickMarks-style, no default). Tahoe large states measured
-/// from the user reference (white bg, track 6pt = 23px at
-/// 3.83px/pt, track width ~152pt): fill idle accent (13,111,254),
-/// clicked accent x0.85 (11,94,215), disabled accent ~18%
-/// (212,224,243); unfilled 242 in all states (black 5%); ticks 11
-/// dots dia ~2.4x2.8pt, center 7.3pt below track center, gray 190
-/// (black 25%), disabled 227 (black 11%). Knob face is a horizontal
-/// gradient, dense pale blue on the fill side (239,246,254) fading
-/// to (251,252,253), white rim top/bottom (253), soft edge;
-/// clicked shows Liquid Glass refraction of the fill inside the
-/// knob (approximated with a clipped, blurred accent blob, no real
-/// refraction). The same glass recipe (soft edge, white face alpha,
-/// accent tint fading from the fill side, rim ring, shadow
-/// dy/sigma 0.9) applies to every modern size/state/mode; only the
-/// alphas step down for disabled/inactive and the face alpha is
-/// lower in dark so the fill/track boundary stays visible through
-/// the knob (dark knob 235 over the sheet, GG kit #DEDEDE).
-/// Dark clicked/disabled/inactive and small/regular pressed are
-/// estimates from these rules, unmeasured.
+/// numberOfTickMarks-style, no default). Modern (Tahoe/Golden Gate)
+/// thumbs are the Liquid Glass lens (`vidro`): a flat frosted pill at
+/// rest and, with state Pressed, the held clear lens refracting the
+/// track/fill; `slider_state_anim` exposes the press spring and
+/// velocity stretch for interactive drags. Track/fill/ticks keep the
+/// measured colours: Tahoe light fill accent (13,111,254), pressed
+/// accent x0.85 (11,94,215), disabled accent ~18% (212,224,243),
+/// unfilled 242 (black 5%); GG track/disabled are the kit overlays;
+/// ticks are dots dia ~2.4x2.8pt, center 7.3pt below the track center,
+/// gray 190 (black 25%), disabled 227 (black 11%). Sequoia keeps its
+/// opaque circle knob and asset state colours.
 pub fn slider_state(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32,
                     state: ControlState, ticks: u32, theme: &ControlTheme) {
-    slider_impl(c, x, y, w, value, state, ticks, theme, SliderSize::Regular);
+    let press = if state == ControlState::Pressed { 1.0 } else { 0.0 };
+    slider_impl(c, x, y, w, value, press, 0.0, state, ticks, theme, SliderSize::Regular);
+}
+
+/// Regular slider with the press spring (`press`: 0 resting frosted thumb,
+/// 1 held clear lens, may overshoot) and velocity squash/stretch
+/// (`stretch`: -0.04..=0.04) used by interactive apps.
+pub fn slider_state_anim(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32,
+                         press: f32, stretch: f32, state: ControlState, ticks: u32, theme: &ControlTheme) {
+    slider_impl(c, x, y, w, value, press, stretch, state, ticks, theme, SliderSize::Regular);
 }
 
 pub fn slider_small_state(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32,
                           state: ControlState, ticks: u32, theme: &ControlTheme) {
-    slider_impl(c, x, y, w, value, state, ticks, theme, SliderSize::Small);
+    let press = if state == ControlState::Pressed { 1.0 } else { 0.0 };
+    slider_impl(c, x, y, w, value, press, 0.0, state, ticks, theme, SliderSize::Small);
 }
 
 pub fn slider_large_state(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32,
                           state: ControlState, ticks: u32, theme: &ControlTheme) {
-    slider_impl(c, x, y, w, value, state, ticks, theme, SliderSize::Large);
+    let press = if state == ControlState::Pressed { 1.0 } else { 0.0 };
+    slider_impl(c, x, y, w, value, press, 0.0, state, ticks, theme, SliderSize::Large);
 }
 
 fn slider_impl(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32,
-               state: ControlState, ticks: u32, theme: &ControlTheme,
-               size: SliderSize) {
+               press: f32, stretch: f32, state: ControlState, ticks: u32,
+               theme: &ControlTheme, size: SliderSize) {
     let dark = theme.dark();
     let pal = theme.palette();
     let disabled = state == ControlState::Disabled;
-    let pressed = state == ControlState::Pressed;
     let gg = theme.generation == Generation::GoldenGate;
-    // Rest extent per size class; pressed expands regular/small to
-    // the glass extent, large is already there. Disabled/inactive
-    // keep the rest extent (reference disabled knob = idle extent).
-    let (th, knob_w, knob_h) = if modern(theme) {
-        match (size, pressed) {
-            (SliderSize::Small, false) => (4.0, 17.0, 13.5),
-            (SliderSize::Small, true) => (4.0, 24.5, 19.5),
-            (SliderSize::Regular, false) => (6.0, 20.0, 16.0),
-            (SliderSize::Regular, true) if gg => (6.0, 25.0, 20.0),
-            (SliderSize::Regular, true) => (6.0, 29.0, 23.0),
-            (SliderSize::Large, _) => (6.0, 29.0, 23.0),
+    let press = press.clamp(-0.12, 1.15);
+    let stretch = stretch.clamp(-0.04, 0.04);
+    // Track height and thumb extents: resting pill and held clear lens.
+    let (th, knob_w, knob_h, held_w, held_h, frost_rest) = if modern(theme) {
+        match (size, gg) {
+            (SliderSize::Small, _) => (4.0, 17.0, 13.5, 24.5, 19.5, 1.0),
+            (SliderSize::Regular, false) => (6.0, 20.0, 16.0, 29.0, 23.0, 1.0),
+            (SliderSize::Regular, true) => (6.0, 20.0, 16.0, 25.0, 20.0, 1.0),
+            (SliderSize::Large, _) => (6.0, 29.0, 23.0, 29.0, 23.0, 0.0),
         }
     } else {
-        (4.0, 20.0, 20.0) // Sequoia track 4, knob 20 circle
+        (4.0, 20.0, 20.0, 20.0, 20.0, 1.0) // Sequoia track 4, knob 20 circle
     };
     if modern(theme) {
-        // Unfilled alpha is state-independent: Tahoe light black 5%
-        // (242 on white, measured in idle/clicked/disabled alike),
-        // Tahoe dark white ~10% (screenshot estimate), GG kit
-        // black/white 10% (alpha 26) in all states.
         fill_alpha(c, &mask_rounded(c.ss, x, y, w, th, th / 2.0), dark,
                    if gg || dark { 26 } else { 13 });
     } else {
-        // Sequoia unfilled track is an alpha fill (asset: white 26
-        // dark / black 13 light; disabled 13 / 7).
         fill_alpha(c, &mask_rounded(c.ss, x, y, w, th, th / 2.0), dark,
                    if disabled { if dark { 13 } else { 7 } } else if dark { 26 } else { 13 });
     }
-    // Sequoia asset rule: pressed/disabled change the knob only, the
-    // fill is unchanged. Tahoe pressed fill is accent x0.85,
-    // disabled accent ~18%; GG kit pressed/disabled are 8% / 2-3%
-    // overlays. Inactive fill grays to black/white 10% (GG kit
-    // value; Tahoe inactive slider unmeasured, estimate).
     let fill_color = match state {
         ControlState::Pressed if gg && modern(theme) => pressed_overlay(pal.fill, dark, 0.08),
         ControlState::Pressed if modern(theme) => pressed_overlay(pal.fill, false, 0.15),
@@ -1020,9 +1029,6 @@ fn slider_impl(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32,
         ControlState::Disabled if modern(theme) => blend(pal.fill, if dark { gray(30) } else { gray(243) }, if dark { 0.82 } else { 0.88 }),
         _ => pal.fill,
     };
-    // The knob centre travels inside the track (half a knob of inset at both ends), and the fill ends at the
-    // knob centre (it passes under the knob). Previously cx = x + w*value let the knob hang outside at 0/1 and
-    // left only a dot of fill near 0.
     let v = value.clamp(0.0, 1.0);
     let travel = (w - knob_w).max(0.0);
     let cx = x + knob_w / 2.0 + travel * v;
@@ -1041,10 +1047,10 @@ fn slider_impl(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32,
             fill_alpha(c, &mask_ellipse(c.ss, tx - 1.2, cy - 1.4, 2.4, 2.8), dark, alpha);
         }
     }
-    let kx = cx - knob_w / 2.0;
-    let ky = y + th / 2.0 - knob_h / 2.0;
     if !modern(theme) {
         // Sequoia: opaque circle knob, asset state colors.
+        let kx = cx - knob_w / 2.0;
+        let ky = y + th / 2.0 - knob_h / 2.0;
         let knob = mask_ellipse(c.ss, kx, ky, knob_w, knob_h);
         c.shadow(&knob, if dark { 115 } else { 100 }, 0.0, 1.1, 0.5, (0, 0, 0), None);
         match state {
@@ -1055,122 +1061,38 @@ fn slider_impl(c: &mut Canvas, x: f32, y: f32, w: f32, value: f32,
         }
         return;
     }
-    // Modern glass knob, one recipe for all sizes/states/modes.
-    // Shadow: dy/sigma 0.9 everywhere; alpha steps by state only
-    // (pressed strongest, disabled weakest), dark stronger than
-    // light at the same state.
-    let shadow_alpha = match (state, dark) {
-        (ControlState::Pressed, true) => 80,
-        (ControlState::Pressed, false) => 65,
-        (ControlState::Disabled, _) => 18,
-        (ControlState::Inactive, true) => 45,
-        (ControlState::Inactive, false) => 35,
-        (_, true) => 70,
-        (_, false) => 55,
+    // Modern Liquid Glass thumb: pressedLens morph from the resting frosted
+    // pill (white) to the held clear lens, refracting track/fill underneath.
+    let k_pt = held_h / 120.0;
+    let optics = vidro::LensOptics::slider();
+    let mut lens = vidro::pressed_lens(press, knob_w / k_pt, knob_h / k_pt, held_w / k_pt, held_h / k_pt, frost_rest, &optics);
+    let pc = press.clamp(0.0, 1.0);
+    // Held lens centre leads left of the value like the demo, clamped so the
+    // lens stays on the track; the fill still ends at the value's centre.
+    let lead = 22.0 * k_pt * pc;
+    let inset_pt = lens.hx * k_pt * (1.0 - 0.44 * pc);
+    let lo = x + inset_pt;
+    let hi = (x + w - inset_pt).max(lo);
+    let lens_cx = (cx - lead).clamp(lo, hi);
+    let s_abs = stretch.abs();
+    lens.stretch_x = 1.0 + s_abs;
+    lens.stretch_y = 1.0 - 0.45 * s_abs;
+    lens.shift_x = stretch * -60.0;
+    let (fc, fe) = slider_frost_colors(theme, state);
+    let alpha_mul = match (state, dark) {
+        (ControlState::Disabled, true) => 0.35,
+        (ControlState::Disabled, false) => 0.47,
+        _ => 1.0,
     };
-    let knob = mask_rounded(c.ss, kx, ky, knob_w, knob_h, knob_h / 2.0);
-    c.shadow(&knob, shadow_alpha, 0.0, 0.9, 0.9, (0, 0, 0), None);
-    // Face: white alpha over fill/track. Light idle/pressed 244
-    // (measured gradient 239..251 on white), disabled 120
-    // (measured (232,239,248)->247), inactive 200 (estimate).
-    // Dark face alpha is lower so the boundary under the knob
-    // center stays visible: idle/pressed 215 (knob ~235 over the
-    // sheet), disabled 90, inactive 150 (estimates).
-    // Rest-extent regular/small idle is opaque (settings measured
-    // white 255 light / gray ~224 dark, no tint); the translucent
-    // gradient face is the large class and the pressed expansion.
-    let glass = pressed || size == SliderSize::Large;
-    let face_alpha = match (state, dark) {
-        (ControlState::Disabled, true) => 90,
-        (ControlState::Disabled, false) => 120,
-        (ControlState::Inactive, _) => 255,
-        _ if !glass => 255,
-        (_, true) => 215,
-        (_, false) => 244,
+    let d = vidro::LensDraw {
+        center: (lens_cx, y + th / 2.0),
+        k: k_pt,
+        state: lens,
+        frost_center: rgb_f(fc),
+        frost_edge: rgb_f(fe),
+        alpha_mul,
     };
-    let face_color = if dark && !glass {
-        if gg { gray(222) } else { gray(235) }
-    } else if state == ControlState::Inactive {
-        if dark { gray(228) } else { gray(245) }
-    } else {
-        gray(255)
-    };
-    let soft = if glass { blur_mask(&knob, c.ss, 0.7) } else { mask_rounded(c.ss, kx, ky, knob_w, knob_h, knob_h / 2.0) };
-    fill_tint(c, &soft, face_color, face_alpha);
-    // Accent tint fading from the fill (left) side; none when
-    // inactive (accent removed), weaker when disabled.
-    let tint_max = match (state, dark) {
-        (ControlState::Inactive, _) => 0.0,
-        _ if !glass && !disabled => 0.0,
-        (ControlState::Disabled, true) => 6.0,
-        (ControlState::Disabled, false) => 10.0,
-        (_, true) => 18.0,
-        (_, false) => 24.0,
-    };
-    if tint_max > 0.0 {
-        let mut tint = soft.data.clone();
-        for j in 0..soft.h {
-            for i in 0..soft.w {
-                let f = 1.0 - i as f32 / soft.w.max(1) as f32;
-                let a = tint_max * f * f;
-                tint[j * soft.w + i] =
-                    (soft.data[j * soft.w + i] as f32 * a / 255.0) as u8;
-            }
-        }
-        c.paste_mask(&tint, soft.w, soft.h, soft.ox, soft.oy, (110, 165, 255));
-    }
-    // Rim ring: outer mask minus inset mask, white highlight.
-    let rim_alpha = match (state, dark) {
-        _ if !glass && !disabled => 0,
-        (ControlState::Disabled, true) => 40,
-        (ControlState::Disabled, false) => 70,
-        (ControlState::Inactive, true) => 50,
-        (ControlState::Inactive, false) => 80,
-        (_, true) => 90,
-        (_, false) => 150,
-    };
-    let inner = mask_rounded(c.ss, kx + 0.9, ky + 0.9,
-                             knob_w - 1.8, knob_h - 1.8, knob_h / 2.0 - 0.9);
-    let mut ring = vec![0u8; knob.w * knob.h];
-    for j in 0..knob.h {
-        for i in 0..knob.w {
-            let gx = knob.ox + i as i32 - inner.ox;
-            let gy = knob.oy + j as i32 - inner.oy;
-            let iv = if gx >= 0 && gy >= 0
-                && (gx as usize) < inner.w && (gy as usize) < inner.h {
-                inner.data[gy as usize * inner.w + gx as usize] as u32
-            } else { 0 };
-            ring[j * knob.w + i] =
-                (knob.data[j * knob.w + i] as u32 * (255 - iv) / 255) as u8;
-        }
-    }
-    let ring = blur_mask(&Mask { data: ring, w: knob.w, h: knob.h,
-                                 ox: knob.ox, oy: knob.oy }, c.ss, 0.5);
-    fill_tint(c, &ring, gray(255), rim_alpha);
-    if pressed {
-        // Liquid Glass refraction approximation: the fill bends into
-        // the left half of the glass knob as a soft accent blob,
-        // blurred before clipping so its edge is not hard.
-        let blob = blur_mask(&mask_ellipse(c.ss, kx - knob_w * 0.08, ky + knob_h * 0.22,
-                                           knob_w * 0.66, knob_h * 0.56), c.ss, 1.2);
-        let mut data = vec![0u8; blob.w * blob.h];
-        for j in 0..blob.h {
-            for i in 0..blob.w {
-                let gx = blob.ox + i as i32 - knob.ox;
-                let gy = blob.oy + j as i32 - knob.oy;
-                if gx >= 0 && gy >= 0 && (gx as usize) < knob.w && (gy as usize) < knob.h {
-                    let kv = knob.data[gy as usize * knob.w + gx as usize];
-                    data[j * blob.w + i] =
-                        (blob.data[j * blob.w + i] as u32 * kv as u32 / 255) as u8;
-                }
-            }
-        }
-        let clipped = Mask { data, w: blob.w, h: blob.h, ox: blob.ox, oy: blob.oy };
-        fill_tint(c, &clipped, fill_color, 235);
-        let core = blur_mask(&mask_ellipse(c.ss, kx + knob_w * 0.10, ky + knob_h * 0.34,
-                                           knob_w * 0.34, knob_h * 0.32), c.ss, 1.0);
-        fill_tint(c, &core, fill_color, 120);
-    }
+    vidro::draw_lens(c, &d);
 }
 
 /// Linear progress bar. Tahoe measured (dark settings + AppKit

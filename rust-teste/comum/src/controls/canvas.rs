@@ -196,6 +196,46 @@ impl Canvas {
         self.h_pt * self.ss / self.grupo
     }
 
+    /// Snapshot of the premultiplied RGBA buffer, used by the Liquid Glass
+    /// lens renderer as the refracted backdrop layer.
+    pub(crate) fn snapshot_premult(&self) -> Vec<u8> {
+        self.px.clone()
+    }
+
+    /// Replace the pixel at `idx` with a premultiplied RGBA glass layer
+    /// (`r,g,b,a` in 0..=1) at coverage `mask` (0..=1), cross-fading against
+    /// the existing pixel. Used by the Liquid Glass lens so the refracted
+    /// backdrop replaces the old track/fill instead of blending over it.
+    pub(crate) fn compose_idx(&mut self, idx: usize, mask: f32, r: f32, g: f32, b: f32, a: f32) {
+        let k = mask.clamp(0.0, 1.0);
+        if k <= 0.0 {
+            return;
+        }
+        let inv = 1.0 - k;
+        let i = idx * 4;
+        let d = &mut self.px[i..i + 4];
+        d[0] = (r * 255.0 * k + d[0] as f32 * inv).round().clamp(0.0, 255.0) as u8;
+        d[1] = (g * 255.0 * k + d[1] as f32 * inv).round().clamp(0.0, 255.0) as u8;
+        d[2] = (b * 255.0 * k + d[2] as f32 * inv).round().clamp(0.0, 255.0) as u8;
+        d[3] = (a * 255.0 * k + d[3] as f32 * inv).round().clamp(0.0, 255.0) as u8;
+    }
+
+    /// Draw a black drop-shadow over one supersampled pixel: the premultiplied
+    /// pixel is multiplied by `keep = 1 - coverage` and its alpha rises toward
+    /// opaque black, matching the `base * keep` shadow of the glass shader.
+    pub(crate) fn sombra_idx(&mut self, idx: usize, coverage: f32) {
+        let cov = coverage.clamp(0.0, 1.0);
+        if cov <= 0.0 {
+            return;
+        }
+        let keep = 1.0 - cov;
+        let i = idx * 4;
+        self.px[i] = (self.px[i] as f32 * keep).round() as u8;
+        self.px[i + 1] = (self.px[i + 1] as f32 * keep).round() as u8;
+        self.px[i + 2] = (self.px[i + 2] as f32 * keep).round() as u8;
+        self.px[i + 3] = (self.px[i + 3] as f32 * keep + cov * 255.0).round() as u8;
+    }
+
     /// Area-average downscale to BGRA premultiplied bytes, the layout expected
     /// by Direct2D bitmaps. Output size is `pixels_w()` x `pixels_h()`:
     /// `w_pt x h_pt` for the 1 px/pt constructors, or `w_pt*ss/grupo` for

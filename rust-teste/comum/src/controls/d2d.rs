@@ -25,8 +25,8 @@ use super::parts::{
     button_face, button_rounded as canvas_button_rounded, button_textured as canvas_button_textured,
     checkbox_value_state, combo_box as canvas_combo_box, date_field as canvas_date_field,
     help_button as canvas_help_button, popup_face, progress as canvas_progress,
-    radio_value_state, search_field as canvas_search_field, slider_state as canvas_slider_state,
-    stepper_state, switch_mini_pos_state, switch_pos_state, switch_size_for,
+    radio_value_state, search_field as canvas_search_field, slider_state_anim as canvas_slider_state_anim,
+    stepper_state, switch_mini_pos_press_state, switch_pos_press_state, switch_size_for,
     text_field as canvas_text_field, ToggleState, StepperPress,
 };
 use super::theme::{Accent, ControlState, ControlTheme, Generation, Mode};
@@ -51,6 +51,10 @@ struct Chave {
     estado: u8,
     flags: u8,
     pos: u8,
+    /// Quantized press/lens spring (-0.12..=1.15 mapped to 0..=255).
+    press: u8,
+    /// Quantized slider velocity stretch (-0.04..=0.04 mapped to -127..=127).
+    estica: i16,
     /// Quantized value (0..=65535) of sliders/progress bars; part of the key so the bitmap follows changes.
     valor: u16,
     ss: u8,
@@ -126,6 +130,14 @@ fn quant(v: f32) -> u32 {
     (v * 4.0).round().max(1.0) as u32
 }
 
+fn quant_press(p: f32) -> u8 {
+    (((p + 0.12) / 1.27).clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+fn quant_estica(e: f32) -> i16 {
+    ((e / 0.04).clamp(-1.0, 1.0) * 127.0).round() as i16
+}
+
 fn chave(tipo: u8, tema: &ControlTheme, estado: ControlState, flags: u8, w: f32, h: f32) -> Chave {
     Chave {
         tipo,
@@ -145,6 +157,8 @@ fn chave(tipo: u8, tema: &ControlTheme, estado: ControlState, flags: u8, w: f32,
         },
         flags,
         pos: 0,
+        press: 0,
+        estica: 0,
         valor: 0,
         ss: 0,
         w: quant(w),
@@ -277,16 +291,31 @@ pub fn switch(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, ligad
     switch_pos(rt, tema, x, y, ligado, if ligado { 1.0 } else { 0.0 }, estado);
 }
 
+/// Margin needed by the Liquid Glass knob lens and its soft drop shadow.
+fn margem_chave(tema: &ControlTheme) -> f32 {
+    if tema.generation == Generation::Sequoia { MARGEM } else { 30.0 }
+}
+
 /// Animated switch: `pos` is the knob position 0 (off side) ..= 1 (on side), as produced by the
 /// app's toggle animation (e.g. `if on { t } else { 1.0 - t }`). Track color cross-fades with `pos`.
 /// Static callers can just use `switch`, or pass 1.0 / 0.0 here.
 pub fn switch_pos(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, ligado: bool, pos: f32, estado: ControlState) {
+    let press = if estado == ControlState::Pressed { 1.0 } else { 0.0 };
+    switch_pos_press(rt, tema, x, y, ligado, pos, press, estado);
+}
+
+/// Animated switch with the Liquid Glass press/lens spring (`press`: 0 resting
+/// frosted pill, 1 held clear lens, may overshoot past 1). While pressed or
+/// travelling the knob swells into a refracting pill.
+pub fn switch_pos_press(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, ligado: bool, pos: f32, press: f32, estado: ControlState) {
     let (w, h) = switch_size(tema);
     let pos = pos.clamp(0.0, 1.0);
     let mut k = chave(5, tema, estado, ligado as u8, w, h);
     k.pos = (pos * 127.0).round() as u8;
-    desenhar(rt, k, x, y, w, h, MARGEM, |c, o| {
-        switch_pos_state(c, o, o, ligado, pos, estado, tema)
+    k.press = quant_press(press);
+    let m = margem_chave(tema);
+    desenhar(rt, k, x, y, w, h, m, |c, o| {
+        switch_pos_press_state(c, o, o, ligado, pos, press, estado, tema)
     });
 }
 
@@ -297,13 +326,21 @@ pub fn switch_mini(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, 
 
 /// Animated mini switch; `pos` is the knob position 0 (off side) ..= 1 (on side).
 pub fn switch_mini_pos(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, ligado: bool, pos: f32, estado: ControlState) {
+    let press = if estado == ControlState::Pressed { 1.0 } else { 0.0 };
+    switch_mini_pos_press(rt, tema, x, y, ligado, pos, press, estado);
+}
+
+/// Animated mini switch with the Liquid Glass press/lens spring.
+pub fn switch_mini_pos_press(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, ligado: bool, pos: f32, press: f32, estado: ControlState) {
     let (w, h) = switch_size_mini(tema);
     let pos = pos.clamp(0.0, 1.0);
     // flag 0x80 distinguishes the mini bitmap from the regular one in the cache
     let mut k = chave(5, tema, estado, (ligado as u8) | 0x80, w, h);
     k.pos = (pos * 127.0).round() as u8;
-    desenhar(rt, k, x, y, w, h, MARGEM, |c, o| {
-        switch_mini_pos_state(c, o, o, ligado, pos, estado, tema)
+    k.press = quant_press(press);
+    let m = margem_chave(tema);
+    desenhar(rt, k, x, y, w, h, m, |c, o| {
+        switch_mini_pos_press_state(c, o, o, ligado, pos, press, estado, tema)
     });
 }
 
@@ -312,15 +349,28 @@ pub fn switch_mini_pos(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f
 /// disabled/inactive attenuate it).
 pub fn slider_state(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, w: f32, valor: f32,
                    estado: ControlState) {
+    let press = if estado == ControlState::Pressed { 1.0 } else { 0.0 };
+    slider_state_anim(rt, tema, x, y, w, valor, press, 0.0, estado);
+}
+
+/// Slider with the Liquid Glass press spring (`press`: 0 resting frosted pill,
+/// 1 held clear expanding lens, may overshoot) and velocity squash/stretch
+/// (`stretch`: -0.04..=0.04, applied to the lens only while it grows).
+pub fn slider_state_anim(rt: &ID2D1RenderTarget, tema: &ControlTheme, x: f32, y: f32, w: f32, valor: f32,
+                         press: f32, stretch: f32, estado: ControlState) {
     let th = if tema.generation == Generation::Sequoia { 4.0 } else { 6.0 };
     let v = valor.clamp(0.0, 1.0);
     let mut k = chave(6, tema, estado, 0, w, th);
     // o valor faz parte da chave de cache: sem isso o bitmap do primeiro valor (ex.: 100%) ficava preso e o
     // botão não acompanhava o arrasto nem mudanças externas
     k.valor = (v * 65535.0).round() as u16;
-    // knob radius 10 + shadow needs room on every side (pressed 29x23 also fits)
-    desenhar(rt, k, x, y, w, th, 12.0, |c, o| {
-        canvas_slider_state(c, o, o, w, v, estado, 0, tema)
+    k.press = quant_press(press);
+    k.estica = quant_estica(stretch);
+    // The clear lens (29x23 at most), its lead/shift and the soft drop shadow
+    // need room on every side.
+    let m = if tema.generation == Generation::Sequoia { 12.0 } else { 24.0 };
+    desenhar(rt, k, x, y, w, th, m, |c, o| {
+        canvas_slider_state_anim(c, o, o, w, v, press, stretch, estado, 0, tema)
     });
 }
 

@@ -13,6 +13,7 @@ pub mod d2d;
 pub mod parts;
 pub mod text;
 pub mod theme;
+pub(crate) mod vidro;
 
 pub use canvas::Canvas;
 pub use parts::*;

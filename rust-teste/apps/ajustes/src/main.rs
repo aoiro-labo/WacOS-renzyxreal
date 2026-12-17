@@ -320,6 +320,43 @@ struct M {
     search_y: f32,
     account_y: f32,
 }
+/// Animação de uma chave: posição do pino (0 = lado desligado, 1 = ligado) e mola de pressão da lente.
+struct ToggleAnim {
+    pos: comum::movimento::Animado,
+    press: comum::movimento::Animado,
+}
+/// Arrasto de uma chave no estilo Liquid Glass: o pino segue o ponteiro e, ao soltar, um toque alterna
+/// ou um arrasto/flick decide pelo lado em que parou ou pela velocidade.
+struct ToggleDrag {
+    key: String,
+    gi: i32,
+    ri: i32,
+    start_x: f32,
+    start_pos: f32,
+    moved: bool,
+    on: bool,
+    travel: f32,
+    trail: Vec<(f32, std::time::Instant)>,
+    drag_pos: Option<f32>,
+}
+/// Animação de um slider: valor exibido (mola ω30), pressão da lente (mola ω16, ζ0.6) e o
+/// esticamento por velocidade (squash & stretch).
+struct SliderAnim {
+    valor: comum::movimento::Animado,
+    press: comum::movimento::Animado,
+    stretch: f32,
+    dragging: bool,
+    last: std::time::Instant,
+    length: f32,
+}
+/// Arrasto relativo do slider: ao segurar o botão o valor não salta para o ponteiro; clicar no
+/// trilho fora da lente pula para ali e segue relativo dali em diante.
+#[derive(Clone, Copy)]
+struct SliderDrag {
+    start_x: f32,
+    start_v: f32,
+    travel: f32,
+}
 struct App {
     hwnd: HWND,
     rt: Option<ID2D1RenderTarget>,
@@ -346,8 +383,12 @@ struct App {
     hits: Vec<Hit>,
     drag: (i32, i32, RectF),
     slider_preview: Option<f32>,
-    /// animações das chaves (posição do pino 0..1 dirigida por mola analítica) e o instante do último passo
-    toggle_anim: HashMap<String, (comum::movimento::Animado, std::time::Instant)>,
+    /// animações das chaves (posição do pino 0..1 e pressão da lente) e o instante do último passo
+    toggle_anim: HashMap<String, (ToggleAnim, std::time::Instant)>,
+    toggle_drag: Option<ToggleDrag>,
+    /// animações dos sliders (valor, pressão e esticamento) e o arrasto relativo em curso
+    slider_anim: HashMap<String, SliderAnim>,
+    slider_drag: Option<SliderDrag>,
     side_visible: Vec<usize>,
     barra_ate: u32,
     barra_hover: bool,
@@ -1598,7 +1639,52 @@ fn ctl_tema(dark: bool) -> comum::controls::ControlTheme {
     };
     comum::controls::ControlTheme::wacos(ger, if dark { Mode::Dark } else { Mode::Light }, comum::controls::d2d::acento_sistema())
 }
-fn draw_toggle(c: &Ctx, r: RectF, on: bool, t: f32, enabled: bool, grande: bool) {
+/// Molas do switch/slider no modelo ω/ζ do Liquid Glass (`bilalgursen/liquid-glass`), convertidas
+/// para `Mola::new(duração, quique)` do `comum::movimento` (ζ = 1 − quique).
+fn mola_press() -> comum::movimento::Mola {
+    // PRESS = { omega: 16, zeta: 0.6 }
+    comum::movimento::Mola::new(std::f32::consts::TAU / 16.0, 0.4)
+}
+fn mola_pos_chave() -> comum::movimento::Mola {
+    let tema = ctl_tema(a().dark);
+    if tema.generation == comum::controls::Generation::Sequoia {
+        comum::movimento::Mola::new(0.22, 0.0)
+    } else {
+        // omega 15, zeta 1 - knobBounce (0.7)
+        comum::movimento::Mola::new(std::f32::consts::TAU / 15.0, 0.3)
+    }
+}
+fn mola_pos_arrasto() -> comum::movimento::Mola {
+    // enquanto o ponteiro arrasta: omega 40, zeta 1
+    comum::movimento::Mola::new(std::f32::consts::TAU / 40.0, 0.0)
+}
+fn mola_valor_slider() -> comum::movimento::Mola {
+    // motionSmoothing 30, amortecimento crítico
+    comum::movimento::Mola::new(std::f32::consts::TAU / 30.0, 0.0)
+}
+fn reduzir_movimento() -> bool {
+    setting("reduzir_movimento", "0") == "1"
+}
+
+/// Estado visual atual de uma chave: (posição do pino, pressão da lente).
+fn toggle_view(key: &str, on: bool) -> (f32, f32) {
+    if let Some((an, _)) = a().toggle_anim.get(key) {
+        (an.pos.valor.clamp(0.0, 1.0), an.press.valor)
+    } else {
+        (if on { 1.0 } else { 0.0 }, 0.0)
+    }
+}
+
+/// Estado visual atual de um slider: (fração exibida, pressão da lente, esticamento).
+fn slider_view(key: &str, actual: f32) -> (f32, f32, f32) {
+    if let Some(sa) = a().slider_anim.get(key) {
+        (sa.valor.valor.clamp(0.0, 1.0), sa.press.valor, sa.stretch)
+    } else {
+        (actual, 0.0, 0.0)
+    }
+}
+
+fn draw_toggle(c: &Ctx, r: RectF, on: bool, t: f32, press: f32, enabled: bool, grande: bool) {
     let dark = a().dark;
     unsafe {
         if leo() {
@@ -1621,12 +1707,12 @@ fn draw_toggle(c: &Ctx, r: RectF, on: bool, t: f32, enabled: bool, grande: bool)
         let tema = ctl_tema(dark);
         let (tw, th) = if grande { comum::controls::d2d::switch_size(&tema) } else { comum::controls::d2d::switch_size_mini(&tema) };
         let (x, y) = (r.right - 10.0 - tw, (r.top + r.bottom) / 2.0 - th / 2.0);
-        let pos = if on { t } else { 1.0 - t };
+        let pos = t.clamp(0.0, 1.0);
         let estado = if enabled { comum::controls::ControlState::Normal } else { comum::controls::ControlState::Disabled };
         if grande {
-            comum::controls::d2d::switch_pos(&c.rt, &tema, x, y, on, pos, estado);
+            comum::controls::d2d::switch_pos_press(&c.rt, &tema, x, y, on, pos, press, estado);
         } else {
-            comum::controls::d2d::switch_mini_pos(&c.rt, &tema, x, y, on, pos, estado);
+            comum::controls::d2d::switch_mini_pos_press(&c.rt, &tema, x, y, on, pos, press, estado);
         }
     }
 }
@@ -1706,9 +1792,8 @@ fn slider_track(r: &Row, row: RectF) -> RectF {
 fn slider_default(r: &Row) -> f32 {
     ((r.def - r.min) / (r.max - r.min).max(0.0001)).clamp(0.0, 1.0)
 }
-fn draw_slider(c: &Ctx, r: &Row, row: RectF, arrastando: bool) {
+fn draw_slider(c: &Ctx, r: &Row, row: RectF, v: f32, press: f32, stretch: f32) {
     let t = slider_track(r, row);
-    let v = slider_value(r);
     let dark = a().dark;
     unsafe {
         if leo() {
@@ -1725,36 +1810,17 @@ fn draw_slider(c: &Ctx, r: &Row, row: RectF, arrastando: bool) {
             return;
         }
         if r.gg {
-            // macOS 27: trilho arredondado, botão em cápsula branca de 20 × 16 com sombra, os dois pontinhos embaixo das
-            // pontas e, nas pontas, os ícones de "transparente" (contorno) e "opaco" (cheio)
-            let (cy, rad) = ((t.top + t.bottom) / 2.0, (t.bottom - t.top) / 2.0);
-            fill_rr(c, t, rad, if dark { col(1.0, 1.0, 1.0, 0.16) } else { col(0.0, 0.0, 0.0, 0.09) });
-            let kx = t.left + 10.0 + v * (t.right - t.left - 20.0);
-            fill_rr(c, rf(t.left, t.top, kx, t.bottom), rad, c.accent);
+            // macOS 27: trilho arredondado com o botão em cápsula de vidro do controle comum, os dois
+            // pontinhos embaixo das pontas e, nas pontas, os ícones de "transparente" (contorno) e
+            // "opaco" (cheio)
+            let cy = (t.top + t.bottom) / 2.0;
+            let tema = ctl_tema(dark);
+            let estado = if r.enabled { comum::controls::ControlState::Normal } else { comum::controls::ControlState::Disabled };
+            let th = if tema.generation == comum::controls::Generation::Sequoia { 4.0 } else { 6.0 };
+            comum::controls::d2d::slider_state_anim(&c.rt, &tema, t.left, cy - th / 2.0, t.right - t.left, v, press, stretch, estado);
             let dot = if dark { col(1.0, 1.0, 1.0, 0.3) } else { col(0.0, 0.0, 0.0, 0.25) };
             fill_ellipse(c, pt(t.left + 9.5, cy + 8.0), 1.1, dot);
             fill_ellipse(c, pt(t.right - 9.5, cy + 8.0), 1.1, dot);
-            // arrastando: o botão cresce (20 × 16 → 25 × 20) e vira uma lente de vidro com o trilho ampliado por dentro
-            let kg = if arrastando { 1.25 } else { 1.0 };
-            let (kw2, kh2) = (10.0 * kg, 8.0 * kg);
-            let kb = rf(kx - kw2, cy - kh2, kx + kw2, cy + kh2);
-            for s in (1..=3).rev() {
-                let s = s as f32;
-                fill_rr(c, rf(kb.left - s * 0.5, kb.top + s * 0.4, kb.right + s * 0.5, kb.bottom + s * 0.8), kh2 + s * 0.5, col(0.0, 0.0, 0.0, (if dark { 0.1 } else { 0.045 }) * if arrastando { 1.6 } else { 1.0 }));
-            }
-            if !arrastando {
-                fill_rr(c, kb, kh2, col(1.0, 1.0, 1.0, 1.0));
-            } else if push_round(c, kb, kh2) {
-                fill_rr(c, kb, kh2, col(1.0, 1.0, 1.0, if dark { 0.1 } else { 0.28 })); // corpo do vidro, quase transparente
-                let mut old = mat::ident();
-                c.rt.GetTransform(&mut old);
-                c.rt.SetTransform(&mat::mul(&mat::scale(1.18, 1.9, kx, cy), &old)); // refração: o trilho ampliado
-                fill_rr(c, t, rad, if dark { col(1.0, 1.0, 1.0, 0.16) } else { col(0.0, 0.0, 0.0, 0.09) });
-                fill_rr(c, rf(t.left, t.top, kx, t.bottom), rad, c.accent);
-                c.rt.SetTransform(&old);
-                glass_rim(c, kb, kh2, 1.2);
-                c.rt.PopLayer();
-            }
             let box_bg = if dark { col(0.19, 0.19, 0.19, 1.0) } else { col(0.97, 0.97, 0.97, 1.0) };
             let two_boxes = |cx: f32, filled: bool| {
                 let back = rf(cx - 7.5, cy - 6.0, cx + 3.0, cy + 2.0);
@@ -1774,17 +1840,10 @@ fn draw_slider(c: &Ctx, r: &Row, row: RectF, arrastando: bool) {
             return;
         }
         let cy = (t.top + t.bottom) / 2.0;
-        // slider track: call with state for pressed/disabled look
         let tema = ctl_tema(dark);
         let th = if tema.generation == comum::controls::Generation::Sequoia { 4.0 } else { 6.0 };
-        let estado = if !r.enabled {
-            comum::controls::ControlState::Disabled
-        } else if arrastando {
-            comum::controls::ControlState::Pressed
-        } else {
-            comum::controls::ControlState::Normal
-        };
-        comum::controls::d2d::slider_state(&c.rt, &tema, t.left, cy - th / 2.0, t.right - t.left, v, estado);
+        let estado = if r.enabled { comum::controls::ControlState::Normal } else { comum::controls::ControlState::Disabled };
+        comum::controls::d2d::slider_state_anim(&c.rt, &tema, t.left, cy - th / 2.0, t.right - t.left, v, press, stretch, estado);
         let small = a().f.small.clone();
         if r.has_def {
             // marca do padrão: tracinho embaixo do trilho e "Padrão" centralizado nele, como no Mac
@@ -1829,15 +1888,13 @@ fn draw_number_slider(c: &Ctx, r: &Row, row: RectF, gi: i32, ri: i32) {
     let value = r.slider_readout.as_ref().map(|readout| readout(current)).unwrap_or_default();
     let value_left = right - 58.0;
     let track = rf(left + 8.0, cy - 2.0, value_left - 16.0, cy + 2.0);
-    let fraction = ((current - r.min) / (r.max - r.min)).clamp(0.0, 1.0);
-    let thumb = track.left + fraction * (track.right - track.left);
-    unsafe {
-        fill_rr(c, track, 2.0, c.control);
-        if r.enabled {
-            fill_rr(c, rf(track.left, track.top, thumb, track.bottom), 2.0, c.accent);
-        }
-        fill_ellipse(c, pt(thumb, cy), 7.0, if r.enabled { c.accent } else { c.text3 });
-    }
+    let fraction = ((current - r.min) / (r.max - r.min).max(0.0001)).clamp(0.0, 1.0);
+    let key = row_key(gi.max(0) as usize, ri.max(0) as usize);
+    let (vdisp, press, stretch) = slider_view(&key, fraction);
+    let tema = ctl_tema(a().dark);
+    let th = if tema.generation == comum::controls::Generation::Sequoia { 4.0 } else { 6.0 };
+    let estado = if r.enabled { comum::controls::ControlState::Normal } else { comum::controls::ControlState::Disabled };
+    comum::controls::d2d::slider_state_anim(&c.rt, &tema, track.left, cy - th / 2.0, track.right - track.left, vdisp, press, stretch, estado);
     if r.enabled {
         a().hits.push(hit(H::Slider, rf(track.left - 10.0, cy - 12.0, track.right + 10.0, cy + 12.0), gi, ri));
     }
@@ -1895,14 +1952,8 @@ fn draw_row(c: &Ctx, r: &Row, rr_: RectF, gi: usize, ri: usize) {
             Kind::Toggle => {
                 let on = r.get.as_ref().map(|g| g()).unwrap_or(false);
                 let key = row_key(gi, ri);
-                // progresso 0..1 da animação (0 = pino no lado oposto, 1 = pino no lado de `on`); a mola
-                // analítica é avançada em step_anims e vive em termos da posição do pino (0..1)
-                let t = if let Some((an, _)) = a().toggle_anim.get(&key) {
-                    if on { an.valor } else { 1.0 - an.valor }.clamp(0.0, 1.0)
-                } else {
-                    1.0
-                };
-                draw_toggle(c, rr_, on, t, r.enabled, r.switch_large);
+                let (pos, press) = toggle_view(&key, on);
+                draw_toggle(c, rr_, on, pos, press, r.enabled, r.switch_large);
                 a().hits.push(hit(H::Toggle, rr_, gi_, ri_));
                 // regular: Sequoia 38 / Tahoe 44 / Golden Gate 54 + 12 de respiro; mini: 26/36 + 14
                 right -= if golden() && r.switch_large {
@@ -1970,8 +2021,9 @@ fn draw_row(c: &Ctx, r: &Row, rr_: RectF, gi: usize, ri: usize) {
                 }
             }
             Kind::Slider => {
-                let arr = a().drag.0 == gi_ && a().drag.1 == ri_;
-                draw_slider(c, r, rr_, arr);
+                let key = row_key(gi_ as usize, ri_ as usize);
+                let (vdisp, press, stretch) = slider_view(&key, slider_value(r));
+                draw_slider(c, r, rr_, vdisp, press, stretch);
                 let t = slider_track(r, rr_);
                 a().hits.push(hit(H::Slider, rf(t.left - 10.0, rr_.top, t.right + 10.0, rr_.bottom), gi_, ri_));
                 right = t.left - 30.0;
@@ -3127,35 +3179,92 @@ fn hit_at(p: Ponto) -> Option<Hit> {
 fn row_of(h: &Hit) -> Option<Row> {
     a().page.groups.get(h.a as usize)?.rows.get(h.b as usize).cloned()
 }
-fn slider_to(h: &Hit, x: f32) {
-    let Some(r) = row_of(h) else { return };
+/// Aplica uma fração 0..1 de um slider à linha (valor exibido/previsto + alvo da mola do valor).
+fn slider_apply_fraction(h: &Hit, r: &Row, v: f32, travel: f32) {
+    let v = v.clamp(0.0, 1.0);
     let Some(set) = r.set_f.clone() else { return };
-    // h.r é a área de toque (trilho ± 10)
-    let mut v = ((x - (h.r.left + 10.0)) / ((h.r.right - 10.0) - (h.r.left + 10.0)).max(1.0)).clamp(0.0, 1.0);
-    if r.gg {
-        // macOS 27: o botão anda de 10 em 10 pt para dentro das pontas
-        v = ((x - (h.r.left + 20.0)) / ((h.r.right - 20.0) - (h.r.left + 20.0)).max(1.0)).clamp(0.0, 1.0);
-    }
-    // ímã no padrão: perto da marca (até 6 pt), o botão gruda nela
-    if r.has_def {
-        let d = slider_default(&r);
-        let w_ = ((h.r.right - 10.0) - (h.r.left + 10.0)).max(1.0);
-        if (v - d).abs() * w_ <= 6.0 {
-            v = d;
-        }
-    }
     let value = r.min + v * (r.max - r.min);
     if r.slider_readout.is_some() {
         a().slider_preview = Some(value);
     } else {
         set(value);
     }
+    let key = row_key(h.a.max(0) as usize, h.b.max(0) as usize);
+    if let Some(sa) = a().slider_anim.get_mut(&key) {
+        sa.valor.animar_para(v, mola_valor_slider());
+        sa.length = travel.max(1.0);
+    }
     invalidate();
 }
+
+/// Início do arrasto de um slider: clicar no trilho fora da lente salta para a fração sob o
+/// ponteiro e segue relativo dali; segurar a própria lente mantém o valor e arrasta relativo.
+fn begin_slider(h: &Hit, r: &Row, x: f32) {
+    if r.set_f.is_none() {
+        return;
+    }
+    let t_left = h.r.left + 10.0;
+    let t_right = h.r.right - 10.0;
+    let travel = ((t_right - t_left) - 20.0).max(1.0);
+    let actual = slider_value(r);
+    let frac_at = |px: f32| ((px - (t_left + 10.0)) / travel).clamp(0.0, 1.0);
+    // lente em repouso: meia largura 10 + 8 de folga, como no demo
+    let rest_hx = 10.0;
+    let clicked_track = (x - (t_left + 10.0 + actual * travel)).abs() > rest_hx + 8.0;
+    let start_v = if clicked_track { frac_at(x) } else { actual };
+    let key = row_key(h.a.max(0) as usize, h.b.max(0) as usize);
+    let now = std::time::Instant::now();
+    let entry = a().slider_anim.entry(key).or_insert_with(|| {
+        let mut valor = comum::movimento::Animado::new(actual, mola_valor_slider());
+        valor.alvo = actual;
+        SliderAnim {
+            valor,
+            press: comum::movimento::Animado::new(0.0, mola_press()),
+            stretch: 0.0,
+            dragging: true,
+            last: now,
+            length: travel,
+        }
+    });
+    entry.dragging = true;
+    entry.last = now;
+    entry.length = travel;
+    entry.press.animar_para(1.0, mola_press());
+    if clicked_track {
+        entry.valor.animar_para(start_v, mola_valor_slider());
+        slider_apply_fraction(h, r, start_v, travel);
+    } else {
+        entry.valor.animar_para(actual, mola_valor_slider());
+        invalidate();
+    }
+    a().slider_drag = Some(SliderDrag { start_x: x, start_v, travel });
+}
+
+/// Movimento do ponteiro durante o arrasto do slider (relativo ao ponto inicial, com ímã no padrão).
+fn slider_drag_to(x: f32) {
+    let (g_, r_, tr_) = a().drag;
+    if g_ < 0 {
+        return;
+    }
+    let Some(d) = a().slider_drag else { return };
+    let h = hit(H::Slider, tr_, g_, r_);
+    let Some(r) = row_of(&h) else { return };
+    let mut v = (d.start_v + (x - d.start_x) / d.travel.max(1.0)).clamp(0.0, 1.0);
+    // ímã no padrão: perto da marca (até 6 pt), o botão gruda nela
+    if r.has_def {
+        let def = slider_default(&r);
+        if (v - def).abs() * d.travel <= 6.0 {
+            v = def;
+        }
+    }
+    slider_apply_fraction(&h, &r, v, d.travel);
+}
+
 fn finish_slider(commit: bool) {
     let (group, row, track) = a().drag;
     let preview = a().slider_preview.take();
     a().drag = (-1, -1, rf(0.0, 0.0, 0.0, 0.0));
+    a().slider_drag = None;
     SLIDE.get().0 = false;
     if commit {
         if let Some(value) = preview {
@@ -3164,12 +3273,136 @@ fn finish_slider(commit: bool) {
             }
         }
     }
+    let key = row_key(group.max(0) as usize, row.max(0) as usize);
+    // alvo final: o valor real da linha (depois do commit, ou o valor original se cancelado)
+    let final_v = row_of(&hit(H::Slider, track, group, row))
+        .filter(|r| r.enabled)
+        .map(|r| slider_value(&r));
+    if let Some(sa) = a().slider_anim.get_mut(&key) {
+        sa.dragging = false;
+        if let Some(v) = final_v {
+            sa.valor.animar_para(v.clamp(0.0, 1.0), mola_valor_slider());
+        }
+    }
     flush_slide();
     if unsafe { GetCapture() } == a().hwnd {
         unsafe { let _ = ReleaseCapture(); }
     }
     invalidate();
 }
+
+/// Início do toque numa chave: a lente cresce (mola de pressão) e o pino fica parado até o
+/// ponteiro andar mais de 3 pt; soltar sem arrastar alterna.
+fn begin_toggle(h: &Hit, p: Ponto) {
+    let Some(r) = row_of(h) else { return };
+    if !r.enabled || r.set.is_none() && r.get.is_none() {
+        return;
+    }
+    let on = r.get.as_ref().map(|g| g()).unwrap_or(false);
+    let key = row_key(h.a.max(0) as usize, h.b.max(0) as usize);
+    let now = std::time::Instant::now();
+    let tema = ctl_tema(a().dark);
+    let size = if r.switch_large { comum::controls::SwitchSize::Regular } else { comum::controls::SwitchSize::Mini };
+    let travel = comum::controls::switch_travel(&tema, size).max(1.0);
+    let mola_pos = mola_pos_chave();
+    let mola_pr = mola_press();
+    let entry = a().toggle_anim.entry(key.clone()).or_insert_with(|| {
+        let mut pos = comum::movimento::Animado::new(if on { 1.0 } else { 0.0 }, mola_pos);
+        pos.alvo = if on { 1.0 } else { 0.0 };
+        (ToggleAnim { pos, press: comum::movimento::Animado::new(0.0, mola_pr) }, now)
+    });
+    entry.1 = now;
+    entry.0.press.animar_para(1.0, mola_pr);
+    let start_pos = entry.0.pos.valor.clamp(0.0, 1.0);
+    a().toggle_drag = Some(ToggleDrag {
+        key,
+        gi: h.a,
+        ri: h.b,
+        start_x: p.x,
+        start_pos,
+        moved: false,
+        on,
+        travel,
+        trail: vec![(p.x, now)],
+        drag_pos: None,
+    });
+    unsafe {
+        SetCapture(a().hwnd);
+    }
+    invalidate();
+}
+
+/// Movimento do ponteiro durante o toque/arrasto da chave. O pino segue `startPos + dx/travel`;
+/// a velocidade recente (janela de 80 ms) fica guardada para o flick na soltura.
+fn toggle_drag_to(p: Ponto) {
+    let now = std::time::Instant::now();
+    let Some(d) = a().toggle_drag.as_mut() else { return };
+    d.trail.push((p.x, now));
+    while d.trail.len() > 2 && now.duration_since(d.trail[0].1).as_secs_f32() * 1000.0 > 80.0 {
+        d.trail.remove(0);
+    }
+    let dx = p.x - d.start_x;
+    if !d.moved && dx.abs() < 3.0 {
+        return;
+    }
+    d.moved = true;
+    let drag_pos = (d.start_pos + dx / d.travel.max(1.0)).clamp(0.0, 1.0);
+    d.drag_pos = Some(drag_pos);
+    let key = d.key.clone();
+    if let Some((an, ultimo)) = a().toggle_anim.get_mut(&key) {
+        an.pos.animar_para(drag_pos, mola_pos_arrasto());
+        *ultimo = now;
+    }
+    invalidate();
+}
+
+/// Soltura da chave: sem arrasto alterna; com arrasto decide pela velocidade (flick ≥ 0,11 pt/ms
+/// na janela recente) ou pelo lado em que o pino parou (> 0,5). Cancelado (perda de captura)
+/// volta ao estado anterior.
+fn finish_toggle(commit: bool, release_x: f32) {
+    let Some(d) = a().toggle_drag.take() else { return };
+    let now = std::time::Instant::now();
+    let next = if !commit {
+        d.on
+    } else if !d.moved {
+        !d.on
+    } else {
+        let first = d.trail.first().copied().unwrap_or((release_x, now));
+        let span = now.duration_since(first.1).as_secs_f32() * 1000.0;
+        let speed = if span > 0.0 && span <= 160.0 { (release_x - first.0) / span } else { 0.0 };
+        if speed.abs() >= 0.11 {
+            speed > 0.0
+        } else {
+            d.drag_pos.unwrap_or(d.start_pos) > 0.5
+        }
+    };
+    let changed = commit && next != d.on;
+    if changed {
+        let h = hit(H::Toggle, rf(0.0, 0.0, 0.0, 0.0), d.gi, d.ri);
+        if let Some(r) = row_of(&h) {
+            if r.enabled {
+                if let Some(set) = r.set.clone() {
+                    set(next);
+                }
+            }
+        }
+    }
+    let mola_pos = mola_pos_chave();
+    let mola_pr = mola_press();
+    if let Some((an, ultimo)) = a().toggle_anim.get_mut(&d.key) {
+        an.pos.animar_para(if next { 1.0 } else { 0.0 }, mola_pos);
+        an.press.animar_para(0.0, mola_pr);
+        *ultimo = now;
+    }
+    if unsafe { GetCapture() } == a().hwnd {
+        unsafe { let _ = ReleaseCapture(); }
+    }
+    if changed {
+        show_page();
+    }
+    invalidate();
+}
+
 fn open_popup(h: &Hit) {
     let Some(r) = row_of(h) else { return };
     if !r.enabled || r.options.is_empty() {
@@ -3271,29 +3504,16 @@ fn click(p: Ponto) {
             if !r.enabled {
                 return;
             }
-            let Some(set) = r.set.clone() else { return };
-            let nv = !r.get.as_ref().map(|g| g()).unwrap_or(false);
-            set(nv);
-            if !leo() && setting("reduzir_movimento", "0") != "1" {
-                let key = row_key(h.a as usize, h.b as usize);
-                let now = std::time::Instant::now();
-                // molas no modelo duration/bounce do liquid-rust/SwiftUI: no Tahoe a mola medida no switch
-                // do macOS 26 (resposta 0,44 s, amortecimento 0,74 → bounce 0,26); no Sequoia, curva seca curta
-                let mola = if a().tahoe { comum::movimento::Mola::new(0.44, 0.26) } else { comum::movimento::Mola::new(0.22, 0.0) };
-                let alvo = if nv { 1.0 } else { 0.0 };
-                if let Some((an, ultimo)) = a().toggle_anim.get_mut(&key) {
-                    // interrompido no meio do voo: mantém a velocidade e reaponta
-                    an.animar_para(alvo, mola);
-                    *ultimo = now;
-                } else {
-                    let mut an = comum::movimento::Animado::new(1.0 - alvo, mola);
-                    an.animar_para(alvo, mola);
-                    a().toggle_anim.insert(key, (an, now));
-                }
-            } else {
-                a().toggle_anim.clear();
+            if leo() || reduzir_movimento() {
+                // Aqua (caixa de seleção) e "Reduzir movimento": alterna na hora, sem mola nem arrasto.
+                let Some(set) = r.set.clone() else { return };
+                let nv = !r.get.as_ref().map(|g| g()).unwrap_or(false);
+                set(nv);
+                a().toggle_anim.remove(&row_key(h.a as usize, h.b as usize));
+                show_page();
+                return;
             }
-            show_page();
+            begin_toggle(&h, p);
         }
         H::Popup => open_popup(&h),
         H::Slider => {
@@ -3306,7 +3526,7 @@ fn click(p: Ponto) {
             unsafe {
                 SetCapture(hw);
             }
-            slider_to(&h, p.x);
+            begin_slider(&h, &r, p.x);
         }
         H::Link | H::Row | H::Button => {
             if let Some(r) = row_of(&h) {
@@ -3390,25 +3610,67 @@ fn step_anims() -> bool {
         }
     }
     more |= a().side_s.step(now, side_max_scroll(), sc);
-    // chaves: cada linha tem a própria mola analítica; avança pelo tempo real desde o último passo
+    let reduzir = reduzir_movimento();
+    // chaves: posição (mola ω15) + pressão da lente (mola ω16, ζ0.6). A lente enche enquanto o
+    // ponteiro segura ou enquanto o pino ainda viaja |pos − alvo| > 0,08.
     let mut mais_chaves = false;
+    let drag_key = a().toggle_drag.as_ref().map(|d| d.key.clone());
     {
         let mapa = &mut a().toggle_anim;
-        mapa.retain(|_, (an, ultimo)| {
+        mapa.retain(|key, (an, ultimo)| {
             let dt = now.duration_since(*ultimo).as_secs_f32().clamp(0.0, 0.1);
             *ultimo = now;
-            let mexendo = an.step(dt);
-            mais_chaves |= mexendo;
-            mexendo
+            let segurando = drag_key.as_deref() == Some(key.as_str());
+            if reduzir {
+                an.pos.snap(an.pos.alvo);
+                an.press.snap(if segurando { 1.0 } else { 0.0 });
+                return segurando;
+            }
+            let viajando = !segurando && (an.pos.valor - an.pos.alvo).abs() > 0.08;
+            an.press.animar_para(if segurando || viajando { 1.0 } else { 0.0 }, mola_press());
+            let mp = an.press.step(dt);
+            let mv = an.pos.step(dt);
+            mais_chaves |= mp || mv;
+            // Enquanto o ponteiro segura a chave a entrada fica viva mesmo parada (a lente
+            // continua pressionada); fora disso some quando as duas molas assentam.
+            mp || mv || segurando
         });
     }
     more |= mais_chaves;
+    // sliders: valor (mola ω30), pressão (ω16, ζ0.6) e esticamento por velocidade.
+    let mut mais_sliders = false;
+    {
+        let mapa = &mut a().slider_anim;
+        mapa.retain(|_, sa| {
+            let dt = now.duration_since(sa.last).as_secs_f32().clamp(0.0, 0.1);
+            sa.last = now;
+            if reduzir {
+                sa.valor.snap(sa.valor.alvo);
+                sa.press.snap(if sa.dragging { 1.0 } else { 0.0 });
+                sa.stretch = 0.0;
+                return sa.dragging;
+            }
+            sa.press.animar_para(if sa.dragging { 1.0 } else { 0.0 }, mola_press());
+            let mp = sa.press.step(dt);
+            let mv = sa.valor.step(dt);
+            let speed = sa.valor.velocidade * sa.length.max(1.0);
+            let alvo_s = (speed * 3e-5 * 3.0).clamp(-0.04, 0.04);
+            sa.stretch += (alvo_s - sa.stretch) * (dt * 18.0).min(1.0);
+            let mexendo = mp || mv || sa.stretch.abs() > 1e-4;
+            mais_sliders |= mexendo;
+            sa.dragging || mexendo
+        });
+    }
+    more |= mais_sliders;
     more
 }
 fn snap_anims() {
     a().scroll_s.snap(a().scroll_s.target.clamp(0.0, max_scroll()));
     a().side_s.snap(a().side_s.target.clamp(0.0, side_max_scroll()));
     a().toggle_anim.clear();
+    a().toggle_drag = None;
+    a().slider_anim.clear();
+    a().slider_drag = None;
 }
 fn side_max_scroll() -> f32 {
     (a().side_h - (client_dip().1 - a().m.account_y)).max(0.0)
@@ -3739,9 +4001,16 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_MOUSEMOVE => {
                 let p = pcli();
                 let lbtn = w_.0 & 1 != 0;
+                if a().toggle_drag.is_some() {
+                    if lbtn {
+                        toggle_drag_to(p);
+                    } else {
+                        finish_toggle(true, p.x);
+                    }
+                    return LRESULT(0);
+                }
                 if a().drag.0 >= 0 && lbtn {
-                    let (g_, r_, tr_) = a().drag;
-                    slider_to(&hit(H::Slider, tr_, g_, r_), p.x);
+                    slider_drag_to(p.x);
                     return LRESULT(0);
                 }
                 if a().barra_pega >= 0.0 {
@@ -3811,18 +4080,25 @@ extern "system" fn wnd_proc(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     invalidate();
                     return LRESULT(0);
                 }
+                if a().toggle_drag.is_some() {
+                    finish_toggle(true, pcli().x);
+                    return LRESULT(0);
+                }
                 if a().drag.0 >= 0 {
                     if a().slider_preview.is_some() {
-                        let (group, row, track) = a().drag;
-                        slider_to(&hit(H::Slider, track, group, row), pcli().x);
+                        slider_drag_to(pcli().x);
                     }
                     finish_slider(true);
                     show_page();
                 }
                 return LRESULT(0);
             }
-            WM_CAPTURECHANGED | WM_CANCELMODE if a().drag.0 >= 0 => {
-                finish_slider(false);
+            WM_CAPTURECHANGED | WM_CANCELMODE if a().drag.0 >= 0 || a().toggle_drag.is_some() => {
+                if a().toggle_drag.is_some() {
+                    finish_toggle(false, 0.0);
+                } else {
+                    finish_slider(false);
+                }
                 return LRESULT(0);
             }
             WM_MOUSEWHEEL => {
@@ -4288,6 +4564,9 @@ fn main() {
         drag: (-1, -1, rf(0.0, 0.0, 0.0, 0.0)),
         slider_preview: None,
         toggle_anim: HashMap::new(),
+        toggle_drag: None,
+        slider_anim: HashMap::new(),
+        slider_drag: None,
         side_visible: Vec::new(),
         barra_ate: 0,
         barra_hover: false,

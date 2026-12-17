@@ -54,7 +54,7 @@ fn write_png(path: &str, w: usize, h: usize, rgb: &[u8]) {
 
 fn panel(c: &mut Canvas, px: f32, py: f32, gen: Generation, mode: Mode, bg: Rgb) {
     let t = ControlTheme::wacos(gen, mode, Accent::Blue);
-    c.fill_rect_pt(px, py, 420.0, 360.0, bg);
+    c.fill_rect_pt(px, py, 420.0, 400.0, bg);
     let x = |v: f32| px + v;
     let y = |v: f32| py + v;
     checkbox(c, x(14.0), y(14.0), true, &t);
@@ -85,19 +85,24 @@ fn panel(c: &mut Canvas, px: f32, py: f32, gen: Generation, mode: Mode, bg: Rgb)
     button_rounded(c, x(204.0), y(224.0), 84.0, "Pressed", ControlState::Pressed, &t);
     button_textured(c, x(298.0), y(223.0), 84.0, "Disabled", ControlState::Disabled, &t);
     tab_view(c, x(20.0), y(268.0), 380.0, 76.0, &["Tab", "View"], 0, &t);
+    // Liquid Glass: lente de vidro no switch viajando e no slider pressionado (com esticamento).
+    switch_pos_press_state(c, x(16.0), y(348.0), true, 0.55, 1.0, ControlState::Normal, &t);
+    switch_mini_pos_press_state(c, x(76.0), y(352.0), false, 0.5, 1.0, ControlState::Normal, &t);
+    slider_state_anim(c, x(130.0), y(362.0), 130.0, 0.55, 1.0, 0.035, ControlState::Normal, 0, &t);
+    slider_state_anim(c, x(280.0), y(362.0), 120.0, 0.55, 0.55, 0.0, ControlState::Normal, 0, &t);
 }
 
 fn main() {
     let out = std::env::args().nth(1).unwrap_or_else(|| "wacos.png".into());
-    let mut c = Canvas::new(1260, 720, 4, (255, 255, 255));
+    let mut c = Canvas::new(1260, 800, 4, (255, 255, 255));
     panel(&mut c, 0.0, 0.0, Generation::Sequoia, Mode::Light, (246, 246, 246));
     panel(&mut c, 420.0, 0.0, Generation::Tahoe, Mode::Light, (255, 255, 255));
     panel(&mut c, 840.0, 0.0, Generation::GoldenGate, Mode::Light, (246, 246, 247));
-    panel(&mut c, 0.0, 360.0, Generation::Sequoia, Mode::Dark, (34, 34, 34));
-    panel(&mut c, 420.0, 360.0, Generation::Tahoe, Mode::Dark, (30, 30, 30));
-    panel(&mut c, 840.0, 360.0, Generation::GoldenGate, Mode::Dark, (30, 30, 30));
+    panel(&mut c, 0.0, 400.0, Generation::Sequoia, Mode::Dark, (34, 34, 34));
+    panel(&mut c, 420.0, 400.0, Generation::Tahoe, Mode::Dark, (30, 30, 30));
+    panel(&mut c, 840.0, 400.0, Generation::GoldenGate, Mode::Dark, (30, 30, 30));
     let rgb = c.downscale();
-    write_png(&out, 1260, 720, &rgb);
+    write_png(&out, 1260, 800, &rgb);
     println!("wrote {out}");
 }
 
