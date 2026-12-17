@@ -1505,6 +1505,8 @@
 { L"O pico do índice UV é maior que o do dia anterior.", L"The peak UV index is higher than the previous day." },
 { L"O pico do índice UV é menor que o do dia anterior.", L"The peak UV index is lower than the previous day." },
 { L"Sun protection strongly recommended. Levels of Moderate or higher are reached from %s to %s.", L"Sun protection strongly recommended. Levels of Moderate or higher are reached from %s to %s." },
+{ L"Vai continuar %s o dia todo.", L"%s conditions will continue all day." },
+{ L"Velocidade máxima do vento de %d m/s.", L"Maximum wind speed is %d m/s." },
 { L"Condições", L"Conditions" },
 { L"Temperatura (°C)", L"Temperature (°C)" },
 { L"Previsão de %s mm nas próximas 24 horas.", L"%s mm expected in the next 24 hours." },

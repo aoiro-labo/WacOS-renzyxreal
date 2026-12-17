@@ -976,6 +976,7 @@ fn aqi_color(v: f32) -> Cor {
     }
 }
 
+#[allow(dead_code)]
 fn aqi_desc(v: f32) -> String {
     let key = if v <= 50.0 {
         "A qualidade do ar está boa para a maioria das pessoas."
@@ -1068,7 +1069,7 @@ fn resumo(w: &Wx, now: f64) -> String {
                 cf!(tr("Chuva prevista por volta das %s."), hm_of(t0, w.off))
             }
         } else {
-            cf!(tr("%s agora. Sem chuva nas próximas 24 horas."), cond_text_dia(w.code, w.day))
+            cf!(tr("Vai continuar %s o dia todo."), cond_text_dia(w.code, w.day))
         }
     } else {
         let start = w.hours.iter().rposition(|h| h.t <= now).unwrap_or(0);
@@ -1078,13 +1079,13 @@ fn resumo(w: &Wx, now: f64) -> String {
         } else if let Some(t) = chuva {
             cf!(tr("Chuva prevista por volta das %s."), hm_of(t, w.off))
         } else {
-            cf!(tr("%s agora. Sem chuva nas próximas 24 horas."), cond_text_dia(w.code, w.day))
+            cf!(tr("Vai continuar %s o dia todo."), cond_text_dia(w.code, w.day))
         }
     };
-    if w.gust >= w.wind + 8.0 || w.gust >= 22.0 {
-        format!("{} {}", base, cf!(tr("Rajadas de até %d km/h."), w.gust.round() as i32))
+    if is_ja_ui() {
+        format!("{} {}", base, cf!(tr("Velocidade máxima do vento de %d m/s."), (w.gust / 3.6).round() as i32))
     } else {
-        base
+        format!("{} {}", base, cf!(tr("Velocidade máxima do vento de %d km/h."), w.gust.round() as i32))
     }
 }
 
@@ -1456,14 +1457,15 @@ fn card_ar(r: RectF, wy: &Wx) {
     card_title(r, "air", &tr("QUALIDADE DO AR"));
     let white = rgb(255, 255, 255, 1.0);
     if !wy.aqi_ok {
-        text("—", tf("bigval"), rf(r.left + 14.0, r.top + 22.0, r.right - 14.0, r.top + 54.0), white);
-        text(&tr("Sem dados de qualidade do ar agora."), tf("desc"), rf(r.left + 14.0, r.top + 68.0, r.right - 14.0, r.bottom - 8.0), w_(0.85));
+        text("—", tf("bigval"), rf(r.left + 14.0, r.top + 18.0, r.right - 14.0, r.top + 46.0), white);
+        text(&tr("Sem dados de qualidade do ar agora."), tf("desc"), rf(r.left + 14.0, r.top + 56.0, r.right - 14.0, r.bottom - 8.0), w_(0.85));
         hit(32, 0, r);
         return;
     }
     let v = wy.aqi;
     let cat = aqi_color(v);
-    text(&format!("{} - {}", v.round() as i32, aqi_cat(v)), tf("bigval"), rf(r.left + 14.0, r.top + 22.0, r.right - 14.0, r.top + 54.0), white);
+    text(&format!("{}", v.round() as i32), tf("bigval"), rf(r.left + 14.0, r.top + 16.0, r.right - 14.0, r.top + 46.0), white);
+    text(&aqi_cat(v), tf("sub"), rf(r.left + 14.0, r.top + 42.0, r.right - 14.0, r.top + 60.0), white);
     let bar = rf(r.left + 14.0, r.top + 64.0, r.right - 14.0, r.top + 72.0);
     grad_bar(
         bar,
@@ -1479,7 +1481,8 @@ fn card_ar(r: RectF, wy: &Wx) {
     );
     let px = bar.left + (bar.right - bar.left) * (v / 300.0).clamp(0.0, 1.0);
     marker(pt(px, (bar.top + bar.bottom) / 2.0), cat);
-    text(&aqi_desc(v), tf("desc"), rf(r.left + 14.0, r.top + 80.0, r.right - 14.0, r.bottom - 6.0), w_(0.9));
+    let desc = cf!(tr("O índice de qualidade do ar é %d. Está quase igual ao de ontem a esta hora."), v.round() as i32);
+    text(&desc, tf("desc"), rf(r.left + 14.0, r.top + 78.0, r.right - 14.0, r.bottom - 4.0), w_(0.9));
     hit(32, 0, r);
 }
 
@@ -1490,16 +1493,80 @@ fn vel_parts(kmh: f32) -> (String, String) {
         (format!("{}", kmh.round() as i32), "km/h".to_string())
     }
 }
+
 fn card_vento(r: RectF, wy: &Wx) {
     glass_card(r);
     card_title(r, "wind", &tr("VENTO"));
+    if tema_atual() != comum::tema::Tema::GoldenGate {
+        // guias Sequoia/Tahoe: linhas (vento, rajadas, direcao) a esquerda e bussola a direita
+        let l = r.left + 14.0;
+        let dial_r = ((r.bottom - r.top - 34.0) * 0.5).clamp(22.0, 38.0).min((r.right - r.left) * 0.30);
+        let cx = r.right - 10.0 - dial_r;
+        let cy = r.top + 26.0 + (r.bottom - r.top - 32.0) * 0.5;
+        let c = pt(cx, cy);
+        let mut segs = Vec::new();
+        for k in 0..36 {
+            let an = k as f32 * PIF / 18.0;
+            let r0 = if k % 9 == 0 { dial_r - 5.0 } else if k % 3 == 0 { dial_r - 3.2 } else { dial_r - 1.8 };
+            let (s_, co) = (an.sin(), an.cos());
+            segs.push((pt(c.x + s_ * r0, c.y - co * dial_r), pt(c.x + s_ * dial_r, c.y - co * dial_r)));
+        }
+        strokes(&segs, w_(0.34), 0.8);
+        circle(c, dial_r, w_(0.16), false, 0.7);
+        let lr = (dial_r - 10.0).max(8.0);
+        for k in 0..4 {
+            let an = k as f32 * PIF / 2.0;
+            let (s_, co) = (an.sin(), an.cos());
+            let lp = pt(c.x + s_ * lr, c.y - co * lr);
+            let ls = idioma::compass(k);
+            let sz = if ls.chars().count() > 1 { 6.0 } else { 8.5 };
+            text(&ls, tf("tiny"), rf(lp.x - sz, lp.y - 6.0, lp.x + sz, lp.y + 7.0), w_(0.92));
+        }
+        let an = wy.dir.to_radians();
+        let (vx, vy) = (an.sin(), -an.cos());
+        let head = pt(c.x + vx * dial_r * 0.86, c.y + vy * dial_r * 0.86);
+        let tail = pt(c.x - vx * dial_r * 0.50, c.y - vy * dial_r * 0.50);
+        line(tail, pt(c.x + vx * dial_r * 0.52, c.y + vy * dial_r * 0.52), rgb(255, 255, 255, 0.95), 1.9);
+        let perp = pt(-vy, vx);
+        let base = pt(c.x + vx * dial_r * 0.58, c.y + vy * dial_r * 0.58);
+        let tri = [head, pt(base.x + perp.x * 3.4, base.y + perp.y * 3.4), pt(base.x - perp.x * 3.4, base.y - perp.y * 3.4)];
+        unsafe {
+            fill_poly(&tri, rgb(255, 255, 255, 0.96));
+        }
+        circle(c, 2.4, rgb(255, 255, 255, 0.95), true, 0.0);
+        let rows: [(String, String); 3] = [
+            (tr("Vento"), {
+                let (v, u) = vel_parts(wy.wind);
+                format!("{v} {u}")
+            }),
+            (tr("Rajadas"), {
+                let (v, u) = vel_parts(wy.gust);
+                format!("{v} {u}")
+            }),
+            (tr("Direção"), format!("{}° {}", wy.dir.round() as i32, compass_dir16(wy.dir))),
+        ];
+        let maxw = (dial_r * 2.0 + 6.0).min((r.right - r.left) * 0.62);
+        let tx1 = r.right - 8.0 - maxw;
+        let y0 = r.top + 28.0;
+        let step = ((r.bottom - y0 - 8.0) / 3.0).clamp(22.0, 36.0);
+        for (i, (lab, val)) in rows.iter().enumerate() {
+            let y = y0 + i as f32 * step;
+            if i > 0 {
+                fill(rf(l, y - 4.0, tx1, y - 3.6), w_(0.16), 0.0);
+            }
+            text(lab, tf("tiny_l"), rf(l, y, tx1, y + 12.0), w_(0.64));
+            text(val, tf("metric_sb_l"), rf(l, y + 10.0, tx1 + 4.0, y + 27.0), rgb(255, 255, 255, 0.98));
+        }
+        hit(34, 0, r);
+        return;
+    }
+    // Golden Gate: bussola central com a velocidade no meio (guia)
     let cx = (r.left + r.right) * 0.5;
     let top_area = r.top + 28.0;
     let h_av = (r.bottom - top_area - 4.0).max(40.0);
     let cy = top_area + h_av * 0.5;
     let rad = (h_av * 0.5 - 3.0).min((r.right - r.left) * 0.5 - 10.0).clamp(24.0, 46.0);
     let c = pt(cx, cy);
-    // marcas do compasso
     let mut segs = Vec::new();
     for k in 0..36 {
         let an = k as f32 * PIF / 18.0;
@@ -1518,7 +1585,6 @@ fn card_vento(r: RectF, wy: &Wx) {
         let sz = if ls.chars().count() > 1 { 7.0 } else { 11.0 };
         text(&ls, tf("tiny"), rf(lp.x - sz, lp.y - 7.0, lp.x + sz, lp.y + 8.0), rgb(255, 255, 255, 0.92));
     }
-    // seta da direcao (aponta para onde o vento sopra, como a bussola do app)
     let an = wy.dir.to_radians();
     let (vx, vy) = (an.sin(), -an.cos());
     let head = pt(c.x + vx * rad * 0.92, c.y + vy * rad * 0.92);
@@ -1532,7 +1598,6 @@ fn card_vento(r: RectF, wy: &Wx) {
         fill_poly(&tri, rgb(255, 255, 255, 0.96));
     }
     circle(tail, 3.0, rgb(255, 255, 255, 0.95), true, 0.0);
-    // miolo: velocidade
     let dr = (rad * 0.46).max(16.0);
     circle(c, dr, col(0.08, 0.12, 0.22, 0.78), true, 0.0);
     let (v, u) = vel_parts(wy.wind);
@@ -1568,10 +1633,13 @@ fn card_uv(r: RectF, wy: &Wx, now: f64) {
     marker(pt(px, (bar.top + bar.bottom) / 2.0), rgb(255, 214, 10, 1.0));
     let cur = hour_now(wy, now).map(|h| h.uv).unwrap_or(0.0);
     let pico = wy.days.first().map(|d| d.uv).unwrap_or(cur);
-    let desc = if cur >= 3.0 {
-        tr("Use proteção solar.")
-    } else if pico < 3.0 {
+    let ultima = wy.hours.iter().filter(|h| h.t + 1800.0 >= now && h.t <= now + 14.0 * 3600.0 && h.uv >= 3.0).last().map(|h| h.t);
+    let desc = if pico < 3.0 {
         tr("Low levels all day.")
+    } else if let Some(tfim) = ultima {
+        cf!(tr("Use proteção solar até %s."), hm_of(tfim, wy.off))
+    } else if cur >= 3.0 {
+        tr("Use proteção solar.")
     } else {
         tr("Low for the rest of the day.")
     };
@@ -1610,12 +1678,13 @@ fn card_precip(r: RectF, wy: &Wx, now: f64) {
     let n24: f32 = wy.hours.iter().filter(|h| h.t >= now && h.t <= now + 86400.0).map(|h| h.precip).sum();
     text(&format!("{} mm", fmt_mm(p24)), tf("bigval"), rf(l, r.top + 18.0, rr, r.top + 48.0), rgb(255, 255, 255, 1.0));
     text(&tr("Últimas 24 horas"), tf("metric_sb"), rf(l, r.top + 46.0, rr, r.top + 60.0), w_(0.86));
-    let msg = if n24 >= 0.05 {
-        cf!(tr("Previsão de %s mm nas próximas 24 horas."), fmt_mm(n24))
-    } else {
-        tr("Sem chuva nas próximas 24 horas.")
+    let _ = n24;
+    let prox_chuva = (1..wy.days.len()).find(|&k| wy.days[k].precip >= 0.8);
+    let msg = match prox_chuva {
+        Some(k) => cf!(tr("A próxima chuva será em %s, com %s mm previstos."), day_label(wy, k), fmt_mm(wy.days[k].precip)),
+        None => tr("Nenhuma precipitação esperada nos próximos 10 dias."),
     };
-    text(&msg, tf("desc"), rf(l, r.top + 66.0, rr, r.bottom - 2.0), w_(0.86));
+    text(&msg, tf("desc"), rf(l, r.top + 66.0, rr, r.bottom - 2.0), w_(0.84));
     hit(33, 0, r);
 }
 
@@ -1639,11 +1708,16 @@ fn card_umidade(r: RectF, wy: &Wx, now: f64) {
 #[allow(unused_unsafe)]
 fn card_sol(r: RectF, wy: &Wx, now: f64) {
     glass_card(r);
-    card_title(r, "sunrise", &tr("NASCER E PÔR DO SOL"));
     hit(37, 0, r);
-    let Some(d0) = wy.days.first() else { return };
+    let Some(d0) = wy.days.first() else {
+        card_title(r, "sunrise", &tr("NASCER E PÔR DO SOL"));
+        return;
+    };
     let l = r.left + 14.0;
     let rr = r.right - 14.0;
+    let subindo = if now < d0.rise { true } else if now < d0.set { false } else { wy.days.get(1).is_some() };
+    let titulo_sol = if subindo { tr("Nascer do sol") } else { tr("Pôr do sol") };
+    card_title(r, if subindo { "sunrise" } else { "sunset" }, &titulo_sol);
     let (grande, rodape_rot, rodape_hora, frac, aceso) = if now < d0.rise {
         (hm_of(d0.rise, wy.off), tr("Pôr do sol: "), hm_of(d0.set, wy.off), 0.0f32, false)
     } else if now < d0.set {
@@ -1770,13 +1844,14 @@ fn card_visibilidade(r: RectF, wy: &Wx, now: f64) {
     let km = vis_m / 1000.0;
     let s = if km >= 10.0 { format!("{:.0} km", km) } else { format!("{:.1} km", km) };
     text(&s, tf("bigval"), rf(r.left + 14.0, r.top + 22.0, r.right - 14.0, r.top + 54.0), rgb(255, 255, 255, 1.0));
-    let desc = if km >= 10.0 {
+    let base = if km >= 10.0 {
         tr("Visibilidade perfeita.")
     } else if km >= 5.0 {
         tr("Boa visibilidade.")
     } else {
         tr("Visibilidade reduzida.")
     };
+    let desc = if is_ja_ui() { format!("現在、{base}") } else { base };
     text(&desc, tf("desc"), rf(r.left + 14.0, r.top + 80.0, r.right - 14.0, r.bottom - 6.0), w_(0.86));
 }
 
