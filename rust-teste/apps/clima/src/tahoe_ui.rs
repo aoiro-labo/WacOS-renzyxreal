@@ -1666,8 +1666,9 @@ fn card_sol(r: RectF, wy: &Wx, now: f64) {
         card_title(r, "sunrise", &heading("NASCER E PÔR DO SOL"));
         return;
     };
-    let l = r.left + 10.0;
-    let rr = r.right - 10.0;
+    let s = ((r.right - r.left).min(r.bottom - r.top) / 144.0).max(0.5);
+    let l = r.left + 10.0 * s;
+    let rr = r.right - 10.0 * s;
     let subindo = if now < d0.rise { true } else if now < d0.set { false } else { wy.days.get(1).is_some() };
     let titulo_sol = if subindo { tr("Nascer do sol") } else { tr("Pôr do sol") };
     card_title(r, if subindo { "sunrise" } else { "sunset" }, &titulo_sol);
@@ -1682,37 +1683,42 @@ fn card_sol(r: RectF, wy: &Wx, now: f64) {
     } else {
         (hm_of(d0.set, wy.off), tr("Nascer do sol: "), hm_of(d0.rise, wy.off), 1.0f32, false)
     };
-    text(&grande, tf("bigval"), rf(l, r.top + 20.0, rr, r.top + 52.0), rgb(255, 255, 255, 1.0));
-    let bx0 = r.left + 18.0;
-    let bx1 = r.right - 18.0;
-    let base = r.bottom - 38.0;
-    let amp = ((base - (r.top + 62.0)).max(10.0)).min(28.0);
-    let points = |u0: f32, u1: f32| -> Vec<Ponto> {
-        let n = 28;
-        (0..=n)
-            .map(|k| {
-                let u = u0 + (u1 - u0) * k as f32 / n as f32;
-                pt(bx0 + (bx1 - bx0) * u, base - (u * PIF).sin() * amp)
-            })
-            .collect()
+    // hora grande (como no app: 29 px, regular, alinhada a esquerda)
+    text(&grande, tf("solbig"), rf(l, r.top + 27.0 * s, rr, r.top + 62.0 * s), rgb(255, 255, 255, 1.0));
+    // onda do sol: cruza o horizonte em 25% e 75% da largura; abaixo do horizonte fica escura
+    let bx0 = r.left;
+    let bx1 = r.right;
+    let base = r.top + 89.0 * s;
+    let amp = 16.5 * s;
+    let u0 = 0.25f32;
+    let u1 = 0.75f32;
+    let ponto = |u: f32| -> Ponto { pt(bx0 + (bx1 - bx0) * u, base - ((u - u0) * std::f32::consts::TAU).sin() * amp) };
+    let arco = |ua: f32, ub: f32| -> Vec<Ponto> {
+        let n = 40;
+        (0..=n).map(|k| ponto(ua + (ub - ua) * k as f32 / n as f32)).collect()
     };
     unsafe {
-        polyline(&points(0.0, 1.0), w_(0.30), 1.8, false);
+        ic_stroke_poly(&arco(0.0, u0), rgb(8, 24, 48, 0.34), 2.4 * s);
+        ic_stroke_poly(&arco(u1, 1.0), rgb(8, 24, 48, 0.34), 2.4 * s);
+        ic_stroke_poly(&arco(u0, u1), rgb(255, 255, 255, 0.52), 2.4 * s);
     }
+    // linha do horizonte
+    fill(rf(bx0, base - 0.5 * s, bx1, base + 0.5 * s), rgb(255, 255, 255, 0.42), 0.0);
+    // sol: ponto branco com brilho suave sobre o arco
+    let px = |f: f32| bx0 + (bx1 - bx0) * (u0 + (u1 - u0) * f);
+    let py = |f: f32| base - (f * PIF).sin() * amp;
     if aceso {
-        if frac > 0.01 {
-            polyline(&points(0.0, frac), rgb(255, 204, 0, 0.95), 2.4, false);
-        }
-        let sx = bx0 + (bx1 - bx0) * frac;
-        let sy = base - (frac * PIF).sin() * amp;
-        circle(pt(sx, sy), 5.0, rgb(0, 0, 0, 0.22), true, 0.0);
-        circle(pt(sx, sy), 4.0, rgb(255, 214, 60, 1.0), true, 0.0);
+        let sc = pt(px(frac), py(frac));
+        circle(sc, 9.5 * s, rgb(255, 255, 255, 0.10), true, 0.0);
+        circle(sc, 6.8 * s, rgb(255, 255, 255, 0.18), true, 0.0);
+        circle(sc, 4.4 * s, rgb(255, 255, 255, 1.0), true, 0.0);
     } else {
-        let sx = if now < d0.rise || (now >= d0.set && wy.days.get(1).is_some()) { bx0 } else { bx1 };
-        circle(pt(sx, base), 3.6, w_(0.75), false, 1.6);
+        let f = if frac >= 0.99 { 1.0 } else { 0.0 };
+        let sc = pt(px(f), py(f));
+        circle(sc, 3.6 * s, rgb(255, 255, 255, 0.75), false, 1.6 * s);
     }
-    line(pt(bx0 - 4.0, base + 1.0), pt(bx1 + 4.0, base + 1.0), w_(0.34), 1.2);
-    text(&format!("{}{}", rodape_rot, rodape_hora), tf("smallc"), rf(l, r.bottom - 28.0, rr, r.bottom - 8.0), w_(0.76));
+    // rodape alinhado a esquerda, como no app
+    text(&format!("{}{}", rodape_rot, rodape_hora), tf("small"), rf(l, r.bottom - 28.0 * s, rr, r.bottom - 8.0 * s), w_(0.82));
 }
 
 #[allow(dead_code)]

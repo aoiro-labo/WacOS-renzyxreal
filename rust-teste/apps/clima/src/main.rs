@@ -2428,6 +2428,7 @@ fn main() {
         ("hourp", f(11.0, sb_, C, false, None)),
         ("bigval", f(26.0, DWRITE_FONT_WEIGHT_NORMAL, L, false, Some(&disp))),
         ("bigvalr", f(26.0, DWRITE_FONT_WEIGHT_NORMAL, T, false, Some(&disp))),
+        ("solbig", f(29.0, DWRITE_FONT_WEIGHT_NORMAL, L, false, Some(&disp))),
         ("cmpval", f(18.0, sb_, C, false, Some(&disp))),
         ("pressval", f(18.5, sb_, C, false, Some(&disp))),
         ("cmpunit", f(11.5, sb_, C, false, None)),
