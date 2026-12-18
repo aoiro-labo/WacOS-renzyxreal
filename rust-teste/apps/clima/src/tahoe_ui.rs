@@ -1504,30 +1504,23 @@ fn card_vento(r: RectF, wy: &Wx) {
         .min((r.right - r.left) * 0.5 - 22.0 * s)
         .clamp(24.0 * s, 50.0 * s);
     let c = pt(cx, cy);
-    // anel externo + marcas de grau a cada 10 (os pontos cardeais tem marcador proprio)
-    circle(c, rad, w_(0.16), false, 0.8 * s);
+    // anel de marcas fino e denso (60 marcas, como no app do iPhone)
     let mut graus: Vec<(Ponto, Ponto)> = Vec::new();
-    for k in 0..36 {
-        if k % 9 == 0 {
-            continue;
-        }
-        let an = k as f32 * PIF / 18.0;
+    for k in 0..60 {
+        let an = k as f32 * PIF / 30.0;
         let (s_, co) = (an.sin(), an.cos());
-        let r0 = rad - if k % 3 == 0 { 4.2 * s } else { 2.2 * s };
-        graus.push((
-            pt(c.x + s_ * r0, c.y - co * r0),
-            pt(c.x + s_ * (rad - 0.6 * s), c.y - co * (rad - 0.6 * s)),
-        ));
+        let r0 = rad - 4.6 * s;
+        graus.push((pt(c.x + s_ * r0, c.y - co * r0), pt(c.x + s_ * rad, c.y - co * rad)));
     }
-    unsafe { ic_stroke_segs(&graus, w_(0.22), 0.9 * s); }
-    // ponteiro: circulo vazado na origem do vento e seta no sentido em que sopra
+    unsafe { ic_stroke_segs(&graus, w_(0.28), 1.0 * s); }
+    // ponteiro: ponto cheio na origem do vento e seta no sentido em que sopra
     let an = (wy.dir + 180.0).to_radians();
     let (vx, vy) = (an.sin(), -an.cos());
-    let r_in = rad * 0.57;
-    let tail = pt(c.x - vx * rad * 0.86, c.y - vy * rad * 0.86);
-    let tip = pt(c.x + vx * rad * 0.98, c.y + vy * rad * 0.98);
-    let head_len = 9.0 * s;
-    let head_hw = 4.0 * s;
+    let r_in = rad * 0.55;
+    let tail = pt(c.x - vx * rad * 0.84, c.y - vy * rad * 0.84);
+    let tip = pt(c.x + vx * rad * 0.97, c.y + vy * rad * 0.97);
+    let head_len = 9.5 * s;
+    let head_hw = 4.2 * s;
     let base = pt(tip.x - vx * head_len, tip.y - vy * head_len);
     let perp = pt(-vy, vx);
     let tri = [
@@ -1536,11 +1529,11 @@ fn card_vento(r: RectF, wy: &Wx) {
         pt(base.x - perp.x * head_hw, base.y - perp.y * head_hw),
     ];
     unsafe {
-        fill_poly(&tri, rgb(255, 255, 255, 0.96));
+        fill_poly(&tri, rgb(255, 255, 255, 0.97));
     }
     let haste = [
         (
-            pt(tail.x + vx * 3.0 * s, tail.y + vy * 3.0 * s),
+            pt(tail.x + vx * 2.6 * s, tail.y + vy * 2.6 * s),
             pt(c.x - vx * (r_in + 1.0 * s), c.y - vy * (r_in + 1.0 * s)),
         ),
         (
@@ -1548,33 +1541,20 @@ fn card_vento(r: RectF, wy: &Wx) {
             pt(base.x + vx * 1.5 * s, base.y + vy * 1.5 * s),
         ),
     ];
-    unsafe { ic_stroke_segs(&haste, rgb(255, 255, 255, 0.96), 2.2 * s); }
-    circle(tail, 3.0 * s, rgb(255, 255, 255, 0.96), false, 1.8 * s);
+    unsafe { ic_stroke_segs(&haste, rgb(255, 255, 255, 0.97), 2.3 * s); }
+    circle(tail, 3.1 * s, rgb(255, 255, 255, 0.97), true, 0.0);
     // disco central sutil: esconde o eixo atras dos valores
-    circle(c, r_in, col(0.02, 0.08, 0.18, 0.06), true, 0.0);
-    circle(c, r_in, w_(0.11), false, 0.8 * s);
+    circle(c, r_in, col(0.02, 0.08, 0.18, 0.08), true, 0.0);
+    circle(c, r_in, w_(0.12), false, 0.8 * s);
     // direcoes cardeais
-    let lr = rad * 0.70;
+    let lr = rad * 0.68;
     for k in 0..4 {
         let an = k as f32 * PIF / 2.0;
         let (s_, co) = (an.sin(), an.cos());
         let lp = pt(c.x + s_ * lr, c.y - co * lr);
         let ls = idioma::compass(k);
-        text(&ls, tf("cmpdir"), rf(lp.x - 20.0 * s, lp.y - 7.0 * s, lp.x + 20.0 * s, lp.y + 8.0 * s), rgb(255, 255, 255, 0.95));
+        text(&ls, tf("cmpdir"), rf(lp.x - 20.0 * s, lp.y - 7.0 * s, lp.x + 20.0 * s, lp.y + 8.0 * s), rgb(255, 255, 255, 0.86));
     }
-    // marcadores: triangulo no norte, tracos em leste/oeste/sul
-    let m0 = rad * 0.875;
-    let m1 = rad * 0.975;
-    let ntri = [pt(c.x, c.y - m1 - 1.0 * s), pt(c.x - 3.3 * s, c.y - m0), pt(c.x + 3.3 * s, c.y - m0)];
-    unsafe {
-        fill_poly(&ntri, rgb(255, 255, 255, 0.92));
-    }
-    let marcas = [
-        (pt(c.x + m0, c.y), pt(c.x + m1, c.y)),
-        (pt(c.x - m0, c.y), pt(c.x - m1, c.y)),
-        (pt(c.x, c.y + m0), pt(c.x, c.y + m1)),
-    ];
-    unsafe { ic_stroke_segs(&marcas, rgb(255, 255, 255, 0.88), 1.6 * s); }
     // valores centrais
     let (val, uni) = vel_parts(wy.wind);
     text(&val, tf("cmpval"), rf(cx - 42.0 * s, cy - 18.5 * s, cx + 42.0 * s, cy + 5.5 * s), rgb(255, 255, 255, 1.0));
@@ -1800,8 +1780,8 @@ fn card_pressao(r: RectF, wy: &Wx, now: f64) {
     } else {
         0
     };
+    let ya = cy - 16.5 * s;
     if tend != 0 {
-        let ya = cy - 16.5 * s;
         let hh = 6.0 * s;
         let hw = 4.8 * s;
         let tip = pt(cx, ya - tend as f32 * hh);
@@ -1811,6 +1791,14 @@ fn card_pressao(r: RectF, wy: &Wx, now: f64) {
             (tip, pt(cx + hw, ya - tend as f32 * (hh - 4.6 * s))),
         ];
         unsafe { ic_stroke_segs(&segs, rgb(255, 255, 255, 0.95), 2.0 * s); }
+    } else {
+        // pressao estavel: sinal "=" (duas barras curtas), como no app do iPhone
+        let hw = 4.8 * s;
+        let segs = [
+            (pt(cx - hw, ya - 2.3 * s), pt(cx + hw, ya - 2.3 * s)),
+            (pt(cx - hw, ya + 2.3 * s), pt(cx + hw, ya + 2.3 * s)),
+        ];
+        unsafe { ic_stroke_segs(&segs, rgb(255, 255, 255, 0.95), 2.1 * s); }
     }
     // numero + unidade + rotulos
     let ds = (p.round() as i32).to_string();
