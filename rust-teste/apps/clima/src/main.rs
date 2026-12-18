@@ -369,6 +369,20 @@ fn fetch(i: usize) {
         );
         let body = rede::get("api.open-meteo.com", &path, "SequoiaClima/1.0", 1024 * 1024).unwrap_or_default();
         let mut w = parse(&String::from_utf8_lossy(&body));
+        // WACOS_CLIMA_REF=1: quadro fixo da referencia do iPhone (2026-12-18 11:37 JST) para comparacao pixel a pixel
+        if w.ok && std::env::var_os("WACOS_CLIMA_REF").is_some() {
+            w.wind = 21.6;
+            w.gust = 54.0;
+            w.dir = 310.0;
+            w.pressure = 1022.0;
+            for h in w.hours.iter_mut() {
+                h.press = 1022.0;
+            }
+            if let Some(d0) = w.days.first_mut() {
+                d0.rise = 1797544380.0;
+                d0.set = 1797579720.0;
+            }
+        }
         let postar_wx = |wx: Wx| {
             let p = Box::into_raw(Box::new((tok, wx)));
             unsafe {
@@ -1194,6 +1208,9 @@ fn sensacao(w: &Wx) -> String {
     }
 }
 fn now_unix() -> f64 {
+    if std::env::var_os("WACOS_CLIMA_REF").is_some() {
+        return 1797561420.0; // 2026-12-18 11:37 JST (mesmo quadro da referencia)
+    }
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
@@ -2374,12 +2391,14 @@ fn main() {
     unsafe {
         SetTimer(h, TIMER_FORECAST, 10 * 60 * 1000, None);
     }
-    let disp = if has_font("SF Pro Display") { "SF Pro Display".to_string() } else { family() };
+    let fam_pad = family();
+    let disp = if has_font("SF Pro Display") || has_font("SF-Pro-Display") { "SF Pro Display".to_string() } else { fam_pad.clone() };
+    let base_txt: &str = if has_font("SF Pro Text") || has_font("SF-Pro-Text") { "SF Pro Text" } else { &fam_pad };
     let ic = icon_family();
     use DWRITE_TEXT_ALIGNMENT_CENTER as C;
     use DWRITE_TEXT_ALIGNMENT_LEADING as L;
     use DWRITE_TEXT_ALIGNMENT_TRAILING as T;
-    let f = |s: f32, w_: DWRITE_FONT_WEIGHT, al: DWRITE_TEXT_ALIGNMENT, wrap: bool, fam: Option<&str>| fmt_full(s, w_, al, wrap, fam);
+    let f = |s: f32, w_: DWRITE_FONT_WEIGHT, al: DWRITE_TEXT_ALIGNMENT, wrap: bool, fam: Option<&str>| fmt_full(s, w_, al, wrap, Some(fam.unwrap_or(base_txt)));
     let me = DWRITE_FONT_WEIGHT_MEDIUM;
     let sb_ = DWRITE_FONT_WEIGHT_SEMI_BOLD;
     let emoji = cjk::format(dw(), "Segoe UI Emoji", DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, 20.0, "").unwrap();
@@ -2428,15 +2447,15 @@ fn main() {
         ("hourp", f(11.0, sb_, C, false, None)),
         ("bigval", f(26.0, DWRITE_FONT_WEIGHT_NORMAL, L, false, Some(&disp))),
         ("bigvalr", f(26.0, DWRITE_FONT_WEIGHT_NORMAL, T, false, Some(&disp))),
-        ("solbig", f(29.5, DWRITE_FONT_WEIGHT_LIGHT, L, false, Some(&disp))),
+        ("solbig", f(29.3, DWRITE_FONT_WEIGHT_NORMAL, L, false, Some(&disp))),
         ("cmpval", f(18.0, sb_, C, false, Some(&disp))),
-        ("pressval", f(17.5, sb_, C, false, Some(&disp))),
-        ("cmpunit", f(11.5, sb_, C, false, None)),
+        ("pressval", f(17.8, sb_, C, false, Some(&disp))),
+        ("cmpunit", f(12.0, sb_, C, false, None)),
         ("cmpms", f(10.5, sb_, C, false, None)),
-        ("pressunit", f(11.5, sb_, C, false, None)),
-        ("cmpdir", f(8.6, me, C, false, None)),
-        ("presslbl", f(12.0, sb_, C, false, None)),
-        ("gustlbl", f(11.5, me, L, false, None)),
+        ("pressunit", f(12.0, sb_, C, false, None)),
+        ("cmpdir", f(9.0, me, C, false, None)),
+        ("presslbl", f(11.5, sb_, C, false, None)),
+        ("gustlbl", f(12.0, me, L, false, None)),
         ("sub", f(13.0, sb_, L, false, None)),
         ("desc", {
             let d = f(12.0, me, L, true, None);

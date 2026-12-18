@@ -30,7 +30,7 @@ unsafe fn criar(f: &IDWriteFactory) -> Option<IDWriteFontFallback> {
         out
     };
     let kr = chain(&["Apple SD Gothic Neo", "Pretendard", "Pretendard Variable", "Noto Sans KR", "Malgun Gothic"], ko || (!ja && !zh && !zhtw));
-    let jp = chain(&["Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", "Meiryo UI"], ja);
+    let jp = chain(&["Hiragino Sans", "Hiragino Kaku Gothic ProN", "Hiragino Kaku Gothic Interface", ".Hiragino Kaku Gothic Interface", "Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", "Meiryo UI"], ja);
     let cn = chain(&["PingFang SC", "Noto Sans SC", "Microsoft YaHei UI"], zh);
     let tw = chain(&["PingFang TC", "Noto Sans TC", "Microsoft JhengHei UI"], zhtw);
     let ptrs = |v: &Vec<Vec<u16>>| -> Vec<*const u16> { v.iter().map(|x| x.as_ptr()).collect() };

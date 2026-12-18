@@ -26,7 +26,7 @@ fn sb_w() -> f32 {
 /// Raio dos tiles: Ventura medido r=8; Tahoe/Golden Gate (vidro) constante candidata 18.
 fn card_r() -> f32 {
     if pop_azul() {
-        18.0
+        14.0
     } else {
         8.0
     }
@@ -182,6 +182,20 @@ fn glass_card(r: RectF) {
             rt().FillRoundedRectangle(&rr(r, rad, rad), &lg);
         } else {
             fill(r, top, rad);
+        }
+        // profundidade: topo um pouco mais fundo, base mais clara (como no app do iPhone)
+        if let Some(lg) = linear(
+            rt(),
+            &[
+                (0.0, rgb(10, 22, 48, 0.035)),
+                (0.35, rgb(10, 22, 48, 0.01)),
+                (0.55, rgb(255, 255, 255, 0.0)),
+                (1.0, rgb(255, 255, 255, 0.018)),
+            ],
+            pt(r.left, r.top),
+            pt(r.left, r.bottom),
+        ) {
+            rt().FillRoundedRectangle(&rr(r, rad, rad), &lg);
         }
         stroke_rect(rf(r.left + 0.25, r.top + 0.25, r.right - 0.25, r.bottom - 0.25), w_(0.10), rad - 0.25, 0.6);
     }
@@ -1515,20 +1529,22 @@ fn card_vento(r: RectF, wy: &Wx) {
         let r0 = rad - 7.8 * s;
         graus.push((pt(c.x + s_ * r0, c.y - co * r0), pt(c.x + s_ * rad, c.y - co * rad)));
     }
-    unsafe { ic_stroke_segs(&graus, w_(0.29), 1.0 * s); }
+    unsafe { ic_stroke_segs(&graus, w_(0.24), 1.3 * s); }
     // ponteiro: ponto cheio na origem do vento e seta no sentido em que sopra
     let an = (wy.dir + 180.0).to_radians();
     let (vx, vy) = (an.sin(), -an.cos());
     let r_in = rad * 0.55;
     let tail = pt(c.x - vx * rad * 0.92, c.y - vy * rad * 0.92);
     let tip = pt(c.x + vx * rad * 0.998, c.y + vy * rad * 0.998);
-    let head_len = 11.5 * s;
+    let head_len = 11.0 * s;
     let head_hw = 5.2 * s;
     let base = pt(tip.x - vx * head_len, tip.y - vy * head_len);
+    let notch = pt(tip.x - vx * head_len * 0.64, tip.y - vy * head_len * 0.64);
     let perp = pt(-vy, vx);
     let tri = [
         tip,
         pt(base.x + perp.x * head_hw, base.y + perp.y * head_hw),
+        notch,
         pt(base.x - perp.x * head_hw, base.y - perp.y * head_hw),
     ];
     unsafe {
@@ -1541,7 +1557,7 @@ fn card_vento(r: RectF, wy: &Wx) {
         ),
         (
             pt(c.x + vx * (r_in + 1.0 * s), c.y + vy * (r_in + 1.0 * s)),
-            pt(base.x + vx * 1.5 * s, base.y + vy * 1.5 * s),
+            pt(notch.x + vx * 1.5 * s, notch.y + vy * 1.5 * s),
         ),
     ];
     unsafe { ic_stroke_segs(&haste, rgb(255, 255, 255, 0.97), 2.3 * s); }
@@ -1722,7 +1738,7 @@ fn card_sol(r: RectF, wy: &Wx, now: f64) {
     unsafe {
         ic_stroke_poly(&escuro(-1.0), rgb(8, 24, 48, 0.33), 2.4 * s);
         ic_stroke_poly(&escuro(1.0), rgb(8, 24, 48, 0.33), 2.4 * s);
-        ic_stroke_poly(&arco_leve, rgb(255, 255, 255, 0.38), 2.4 * s);
+        ic_stroke_poly(&arco_leve, rgb(255, 255, 255, 0.36), 3.0 * s);
     }
     // linha do horizonte
     fill(rf(bx0, base - 0.5 * s, bx1, base + 0.5 * s), rgb(255, 255, 255, 0.36), 0.0);
@@ -1735,7 +1751,7 @@ fn card_sol(r: RectF, wy: &Wx, now: f64) {
         for (rad_g, al) in [(11.5f32, 0.035f32), (10.0, 0.05), (8.6, 0.07), (7.3, 0.10), (6.0, 0.14), (5.0, 0.20)] {
             circle(sc, rad_g * s, rgb(255, 255, 255, al), true, 0.0);
         }
-        circle(sc, 4.0 * s, rgb(255, 255, 255, 1.0), true, 0.0);
+        circle(sc, 4.3 * s, rgb(255, 255, 255, 1.0), true, 0.0);
     } else {
         let f = if frac >= 0.99 { 1.0 } else { 0.0 };
         let a_ = -a0 + 2.0 * a0 * f;
@@ -1773,8 +1789,8 @@ fn card_pressao(r: RectF, wy: &Wx, now: f64) {
     let cy = r.top + 84.0 * s;
     let rad = 49.9 * s;
     let c = pt(cx, cy);
-    // 960..1070 hPa no arco de -126 a +126 graus (43 marcas a cada 6 graus)
-    let frac = ((p - 960.0) / 110.0).clamp(0.0, 1.0);
+    // 950..1075 hPa no arco de -126 a +126 graus (43 marcas a cada 6 graus)
+    let frac = ((p - 950.0) / 125.0).clamp(0.0, 1.0);
     let ang = |f: f32| (-126.0 + 252.0 * f).to_radians();
     let a_agulha = ang(frac);
     let mut marcas: Vec<(Ponto, Ponto)> = Vec::new();
@@ -1785,12 +1801,12 @@ fn card_pressao(r: RectF, wy: &Wx, now: f64) {
         let r0 = rad - 8.9 * s;
         marcas.push((pt(c.x + s_ * r0, c.y - co * r0), pt(c.x + s_ * r1, c.y - co * r1)));
     }
-    unsafe { ic_stroke_segs(&marcas, w_(0.30), 1.8 * s); }
+    unsafe { ic_stroke_segs(&marcas, w_(0.26), 1.9 * s); }
     // agulha: de 0.75R a 1.05R (pontinha para fora do anel)
     let (sn, cn) = (a_agulha.sin(), a_agulha.cos());
     let agulha = [(
         pt(c.x + sn * rad * 0.80, c.y - cn * rad * 0.80),
-        pt(c.x + sn * rad * 1.00, c.y - cn * rad * 1.00),
+        pt(c.x + sn * rad * 1.035, c.y - cn * rad * 1.035),
     )];
     unsafe { ic_stroke_segs(&agulha, rgb(255, 255, 255, 0.97), 5.0 * s); }
     // tendencia (ultimas 3 h): seta acima do valor; estavel = "=" (como no app do iPhone)
@@ -1831,10 +1847,10 @@ fn card_pressao(r: RectF, wy: &Wx, now: f64) {
         }
         txt.push(ch);
     }
-    text(&txt, tf("pressval"), rf(cx - 48.0 * s, cy - 17.0 * s, cx + 48.0 * s, cy + 7.0 * s), rgb(255, 255, 255, 1.0));
-    text("hPa", tf("pressunit"), rf(cx - 40.0 * s, cy + 8.0 * s, cx + 40.0 * s, cy + 22.0 * s), rgb(255, 255, 255, 0.88));
-    text(&tr("Baixa"), tf("presslbl"), rf(cx - 39.3 * s, cy + 34.7 * s, cx - 3.3 * s, cy + 49.0 * s), rgb(255, 255, 255, 0.88));
-    text(&tr("Alta"), tf("presslbl"), rf(cx + 3.3 * s, cy + 34.7 * s, cx + 39.3 * s, cy + 49.0 * s), rgb(255, 255, 255, 0.88));
+    text(&txt, tf("pressval"), rf(cx - 48.0 * s, cy - 16.0 * s, cx + 48.0 * s, cy + 8.0 * s), rgb(255, 255, 255, 1.0));
+    text("hPa", tf("pressunit"), rf(cx - 40.0 * s, cy + 7.0 * s, cx + 40.0 * s, cy + 21.0 * s), rgb(255, 255, 255, 0.88));
+    text(&tr("Baixa"), tf("presslbl"), rf(cx - 39.3 * s, cy + 36.2 * s, cx - 3.3 * s, cy + 50.5 * s), rgb(255, 255, 255, 0.88));
+    text(&tr("Alta"), tf("presslbl"), rf(cx + 4.0 * s, cy + 34.7 * s, cx + 40.0 * s, cy + 49.0 * s), rgb(255, 255, 255, 0.88));
     hit(39, 0, r);
 }
 
@@ -4194,7 +4210,7 @@ pub(super) fn paint_golden() {
         // Colunas pelo conteudo: <=663 = 2, 664-983 = 4, >=984 = 6 (max 6), centralizado, margem min 20.
         // Ventura mediu o 1o tile (horario) em y=252; Tahoe/Golden Gate mantem 204.
         let grid_top = if pop_azul() { 204.0f32 } else { 252.0f32 };
-        let gap = 16.0f32;
+        let gap = if pop_azul() { 11.0f32 } else { 16.0f32 };
         let tile0 = 144.0f32;
         let main_x0 = sbg;
         let main_w = (sz.width - sbg).max(120.0);
