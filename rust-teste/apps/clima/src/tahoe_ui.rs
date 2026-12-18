@@ -4183,8 +4183,8 @@ pub(super) fn paint_golden() {
         // grade de tiles do Tempo (modelo Ventura): base 1x1 = 146x146, vao 14.
         // 4 colunas x 6 linhas (6x4) em janelas estreitas; 6 colunas x 4 linhas (4x6) quando cabe (>= 946)
         let grid_top = 204.0f32;
-        let gap = 14.0f32;
-        let tile0 = 146.0f32;
+        let gap = 15.0f32;
+        let tile0 = 145.0f32;
         let main_x0 = sbg;
         let main_w = (sz.width - sbg).max(120.0);
         let avail_g = (main_w - 28.0).max(100.0);

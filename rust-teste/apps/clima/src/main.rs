@@ -1517,6 +1517,14 @@ fn open_search() {
 extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match m {
+            WM_GETMINMAXINFO => {
+                // tamanho minimo da janela do Tempo medido no guia (Ventura): 984x640 logicos
+                let mmi = &mut *(l.0 as *mut MINMAXINFO);
+                let k = sc();
+                mmi.ptMinTrackSize.x = (984.0 * k).round() as i32;
+                mmi.ptMinTrackSize.y = (640.0 * k).round() as i32;
+                return LRESULT(0);
+            }
             WM_PAINT => return wm_paint(h, paint),
             WM_ERASEBKGND => return LRESULT(1),
             WM_SIZE => {
@@ -2344,6 +2352,19 @@ fn main() {
     pedir_vidro_lateral();
     let aq = !semaforo::leopard();
     let Some(h) = create_main("ClimaJanela", &tr("Clima"), proc_, if aq { 1070 } else { 1080 }, if aq { 768 } else { 760 }) else { std::process::exit(1) };
+    // a janela lembrada pode ser menor que o minimo do app Tempo (984x640): garante o tamanho minimo
+    unsafe {
+        let mut wr = RECT::default();
+        let _ = GetWindowRect(h, &mut wr);
+        let k = sc();
+        let minw = (984.0 * k).round() as i32;
+        let minh = (640.0 * k).round() as i32;
+        let w0 = (wr.right - wr.left).max(minw);
+        let h0 = (wr.bottom - wr.top).max(minh);
+        if w0 != wr.right - wr.left || h0 != wr.bottom - wr.top {
+            let _ = SetWindowPos(h, None, 0, 0, w0, h0, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
     a().pop_hwnd = criar_popup(h);
     for i in 0..a().places.len() {
         fetch(i);
