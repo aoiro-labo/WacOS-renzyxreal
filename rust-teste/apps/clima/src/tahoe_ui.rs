@@ -1497,112 +1497,88 @@ fn vel_parts(kmh: f32) -> (String, String) {
 fn card_vento(r: RectF, wy: &Wx) {
     glass_card(r);
     card_title(r, "wind", &heading("VENTO"));
-    if tema_atual() != comum::tema::Tema::GoldenGate {
-        // guias Sequoia/Tahoe: linhas (vento, rajadas, direcao) a esquerda e bussola a direita
-        let l = r.left + 10.0;
-        let dial_r = ((r.bottom - r.top - 34.0) * 0.5).clamp(22.0, 33.0).min((r.right - r.left) * 0.25);
-        let cx = r.right - 10.0 - dial_r;
-        let cy = r.top + 26.0 + (r.bottom - r.top - 32.0) * 0.5;
-        let c = pt(cx, cy);
-        let mut segs = Vec::new();
-        for k in 0..36 {
-            let an = k as f32 * PIF / 18.0;
-            let r0 = if k % 9 == 0 { dial_r - 5.0 } else if k % 3 == 0 { dial_r - 3.2 } else { dial_r - 1.8 };
-            let (s_, co) = (an.sin(), an.cos());
-            segs.push((pt(c.x + s_ * r0, c.y - co * dial_r), pt(c.x + s_ * dial_r, c.y - co * dial_r)));
-        }
-        strokes(&segs, w_(0.34), 0.8);
-        circle(c, dial_r, w_(0.16), false, 0.7);
-        let lr = (dial_r - 10.0).max(8.0);
-        for k in 0..4 {
-            let an = k as f32 * PIF / 2.0;
-            let (s_, co) = (an.sin(), an.cos());
-            let lp = pt(c.x + s_ * lr, c.y - co * lr);
-            let ls = idioma::compass(k);
-            let sz = if ls.chars().count() > 1 { 6.0 } else { 8.5 };
-            text(&ls, tf("tiny"), rf(lp.x - sz, lp.y - 6.0, lp.x + sz, lp.y + 7.0), w_(0.92));
-        }
-        let an = wy.dir.to_radians();
-        let (vx, vy) = (an.sin(), -an.cos());
-        let head = pt(c.x + vx * dial_r * 0.86, c.y + vy * dial_r * 0.86);
-        let tail = pt(c.x - vx * dial_r * 0.50, c.y - vy * dial_r * 0.50);
-        line(tail, pt(c.x + vx * dial_r * 0.52, c.y + vy * dial_r * 0.52), rgb(255, 255, 255, 0.95), 1.9);
-        let perp = pt(-vy, vx);
-        let base = pt(c.x + vx * dial_r * 0.58, c.y + vy * dial_r * 0.58);
-        let tri = [head, pt(base.x + perp.x * 3.4, base.y + perp.y * 3.4), pt(base.x - perp.x * 3.4, base.y - perp.y * 3.4)];
-        unsafe {
-            fill_poly(&tri, rgb(255, 255, 255, 0.96));
-        }
-        circle(c, 2.4, rgb(255, 255, 255, 0.95), true, 0.0);
-        let rows: [(String, String); 3] = [
-            (tr("Vento"), {
-                let (v, u) = vel_parts(wy.wind);
-                format!("{v} {u}")
-            }),
-            (tr("Rajadas"), {
-                let (v, u) = vel_parts(wy.gust);
-                format!("{v} {u}")
-            }),
-            (tr("Direção"), format!("{}° {}", wy.dir.round() as i32, compass_dir16(wy.dir))),
-        ];
-        let maxw = (dial_r * 2.0 + 6.0).min((r.right - r.left) * 0.62);
-        let tx1 = r.right - 8.0 - maxw;
-        let y0 = r.top + 28.0;
-        let step = ((r.bottom - y0 - 8.0) / 3.0).clamp(22.0, 36.0);
-        for (i, (lab, val)) in rows.iter().enumerate() {
-            let y = y0 + i as f32 * step;
-            if i > 0 {
-                fill(rf(l, y - 4.0, tx1, y - 3.6), w_(0.16), 0.0);
-            }
-            text(lab, tf("tiny_l"), rf(l, y, tx1, y + 12.0), w_(0.64));
-            text(val, tf("metric"), rf(l, y + 10.0, tx1 + 4.0, y + 27.0), rgb(255, 255, 255, 0.98));
-        }
-        hit(34, 0, r);
-        return;
-    }
-    // Golden Gate: bussola central com a velocidade no meio (guia)
+    let s = ((r.right - r.left).min(r.bottom - r.top) / 144.0).max(0.5);
     let cx = (r.left + r.right) * 0.5;
-    let top_area = r.top + 28.0;
-    let h_av = (r.bottom - top_area - 4.0).max(40.0);
-    let cy = top_area + h_av * 0.5;
-    let rad = (h_av * 0.5 - 3.0).min((r.right - r.left) * 0.5 - 10.0).clamp(24.0, 46.0);
+    let cy = r.top + 84.0 * s;
+    let rad = ((r.bottom - r.top - 36.0 * s) * 0.5)
+        .min((r.right - r.left) * 0.5 - 22.0 * s)
+        .clamp(24.0 * s, 50.0 * s);
     let c = pt(cx, cy);
-    let mut segs = Vec::new();
+    // anel externo + marcas de grau a cada 10 (os pontos cardeais tem marcador proprio)
+    circle(c, rad, w_(0.16), false, 0.8 * s);
+    let mut graus: Vec<(Ponto, Ponto)> = Vec::new();
     for k in 0..36 {
+        if k % 9 == 0 {
+            continue;
+        }
         let an = k as f32 * PIF / 18.0;
-        let r0 = if k % 9 == 0 { rad - 6.0 } else if k % 3 == 0 { rad - 4.0 } else { rad - 2.2 };
         let (s_, co) = (an.sin(), an.cos());
-        segs.push((pt(c.x + s_ * r0, c.y - co * rad), pt(c.x + s_ * rad, c.y - co * rad)));
+        let r0 = rad - if k % 3 == 0 { 4.2 * s } else { 2.2 * s };
+        graus.push((
+            pt(c.x + s_ * r0, c.y - co * r0),
+            pt(c.x + s_ * (rad - 0.6 * s), c.y - co * (rad - 0.6 * s)),
+        ));
     }
-    strokes(&segs, w_(0.36), 0.9);
-    circle(c, rad, w_(0.18), false, 0.8);
-    let lr = (rad - 14.0).max(10.0);
+    unsafe { ic_stroke_segs(&graus, w_(0.22), 0.9 * s); }
+    // ponteiro: circulo vazado na origem do vento e seta no sentido em que sopra
+    let an = (wy.dir + 180.0).to_radians();
+    let (vx, vy) = (an.sin(), -an.cos());
+    let r_in = rad * 0.57;
+    let tail = pt(c.x - vx * rad * 0.86, c.y - vy * rad * 0.86);
+    let tip = pt(c.x + vx * rad * 0.98, c.y + vy * rad * 0.98);
+    let head_len = 9.0 * s;
+    let head_hw = 4.0 * s;
+    let base = pt(tip.x - vx * head_len, tip.y - vy * head_len);
+    let perp = pt(-vy, vx);
+    let tri = [
+        tip,
+        pt(base.x + perp.x * head_hw, base.y + perp.y * head_hw),
+        pt(base.x - perp.x * head_hw, base.y - perp.y * head_hw),
+    ];
+    unsafe {
+        fill_poly(&tri, rgb(255, 255, 255, 0.96));
+    }
+    let haste = [
+        (
+            pt(tail.x + vx * 3.0 * s, tail.y + vy * 3.0 * s),
+            pt(c.x - vx * (r_in + 1.0 * s), c.y - vy * (r_in + 1.0 * s)),
+        ),
+        (
+            pt(c.x + vx * (r_in + 1.0 * s), c.y + vy * (r_in + 1.0 * s)),
+            pt(base.x + vx * 1.5 * s, base.y + vy * 1.5 * s),
+        ),
+    ];
+    unsafe { ic_stroke_segs(&haste, rgb(255, 255, 255, 0.96), 2.2 * s); }
+    circle(tail, 3.0 * s, rgb(255, 255, 255, 0.96), false, 1.8 * s);
+    // disco central sutil: esconde o eixo atras dos valores
+    circle(c, r_in, col(0.02, 0.08, 0.18, 0.06), true, 0.0);
+    circle(c, r_in, w_(0.11), false, 0.8 * s);
+    // direcoes cardeais
+    let lr = rad * 0.70;
     for k in 0..4 {
         let an = k as f32 * PIF / 2.0;
         let (s_, co) = (an.sin(), an.cos());
         let lp = pt(c.x + s_ * lr, c.y - co * lr);
         let ls = idioma::compass(k);
-        let sz = if ls.chars().count() > 1 { 7.0 } else { 11.0 };
-        text(&ls, tf("tiny"), rf(lp.x - sz, lp.y - 7.0, lp.x + sz, lp.y + 8.0), rgb(255, 255, 255, 0.92));
+        text(&ls, tf("cmpdir"), rf(lp.x - 20.0 * s, lp.y - 7.0 * s, lp.x + 20.0 * s, lp.y + 8.0 * s), rgb(255, 255, 255, 0.95));
     }
-    let an = wy.dir.to_radians();
-    let (vx, vy) = (an.sin(), -an.cos());
-    let head = pt(c.x + vx * rad * 0.92, c.y + vy * rad * 0.92);
-    let tail = pt(c.x - vx * rad * 0.55, c.y - vy * rad * 0.55);
-    let shaft_end = pt(c.x + vx * rad * 0.55, c.y + vy * rad * 0.55);
-    line(tail, shaft_end, rgb(255, 255, 255, 0.95), 2.2);
-    let perp = pt(-vy, vx);
-    let base = pt(c.x + vx * rad * 0.62, c.y + vy * rad * 0.62);
-    let tri = [head, pt(base.x + perp.x * 4.2, base.y + perp.y * 4.2), pt(base.x - perp.x * 4.2, base.y - perp.y * 4.2)];
+    // marcadores: triangulo no norte, tracos em leste/oeste/sul
+    let m0 = rad * 0.875;
+    let m1 = rad * 0.975;
+    let ntri = [pt(c.x, c.y - m1 - 1.0 * s), pt(c.x - 3.3 * s, c.y - m0), pt(c.x + 3.3 * s, c.y - m0)];
     unsafe {
-        fill_poly(&tri, rgb(255, 255, 255, 0.96));
+        fill_poly(&ntri, rgb(255, 255, 255, 0.92));
     }
-    circle(tail, 3.0, rgb(255, 255, 255, 0.95), true, 0.0);
-    let dr = (rad * 0.46).max(16.0);
-    circle(c, dr, col(0.08, 0.12, 0.22, 0.78), true, 0.0);
-    let (v, u) = vel_parts(wy.wind);
-    text(&v, tf("bigval"), rf(cx - 30.0, cy - 20.0, cx + 30.0, cy + 8.0), rgb(255, 255, 255, 1.0));
-    text(&u, tf("tiny"), rf(cx - 26.0, cy + 4.0, cx + 26.0, cy + 19.0), w_(0.78));
+    let marcas = [
+        (pt(c.x + m0, c.y), pt(c.x + m1, c.y)),
+        (pt(c.x - m0, c.y), pt(c.x - m1, c.y)),
+        (pt(c.x, c.y + m0), pt(c.x, c.y + m1)),
+    ];
+    unsafe { ic_stroke_segs(&marcas, rgb(255, 255, 255, 0.88), 1.6 * s); }
+    // valores centrais
+    let (val, uni) = vel_parts(wy.wind);
+    text(&val, tf("cmpval"), rf(cx - 42.0 * s, cy - 18.5 * s, cx + 42.0 * s, cy + 5.5 * s), rgb(255, 255, 255, 1.0));
+    text(&uni, tf("cmpms"), rf(cx - 42.0 * s, cy - 2.0 * s, cx + 42.0 * s, cy + 12.0 * s), rgb(255, 255, 255, 0.88));
     hit(34, 0, r);
 }
 
@@ -1781,39 +1757,63 @@ fn card_pressao(r: RectF, wy: &Wx, now: f64) {
     glass_card(r);
     card_title(r, "gauge", &heading("PRESSÃO"));
     let p = wy.pressure;
+    let s = ((r.right - r.left).min(r.bottom - r.top) / 144.0).max(0.5);
     let cx = (r.left + r.right) * 0.5;
-    let top_area = r.top + 28.0;
-    let h_av = (r.bottom - top_area - 4.0).max(40.0);
-    let cy = top_area + h_av * 0.50;
-    let rad = (h_av * 0.5 - 4.0).min((r.right - r.left) * 0.5 - 8.0).clamp(24.0, 46.0);
+    let cy = r.top + 84.0 * s;
+    let rad = 48.0 * s;
     let c = pt(cx, cy);
-    // mostrador radial (marcas de 210 a -30 graus)
-    let a0 = PIF * 1.17f32;
-    let a1 = -PIF * 0.17f32;
-    let n = 44usize;
-    let mut segs = Vec::new();
+    // 980..1050 hPa no arco de -120 a +120 graus (0 = topo, sentido horario)
+    let frac = ((p - 980.0) / 70.0).clamp(0.0, 1.0);
+    let ang = |f: f32| (-120.0 + 240.0 * f).to_radians();
+    let a_agulha = ang(frac);
+    let n = 60usize;
+    let mut base: Vec<(Ponto, Ponto)> = Vec::new();
+    let mut acesas: Vec<(Ponto, Ponto)> = Vec::new();
     for k in 0..=n {
-        let an = a0 + (a1 - a0) * k as f32 / n as f32;
-        let major = k % 4 == 0;
-        let r0 = if major { rad - 7.0 } else { rad - 3.5 };
-        let (s_, co) = (an.sin(), an.cos());
-        segs.push((pt(c.x + s_ * r0, c.y - co * rad), pt(c.x + s_ * rad, c.y - co * rad)));
+        let a = ang(k as f32 / n as f32);
+        let (s_, co) = (a.sin(), a.cos());
+        let r1 = rad;
+        let r0 = rad - 9.0 * s;
+        let seg = (pt(c.x + s_ * r0, c.y - co * r0), pt(c.x + s_ * r1, c.y - co * r1));
+        if (a - a_agulha).abs() <= 0.30 {
+            acesas.push(seg);
+        } else {
+            base.push(seg);
+        }
     }
-    strokes(&segs, w_(0.36), if rad > 36.0 { 1.0 } else { 0.8 });
-    // agulha proporcional entre 980 e 1040 hPa
-    let frac = ((p - 980.0) / 60.0).clamp(0.0, 1.0);
-    let an = a0 + (a1 - a0) * frac;
-    let (s_, co) = (an.sin(), an.cos());
-    let tip = pt(c.x + s_ * (rad - 8.0), c.y - co * (rad - 8.0));
-    let base = pt(c.x - s_ * 5.0, c.y + co * 5.0);
-    let perp = pt(co * 2.4, s_ * 2.4);
-    let tri = [tip, pt(base.x + perp.x, base.y + perp.y), pt(base.x - perp.x, base.y - perp.y)];
-    unsafe {
-        fill_poly(&tri, rgb(255, 255, 255, 0.96));
+    unsafe { ic_stroke_segs(&base, w_(0.28), 1.5 * s); }
+    unsafe { ic_stroke_segs(&acesas, rgb(255, 255, 255, 0.86), 1.5 * s); }
+    // agulha
+    let (sn, cn) = (a_agulha.sin(), a_agulha.cos());
+    let agulha = [(
+        pt(c.x + sn * rad * 0.66, c.y - cn * rad * 0.66),
+        pt(c.x + sn * rad * 1.03, c.y - cn * rad * 1.03),
+    )];
+    unsafe { ic_stroke_segs(&agulha, rgb(255, 255, 255, 0.97), 4.4 * s); }
+    // tendencia (ultimas 3 h): seta acima do valor
+    let tend: i32 = if let Some(h) = wy.hours.iter().rev().find(|h| h.t <= now - 3.0 * 3600.0 + 900.0 && h.press > 0.0) {
+        let d = p - h.press;
+        if d >= 1.0 { 1 } else if d <= -1.0 { -1 } else { 0 }
+    } else if let (Some(a), Some(b)) = (wy.hours.first(), wy.hours.last()) {
+        let d = b.press - a.press;
+        if d >= 1.0 { 1 } else if d <= -1.0 { -1 } else { 0 }
+    } else {
+        0
+    };
+    if tend != 0 {
+        let ya = cy - 16.5 * s;
+        let hh = 6.0 * s;
+        let hw = 4.8 * s;
+        let tip = pt(cx, ya - tend as f32 * hh);
+        let segs = [
+            (pt(cx, ya + tend as f32 * hh), pt(cx, ya - tend as f32 * (hh - 1.2 * s))),
+            (tip, pt(cx - hw, ya - tend as f32 * (hh - 4.6 * s))),
+            (tip, pt(cx + hw, ya - tend as f32 * (hh - 4.6 * s))),
+        ];
+        unsafe { ic_stroke_segs(&segs, rgb(255, 255, 255, 0.95), 2.0 * s); }
     }
-    circle(c, 2.4, rgb(255, 255, 255, 0.98), true, 0.0);
-    let n = p.round() as i32;
-    let ds = n.to_string();
+    // numero + unidade + rotulos
+    let ds = (p.round() as i32).to_string();
     let mut txt = String::new();
     for (i, ch) in ds.chars().enumerate() {
         if i > 0 && (ds.len() - i) % 3 == 0 {
@@ -1821,11 +1821,10 @@ fn card_pressao(r: RectF, wy: &Wx, now: f64) {
         }
         txt.push(ch);
     }
-    text(&txt, tf("bigval"), rf(cx - 42.0, cy - 22.0, cx + 42.0, cy + 6.0), rgb(255, 255, 255, 1.0));
-    text("hPa", tf("tiny"), rf(cx - 30.0, cy + 3.0, cx + 30.0, cy + 16.0), w_(0.72));
-    text(&tr("Baixa"), tf("tiny"), rf(r.left + 12.0, r.bottom - 19.0, cx, r.bottom - 3.0), w_(0.72));
-    text(&tr("Alta"), tf("tiny"), rf(cx, r.bottom - 19.0, r.right - 12.0, r.bottom - 3.0), w_(0.72));
-    let _ = now;
+    text(&txt, tf("pressval"), rf(cx - 48.0 * s, cy - 8.0 * s, cx + 48.0 * s, cy + 16.0 * s), rgb(255, 255, 255, 1.0));
+    text("hPa", tf("pressunit"), rf(cx - 40.0 * s, cy + 10.5 * s, cx + 40.0 * s, cy + 25.0 * s), rgb(255, 255, 255, 0.86));
+    text(&tr("Baixa"), tf("presslbl"), rf(cx - 56.0 * s, cy + 22.5 * s, cx - 2.0 * s, cy + 37.0 * s), rgb(255, 255, 255, 0.86));
+    text(&tr("Alta"), tf("presslbl"), rf(cx + 2.0 * s, cy + 22.5 * s, cx + 56.0 * s, cy + 37.0 * s), rgb(255, 255, 255, 0.86));
     hit(39, 0, r);
 }
 
@@ -3463,7 +3462,7 @@ fn pop_wind(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         &|v| format!("{}", v.round() as i32),
         true,
         Some(&gvals),
-        col(0.42, 0.62, 0.36, 0.90),
+        col(0.78, 0.89, 0.96, 0.85),
     );
     line(pt(r.left + 16.0, r.top + head_t - 10.0), pt(r.right - 16.0, r.top + head_t - 10.0), rgb(255, 255, 255, 0.12), 0.7);
     text(&tr("Resumo diário"), tf("pop_sect"), rf(r.left + 20.0, r.top + head_t, r.right - 16.0, r.top + head_t + 22.0), white);
