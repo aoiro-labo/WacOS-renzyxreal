@@ -1,13 +1,18 @@
 //! Fundos animados do app Tempo no estilo do app da Apple, reconstruidos apenas com numeros e
-//! procedimentos (pacote de porte v5 em dwtest/weather/port): gradientes de ceu por condicao e
-//! dia/noite, sol com brilho/raios/flares, lua com mares e terminador suave, estrelas com
-//! distribuicao de magnitude, meteoro, nuvens procedurais (value-noise fBm com warp duplo e
-//! billow, iluminacao por heightfield, AO, sombra azulada e silver lining, normalizacao gama da
-//! media de alpha), chuva/neve em planos de profundidade, neblina em estratos, tempestade com
-//! raio fractal e transicao easeInOut de 1 s. Nenhuma textura ou simbolo da Apple e usado.
+//! procedimentos (pacote de porte v29 em dwtest/weather/port): composicao por condicao (38
+//! condicoes internas mapeadas pelos codigos WMO do app), gradientes de ceu com todos os
+//! locations, tabelas de elevacao solar por geracao, keyframes do sol, ceu calibrado do dia claro
+//! (base + nucleo branco + halo quente + arco/iris/reflexos com eixo rayAngle), lua com mares
+//! fixos/terminador/brilho terrestre e fase crescente ou minguante, estrelas VFX (8 frames,
+//! twinkle senoidal, StarClouds, extincao no horizonte e afastamento da lua), meteoro, nuvens
+//! procedurais (fBm com warp duplo/billow, lobulos, erosao fina, normalizacao soft-clip,
+//! iluminacao pre-baked de seis vias), cirros/nevoa em camadas, chuva/neve/agregados em planos
+//! de profundidade com tom noturno, tempestade com nuvem principal por altura, flicker, raio e
+//! flash, transicao easeInOut (bezier 0.42,0,0.58,1) de 1 s. Nenhuma textura ou simbolo da
+//! Apple e usado.
 
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::BOOL;
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -30,13 +35,13 @@ pub fn windows_reduces_motion() -> bool {
     !enabled.as_bool()
 }
 
-// Espaco de desenho do Mica: 640 x 1136, y para cima, origem embaixo a esquerda.
+// Espaco de desenho: 640 x 1136, y para cima, origem embaixo a esquerda.
 const DW: f32 = 640.0;
 const DH: f32 = 1136.0;
-/// resolucao dos sprites gerados em relacao ao espaco de desenho (o pacote de referencia usa 0.75)
-const GEN: f32 = 0.5;
-/// fator para compensar gradientes calculados em GEN em vez de 0.75 (referencia)
-const GRADK: f32 = 0.75 / GEN;
+/// escala de resolucao das imagens geradas (igual a referencia: 0.75 -> 480 x 852)
+const S: f32 = 0.75;
+const W: usize = 480;
+const H: usize = 852;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Sky {
@@ -81,8 +86,8 @@ impl Sky {
         self != Self::Unknown && !(self == Self::Clear && day)
     }
 
-    fn grad(self, day: bool) -> data::Grad {
-        let (name, d): (&str, Option<bool>) = match self {
+    fn grad_key(self, day: bool) -> (&'static str, Option<bool>) {
+        match self {
             Self::Clear => ("clear", Some(day)),
             Self::Clouds(1) => ("mostlyClear", Some(day)),
             Self::Clouds(2) => ("partlyCloudy", Some(day)),
@@ -91,16 +96,19 @@ impl Sky {
             Self::Drizzle => ("drizzle", Some(day)),
             Self::FreezingDrizzle => ("freezingDrizzle", Some(day)),
             Self::FreezingRain => ("freezingRain", Some(day)),
-            Self::Rain(1) => ("rain", Some(day)),
-            Self::Rain(2) => ("rain", Some(day)),
+            Self::Rain(1) | Self::Rain(2) => ("rain", Some(day)),
             Self::Rain(_) => ("heavyRain", Some(day)),
-            Self::Sleet => ("sleet", Some(day)),
+            Self::Sleet => ("wintryMix", Some(day)),
             Self::Snow(1) => ("flurries", Some(day)),
             Self::Snow(_) => ("snow", Some(day)),
             Self::Storm => ("thunderstorms", Some(day)),
-            Self::Hail => ("hail", Some(day)),
+            Self::Hail => ("strongStorms", Some(day)),
             Self::Unknown => ("default", None),
-        };
+        }
+    }
+
+    fn grad(self, day: bool) -> data::Grad {
+        let (name, d) = self.grad_key(day);
         let key = match d {
             Some(true) => format!("{name}|True"),
             Some(false) => format!("{name}|False"),
@@ -111,6 +119,7 @@ impl Sky {
             middle: [0.24, 0.36, 0.48],
             bottom: [0.30, 0.42, 0.52],
             middle_pos: 0.6,
+            bottom_pos: 1.0,
         })
     }
 
@@ -120,7 +129,29 @@ impl Sky {
     }
 }
 
-// ---------------------------------------------------------------- aleatoriedade / ruido
+/// condicao interna (apelido) para a composicao v29
+fn cond_of(sky: Sky) -> &'static str {
+    match sky {
+        Sky::Clear => "clear",
+        Sky::Clouds(1) => "mostlyClear",
+        Sky::Clouds(2) => "partlyCloudyLowAltitude",
+        Sky::Clouds(3) => "cloudyLowAltitude",
+        Sky::Fog => "foggy",
+        Sky::Drizzle => "drizzle",
+        Sky::FreezingDrizzle => "freezingDrizzle",
+        Sky::FreezingRain => "freezingRain",
+        Sky::Rain(1) | Sky::Rain(2) => "rain",
+        Sky::Rain(3) => "heavyRain",
+        Sky::Sleet => "wintryMix",
+        Sky::Snow(1) => "flurries",
+        Sky::Snow(2) => "snow",
+        Sky::Storm => "thunderstorms",
+        Sky::Hail => "strongStorms",
+        _ => "unknown",
+    }
+}
+
+// ---------------------------------------------------------------- matematica / ruido
 
 #[inline]
 fn hsh(mut x: u32) -> f32 {
@@ -153,8 +184,48 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
+#[inline]
+fn lin_t(i: usize, n: usize) -> f32 {
+    if n > 1 {
+        i as f32 / (n - 1) as f32
+    } else {
+        0.0
+    }
+}
+fn interp1(x: f32, xs: &[f32], ys: &[f32]) -> f32 {
+    let n = xs.len().min(ys.len());
+    if n == 0 {
+        return 0.0;
+    }
+    if x <= xs[0] {
+        return ys[0];
+    }
+    if x >= xs[n - 1] {
+        return ys[n - 1];
+    }
+    for i in 1..n {
+        if x <= xs[i] {
+            let d = xs[i] - xs[i - 1];
+            let t = if d.abs() < 1e-9 { 0.0 } else { (x - xs[i - 1]) / d };
+            return ys[i - 1] + (ys[i] - ys[i - 1]) * t;
+        }
+    }
+    ys[n - 1]
+}
+fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+}
+fn mul3(t: [f32; 3], k: f32) -> [f32; 3] {
+    [t[0] * k, t[1] * k, t[2] * k]
+}
+fn muln(t: [f32; 3], k: [f32; 3]) -> [f32; 3] {
+    [t[0] * k[0], t[1] * k[1], t[2] * k[2]]
+}
+fn clamp3(t: [f32; 3]) -> [f32; 3] {
+    [t[0].clamp(0.0, 1.0), t[1].clamp(0.0, 1.0), t[2].clamp(0.0, 1.0)]
+}
 
-/// value noise com interpolacao smoothstep (intervalo [0,1]), como no pacote v5
+/// value noise com interpolacao smoothstep (intervalo [0,1])
 fn value_noise(rng: &mut u64, w: usize, h: usize, cells_x: usize, cells_y: Option<usize>) -> Vec<f32> {
     let cx = cells_x.max(1);
     let cy = cells_y.unwrap_or(((cx as f32 * h as f32 / w as f32).round() as usize).max(1)).max(1);
@@ -217,8 +288,8 @@ fn fbm(rng: &mut u64, w: usize, h: usize, cells_x: usize, octaves: usize, warp: 
         for y in 0..h {
             for x in 0..w {
                 let i = y * w + x;
-                let px = ((x as f32 + wx[i]).clamp(0.0, (w - 1) as f32)) as usize;
-                let py = ((y as f32 + wy[i]).clamp(0.0, (h - 1) as f32)) as usize;
+                let px = (x as f32 + wx[i]).clamp(0.0, (w - 1) as f32) as usize;
+                let py = (y as f32 + wy[i]).clamp(0.0, (h - 1) as f32) as usize;
                 sx[i] = px;
                 sy[i] = py;
             }
@@ -242,52 +313,109 @@ fn fbm(rng: &mut u64, w: usize, h: usize, cells_x: usize, octaves: usize, warp: 
     }
     for v in total.iter_mut() {
         let l = *v / norm;
-        *v = (0.5 + (l - 0.5) * 1.32).clamp(0.0, 1.0);
+        *v = (0.5 + (l - 0.5) * 1.24).clamp(0.0, 1.0);
     }
     total
 }
 
-fn box_blur(a: &mut [f32], w: usize, h: usize, r: usize) {
-    if r == 0 || w < 2 || h < 2 {
-        return;
-    }
-    let mut tmp = vec![0f32; w * h];
+fn box_h(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
     let div = (2 * r + 1) as f32;
+    let maxi = w as isize - 1;
     for y in 0..h {
-        for x in 0..w {
-            let mut s = 0.0;
-            for k in -(r as isize)..=(r as isize) {
-                let xx = (x as isize + k).clamp(0, w as isize - 1) as usize;
-                s += a[y * w + xx];
-            }
-            tmp[y * w + x] = s / div;
+        let row = &src[y * w..y * w + w];
+        let mut s = 0.0f32;
+        for k in -(r as isize)..=(r as isize) {
+            s += row[k.clamp(0, maxi) as usize];
         }
-    }
-    for x in 0..w {
-        for y in 0..h {
-            let mut s = 0.0;
-            for k in -(r as isize)..=(r as isize) {
-                let yy = (y as isize + k).clamp(0, h as isize - 1) as usize;
-                s += tmp[yy * w + x];
-            }
-            a[y * w + x] = s / div;
+        for x in 0..w {
+            dst[y * w + x] = s / div;
+            let xo = (x as isize - r as isize).clamp(0, maxi) as usize;
+            let xi = (x as isize + r as isize + 1).clamp(0, maxi) as usize;
+            s += row[xi] - row[xo];
         }
     }
 }
-
-fn gblur(a: &mut [f32], w: usize, h: usize, radius: f32) {
-    if radius < 0.4 {
+fn box_v(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
+    let div = (2 * r + 1) as f32;
+    let maxi = h as isize - 1;
+    for x in 0..w {
+        let mut s = 0.0f32;
+        for k in -(r as isize)..=(r as isize) {
+            s += src[k.clamp(0, maxi) as usize * w + x];
+        }
+        for y in 0..h {
+            dst[y * w + x] = s / div;
+            let yo = (y as isize - r as isize).clamp(0, maxi) as usize;
+            let yi = (y as isize + r as isize + 1).clamp(0, maxi) as usize;
+            s += src[yi * w + x] - src[yo * w + x];
+        }
+    }
+}
+/// desfoque gaussiano aproximado (kernel direto para raios pequenos, 3 caixas deslizantes para grandes)
+fn blur(a: &mut [f32], w: usize, h: usize, radius: f32) {
+    if radius < 0.4 || w < 2 || h < 2 {
         return;
     }
-    let r = ((radius * 0.75).round() as usize).max(1);
-    box_blur(a, w, h, r);
-    box_blur(a, w, h, r);
+    if radius <= 2.2 {
+        let r = (radius * 3.0).ceil() as isize;
+        let mut k = vec![0f32; (2 * r + 1) as usize];
+        let mut sum = 0.0f32;
+        for i in -r..=r {
+            let v = (-(i * i) as f32 / (2.0 * radius * radius)).exp();
+            k[(i + r) as usize] = v;
+            sum += v;
+        }
+        for v in k.iter_mut() {
+            *v /= sum;
+        }
+        let mut tmp = vec![0f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let mut s = 0.0f32;
+                for i in -r..=r {
+                    let xx = (x as isize + i).clamp(0, w as isize - 1) as usize;
+                    s += a[y * w + xx] * k[(i + r) as usize];
+                }
+                tmp[y * w + x] = s;
+            }
+        }
+        for y in 0..h {
+            for x in 0..w {
+                let mut s = 0.0f32;
+                for i in -r..=r {
+                    let yy = (y as isize + i).clamp(0, h as isize - 1) as usize;
+                    s += tmp[yy * w + x] * k[(i + r) as usize];
+                }
+                a[y * w + x] = s;
+            }
+        }
+        return;
+    }
+    // 3 passagens de caixa (aprox. gaussiana rapida)
+    let sigma = radius;
+    let n = 3.0f32;
+    let w_ideal = (12.0 * sigma * sigma / n + 1.0).sqrt();
+    let mut wl = w_ideal.floor() as i32;
+    if wl % 2 == 0 {
+        wl -= 1;
+    }
+    if wl < 1 {
+        wl = 1;
+    }
+    let wu = wl + 2;
+    let m_ideal = (12.0 * sigma * sigma - n * (wl * wl) as f32 - 4.0 * n * wl as f32 - 3.0 * n) / (-4.0 * wl as f32 - 4.0);
+    let mut tmp = vec![0f32; w * h];
+    for pass in 0..3 {
+        let r = if (pass as f32) < m_ideal { ((wl - 1) / 2) as usize } else { ((wu - 1) / 2) as usize };
+        if r == 0 {
+            continue;
+        }
+        box_h(a, &mut tmp, w, h, r);
+        box_v(&tmp, a, w, h, r);
+    }
 }
 
-/// gradientes (gx, gy) como np.gradient (diferencas centrais, bordas de um lado)
-fn grad_of(a: &[f32], w: usize, h: usize) -> (Vec<f32>, Vec<f32>) {
-    let mut gx = vec![0f32; w * h];
-    let mut gy = vec![0f32; w * h];
+fn grad_of(a: &[f32], w: usize, h: usize, gx: &mut [f32], gy: &mut [f32]) {
     for y in 0..h {
         for x in 0..w {
             let i = y * w + x;
@@ -307,43 +435,11 @@ fn grad_of(a: &[f32], w: usize, h: usize) -> (Vec<f32>, Vec<f32>) {
             };
         }
     }
-    (gx, gy)
 }
 
-// ---------------------------------------------------------------- campos de nuvem (alpha + altura)
+// ---------------------------------------------------------------- campos de nuvem (v29)
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-#[repr(usize)]
-enum FieldKey {
-    CumOne = 0,
-    CumTwo = 1,
-    CumThree = 2,
-    CumFar = 3,
-    Fringe = 4,
-    CirrusThin = 5,
-    CirrusStreak = 6,
-    Stratus = 7,
-    Blanket = 8,
-    LowPatch = 9,
-    RainDeck = 10,
-    SnowDeck = 11,
-    FogTop = 12,
-    FogMid = 13,
-    FogLow = 14,
-    FogPatch = 15,
-    ThunderFlick = 16,
-}
-const NFIELDS: usize = 17;
-
-struct Field {
-    w: usize,
-    h: usize,
-    alpha: Vec<f32>,
-    height: Vec<f32>,
-}
-static FIELDS: [OnceLock<Field>; NFIELDS] = [const { OnceLock::new() }; NFIELDS];
-
-#[derive(Clone, Copy, PartialEq)]
 enum Profile {
     Cumulus,
     Cirrus,
@@ -353,434 +449,649 @@ enum Profile {
     Flat,
 }
 
-fn build_field(key: FieldKey) -> Field {
-    // (wd, hd, perfil, media_alvo, cells, aniso, soft, seed)
-    let (wd, hd, prof, mean_target, cells, aniso, soft, seed): (f32, f32, Profile, f32, usize, f32, f32, u64) = match key {
-        FieldKey::CumOne => (768.0, 384.0, Profile::Cumulus, 0.3753, 5, 1.0, 0.30, 0x1111),
-        FieldKey::CumTwo => (768.0, 384.0, Profile::Cumulus, 0.1954, 5, 1.0, 0.30, 0x2222),
-        FieldKey::CumThree => (1024.0, 512.0, Profile::Cumulus, 0.2492, 5, 1.0, 0.30, 0x3333),
-        FieldKey::CumFar => (1250.0, 430.0, Profile::Cumulus, 0.2492, 4, 1.0, 0.42, 0x3a3a),
-        FieldKey::Fringe => (256.0, 256.0, Profile::Fringe, 0.0348, 4, 1.0, 0.30, 0x5555),
-        FieldKey::CirrusThin => (980.0, 260.0, Profile::Cirrus, 0.035, 4, 3.6, 0.55, 0x4441),
-        FieldKey::CirrusStreak => (860.0, 300.0, Profile::Cirrus, 0.035, 4, 3.8, 0.50, 0x4442),
-        FieldKey::Stratus => (1500.0, 1250.0, Profile::Blanket, 0.5722, 5, 1.6, 0.50, 0x6661),
-        FieldKey::Blanket => (1792.0, 384.0, Profile::Blanket, 0.5722, 8, 1.0, 0.30, 0x6662),
-        FieldKey::LowPatch => (1300.0, 700.0, Profile::Patch, 0.2442, 4, 2.0, 0.55, 0x7771),
-        FieldKey::RainDeck => (1600.0, 760.0, Profile::Blanket, 0.5722, 6, 1.0, 0.30, 0x8881),
-        FieldKey::SnowDeck => (1600.0, 700.0, Profile::Blanket, 0.5722, 6, 1.0, 0.30, 0x8882),
-        FieldKey::FogTop => (1500.0, 620.0, Profile::Patch, 0.2442, 3, 5.0, 0.50, 0x9991),
-        FieldKey::FogMid => (1500.0, 620.0, Profile::Patch, 0.2442, 4, 4.0, 0.50, 0x9992),
-        FieldKey::FogLow => (1500.0, 620.0, Profile::Patch, 0.2442, 5, 3.2, 0.50, 0x9993),
-        FieldKey::FogPatch => (512.0, 512.0, Profile::Patch, 0.2442, 4, 2.2, 0.50, 0x9994),
-        FieldKey::ThunderFlick => (480.0, 480.0, Profile::Flat, 1.0, 6, 1.0, 0.30, 0xaaaa),
-    };
-    let w = ((wd * GEN).round() as usize).max(8);
-    let h = ((hd * GEN).round() as usize).max(8);
-    let mut rng = seed | 1;
-    let n = fbm(&mut rng, w, h, cells, 6, 0.14, 0.35, aniso);
-    let profv4 = match prof {
-        Profile::Cumulus => [0.06f32, 0.35, 0.53, 0.06],
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(usize)]
+enum FieldId {
+    CumOne = 0,
+    CumTwo,
+    CumThree,
+    Fringe,
+    Cirrus,
+    CirrusA,
+    CirrusB,
+    Nebula,
+    Patch,
+    CloudyBg,
+    Flicker,
+    DrizzleBand,
+    HurricaneBand,
+    TropicalBand,
+}
+const NFIELDS: usize = 14;
+
+struct Field {
+    w: usize,
+    h: usize,
+    alpha: Vec<f32>,
+    height: Vec<f32>,
+}
+static FIELDS: [OnceLock<Field>; NFIELDS] = [const { OnceLock::new() }; NFIELDS];
+
+fn field_params(id: FieldId) -> (f32, f32, Profile, f32, usize, f32, f32) {
+    // (w_d, h_d, perfil, media_alvo, cells, aniso, soft)
+    match id {
+        FieldId::CumOne => (768.0, 384.0, Profile::Cumulus, 0.3753, 5, 1.0, 0.32),
+        FieldId::CumTwo => (768.0, 384.0, Profile::Cumulus, 0.1954, 5, 1.0, 0.32),
+        FieldId::CumThree => (1024.0, 512.0, Profile::Cumulus, 0.2492, 5, 1.0, 0.32),
+        FieldId::Fringe => (256.0, 256.0, Profile::Fringe, 0.0348, 4, 1.0, 0.32),
+        FieldId::Cirrus => (720.0, 360.0, Profile::Cirrus, 0.035, 4, 3.8, 0.50),
+        FieldId::CirrusA => (980.0, 260.0, Profile::Cirrus, 0.035, 4, 3.6, 0.55),
+        FieldId::CirrusB => (1250.0, 210.0, Profile::Cirrus, 0.035, 3, 4.5, 0.60),
+        FieldId::Nebula => (300.0, 200.0, Profile::Patch, 0.1349, 3, 1.5, 0.60),
+        FieldId::Patch => (512.0, 512.0, Profile::Patch, 0.2442, 4, 1.0, 0.50),
+        FieldId::CloudyBg => (1792.0, 384.0, Profile::Blanket, 0.5722, 4, 1.5, 0.50),
+        FieldId::Flicker => (480.0, 480.0, Profile::Flat, 1.0, 6, 1.0, 0.32),
+        FieldId::DrizzleBand => (1100.0, 480.0, Profile::Blanket, 0.3872, 5, 1.6, 0.50),
+        FieldId::HurricaneBand => (1280.0, 320.0, Profile::Blanket, 0.556, 5, 1.8, 0.50),
+        FieldId::TropicalBand => (1000.0, 480.0, Profile::Blanket, 0.370, 5, 1.6, 0.50),
+    }
+}
+
+fn field_dims(id: FieldId) -> (f32, f32) {
+    let (w, h, ..) = field_params(id);
+    (w, h)
+}
+
+fn soft_norm(a: &mut [f32], target: f32) {
+    let n = a.len() as f32;
+    let (mut lo, mut hi) = (0.01f32, 60.0f32);
+    for _ in 0..26 {
+        let c = (lo + hi) * 0.5;
+        let mut s = 0.0f64;
+        for &v in a.iter() {
+            s += (1.0 - (-v * c).exp()) as f64;
+        }
+        if (s as f32 / n) < target {
+            lo = c;
+        } else {
+            hi = c;
+        }
+    }
+    let c = (lo + hi) * 0.5;
+    for v in a.iter_mut() {
+        *v = 1.0 - (-*v * c).exp();
+    }
+}
+
+fn build_field(id: FieldId) -> Field {
+    let (w_d, h_d, prof, mean_target, cells, aniso, soft) = field_params(id);
+    let w = ((w_d * S).round() as usize).max(8);
+    let h = ((h_d * S).round() as usize).max(8);
+    let mut rng: u64 = 0x9e37_79b9_7f4a_7c15u64 ^ ((id as u64 + 1).wrapping_mul(0x94d0_49bb_1331_11eb));
+    if rng == 0 {
+        rng = 1;
+    }
+    let n = fbm(&mut rng, w, h, cells, 7, 0.14, 0.30, aniso);
+    let profv4: [f32; 4] = match prof {
+        Profile::Cumulus => [0.06, 0.35, 0.53, 0.06],
         Profile::Cirrus => [0.49, 0.31, 0.11, 0.09],
         Profile::Fringe => [0.11, 0.44, 0.32, 0.13],
         Profile::Blanket => [0.30, 0.30, 0.23, 0.17],
         Profile::Patch => [0.13, 0.44, 0.15, 0.28],
         Profile::Flat => [0.25, 0.25, 0.25, 0.25],
     };
-    let mut profv = vec![0f32; h];
-    for (y, pv) in profv.iter_mut().enumerate() {
-        let t = if h > 1 { y as f32 / (h - 1) as f32 } else { 0.0 };
-        // np.interp(t, [0.125,0.375,0.625,0.875], profv4)
-        let v = if t <= 0.125 {
-            profv4[0]
-        } else if t <= 0.375 {
-            profv4[0] + (profv4[1] - profv4[0]) * (t - 0.125) / 0.25
-        } else if t <= 0.625 {
-            profv4[1] + (profv4[2] - profv4[1]) * (t - 0.375) / 0.25
-        } else if t <= 0.875 {
-            profv4[2] + (profv4[3] - profv4[2]) * (t - 0.625) / 0.25
-        } else {
-            profv4[3]
-        };
-        *pv = v;
-    }
+    let pts = [0.125f32, 0.375, 0.625, 0.875];
+    let mut profv: Vec<f32> = (0..h).map(|y| interp1(lin_t(y, h), &pts, &profv4)).collect();
     let pmax = profv.iter().cloned().fold(0f32, f32::max).max(1e-6);
     for v in profv.iter_mut() {
         *v /= pmax;
     }
+    let ex: Vec<f32> = if prof == Profile::Blanket {
+        vec![1.0; w]
+    } else {
+        (0..w)
+            .map(|x| {
+                let u = lin_t(x, w);
+                (std::f32::consts::PI * u).sin().max(0.0).powf(0.70)
+            })
+            .collect()
+    };
+    let ey: Vec<f32> = (0..h)
+        .map(|y| {
+            let v = lin_t(y, h);
+            match prof {
+                Profile::Blanket => 1.0 - 0.94 * smoothstep(0.30, 1.0, v),
+                Profile::Flat => {
+                    (std::f32::consts::PI * v).sin().max(0.0).powf(0.6) * ((1.0 - v) / 0.30).clamp(0.0, 1.0)
+                }
+                _ => (std::f32::consts::PI * v).sin().max(0.0).powf(0.65),
+            }
+        })
+        .collect();
     let mut density = vec![0f32; w * h];
     for y in 0..h {
-        let vv = if h > 1 { y as f32 / (h - 1) as f32 } else { 0.0 };
-        let ey = match prof {
-            Profile::Blanket => 1.0 - vv.powf(2.6),
-            Profile::Flat => (std::f32::consts::PI * vv).sin().max(0.0).powf(0.6) * ((1.0 - vv) / 0.30).clamp(0.0, 1.0),
-            _ => (std::f32::consts::PI * vv).sin().max(0.0).powf(0.42),
-        };
         for x in 0..w {
-            let u = if w > 1 { x as f32 / (w - 1) as f32 } else { 0.0 };
-            let ex = if prof == Profile::Blanket { 1.0 } else { (std::f32::consts::PI * u).sin().max(0.0).powf(0.45) };
-            density[y * w + x] = n[y * w + x] * (0.35 + 0.65 * profv[y]) * ex * ey;
+            density[y * w + x] = n[y * w + x] * (0.55 + 0.45 * profv[y]) * ex[x] * ey[y];
         }
     }
-    let mut alpha = vec![0f32; w * h];
-    let hi = 0.14 + soft + 0.34;
-    for (i, d) in density.iter().enumerate() {
-        alpha[i] = smoothstep(0.14, hi, *d).powf(1.12);
+    if matches!(prof, Profile::Cumulus | Profile::Blanket) {
+        let npuff = (w / 55).max(5);
+        let mut lobe = vec![0f32; w * h];
+        for i in 0..npuff {
+            let px = w as f32 * (0.08 + 0.84 * (i as f32 + (0.1 + rng_next(&mut rng) * 0.8)) / npuff as f32);
+            let py = h as f32 * (0.30 + rng_next(&mut rng) * 0.32);
+            let pr = w as f32 * (0.14 + rng_next(&mut rng) * 0.12);
+            let pr72 = pr * 0.72;
+            for y in 0..h {
+                let yy = (y as f32 - py) / pr72;
+                let yy2 = yy * yy;
+                for x in 0..w {
+                    let xx = (x as f32 - px) / pr;
+                    let v = (-(xx * xx + yy2)).exp();
+                    if v > lobe[y * w + x] {
+                        lobe[y * w + x] = v;
+                    }
+                }
+            }
+        }
+        let lw = if prof == Profile::Blanket { 0.30 } else { 0.40 };
+        for y in 0..h {
+            for x in 0..w {
+                let i = y * w + x;
+                density[i] = density[i] * (1.0 - lw) + lobe[i] * (0.30 + 0.38 * n[i]) * lw / 0.40 * ex[x] * ey[y];
+            }
+        }
     }
-    let br = (w as f32 / if matches!(prof, Profile::Blanket | Profile::Patch) { 70.0 } else { 110.0 }).max(1.0);
-    gblur(&mut alpha, w, h, br);
-    // normalizacao gama para a media alvo
+    let fine = fbm(&mut rng, w, h, (cells * 3).max(8), 4, 0.08, 0.35, aniso);
+    for i in 0..w * h {
+        density[i] += (fine[i] - 0.5) * 0.16 * (density[i] * 2.2).clamp(0.0, 1.0);
+    }
+    let mut a = vec![0f32; w * h];
+    let hi = 0.10 + soft + 0.48;
+    for i in 0..w * h {
+        a[i] = smoothstep(0.10, hi, density[i]).powf(1.05);
+    }
+    let br = (1.4f32).max(w as f32 / if matches!(prof, Profile::Blanket | Profile::Patch) { 46.0 } else { 56.0 });
+    blur(&mut a, w, h, br);
     let target = mean_target.min(0.88);
-    let (mut lo, mut high) = (0.15f32, 6.0f32);
-    for _ in 0..26 {
-        let g = (lo + high) * 0.5;
-        let m = alpha.iter().map(|a| a.powf(g)).sum::<f32>() / alpha.len() as f32;
-        if m > target {
-            lo = g;
-        } else {
-            high = g;
-        }
+    soft_norm(&mut a, target);
+    let mut dn = density.clone();
+    blur(&mut dn, w, h, (2.0f32).max(w as f32 / 40.0));
+    for i in 0..w * h {
+        a[i] = (a[i] * (0.42 + 0.92 * (dn[i] / 0.55).clamp(0.0, 1.0))).clamp(0.0, 1.0);
     }
-    let g = (lo + high) * 0.5;
-    for a in alpha.iter_mut() {
-        *a = a.powf(g);
-    }
-    Field { w, h, alpha, height: density }
+    soft_norm(&mut a, target);
+    Field { w, h, alpha: a, height: density }
 }
 
-fn field_of(key: FieldKey) -> &'static Field {
-    FIELDS[key as usize].get_or_init(|| build_field(key))
+fn field_of(id: FieldId) -> &'static Field {
+    FIELDS[id as usize].get_or_init(|| build_field(id))
 }
 
 // ---------------------------------------------------------------- sprites coloridos (RGBA premult)
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[repr(usize)]
-enum Spr {
-    FarDay = 0,
-    FarNight,
-    OneDay,
-    OneNight,
-    TwoDay,
-    TwoNight,
-    ThreeDay,
-    ThreeNight,
-    FringeDay,
-    FringeNight,
-    CirrusThinDay,
-    CirrusThinNight,
-    CirrusStreakDay,
-    CirrusStreakNight,
-    StratusDay,
-    StratusNight,
-    BlanketDay,
-    BlanketNight,
-    LowPatchDay,
-    LowPatchNight,
-    RainDeckDay,
-    RainDeckNight,
-    RainFarDay,
-    RainFarNight,
-    RainOneDay,
-    RainOneNight,
-    RainTwoDay,
-    RainTwoNight,
-    RainThreeDay,
-    RainThreeNight,
-    RainFringeDay,
-    RainFringeNight,
-    SnowDeckDay,
-    SnowDeckNight,
-    FogTopDay,
-    FogMidDay,
-    FogLowDay,
-    FogTopNight,
-    FogMidNight,
-    FogLowNight,
-    FogPatchDay,
-    FogPatchNight,
-    ThunderFlicker,
-}
-const NSPR: usize = 43;
-
-struct LayerSpec {
-    field: FieldKey,
-    tone: [f32; 3],
-    shade: f32,
-    light: [f32; 2],
-    rim: f32,
-    opacity: f32,
-}
-const LIGHT_DEFAULT: [f32; 2] = [-0.35, -1.0];
-const LIGHT_NIGHT: [f32; 2] = [0.25, -1.0];
-const T_ONE: [f32; 3] = [0.655, 0.678, 0.690];
-const T_TWO: [f32; 3] = [0.694, 0.714, 0.729];
-const T_THREE: [f32; 3] = [0.706, 0.726, 0.741];
-const T_FRINGE: [f32; 3] = [0.902, 0.926, 0.949];
-const T_CIRRUS: [f32; 3] = [1.0, 1.0, 1.0];
-const T_CB: [f32; 3] = [0.635, 0.667, 0.682];
-const T_PATCH: [f32; 3] = [1.0, 1.0, 1.0];
-// fator noturno (o pacote v5 usa ~0.43-0.48 com deslocamento para o azul)
-const NIGHT: [f32; 3] = [0.42, 0.45, 0.50];
-
-fn mul3(t: [f32; 3], k: f32) -> [f32; 3] {
-    [t[0] * k, t[1] * k, t[2] * k]
-}
-fn muln(t: [f32; 3], k: [f32; 3]) -> [f32; 3] {
-    [t[0] * k[0], t[1] * k[1], t[2] * k[2]]
-}
-fn clamp3(t: [f32; 3]) -> [f32; 3] {
-    [t[0].min(1.0), t[1].min(1.0), t[2].min(1.0)]
-}
-
-impl Spr {
-    fn spec(self) -> LayerSpec {
-        let d = |field, tone: [f32; 3], shade, rim, opacity| LayerSpec { field, tone, shade, light: LIGHT_DEFAULT, rim, opacity };
-        let cum_day = |field, tone, opacity| LayerSpec { field, tone, shade: 0.20, light: LIGHT_DEFAULT, rim: 0.35, opacity };
-        let cum_night = |field, tone| LayerSpec { field, tone, shade: 0.20, light: LIGHT_NIGHT, rim: 0.35, opacity: 1.0 };
-        match self {
-            Spr::FarDay => LayerSpec { field: FieldKey::CumFar, tone: clamp3(mul3(T_THREE, 1.12)), shade: 0.10, light: LIGHT_DEFAULT, rim: 0.15, opacity: 0.55 },
-            Spr::FarNight => LayerSpec { field: FieldKey::CumFar, tone: clamp3(muln(mul3(T_THREE, 1.12), NIGHT)), shade: 0.10, light: LIGHT_NIGHT, rim: 0.15, opacity: 0.55 },
-            Spr::OneDay => cum_day(FieldKey::CumOne, T_ONE, 1.0),
-            Spr::OneNight => cum_night(FieldKey::CumOne, muln(T_ONE, NIGHT)),
-            Spr::TwoDay => cum_day(FieldKey::CumTwo, T_TWO, 1.0),
-            Spr::TwoNight => cum_night(FieldKey::CumTwo, muln(T_TWO, NIGHT)),
-            Spr::ThreeDay => cum_day(FieldKey::CumThree, T_THREE, 1.0),
-            Spr::ThreeNight => cum_night(FieldKey::CumThree, muln(T_THREE, NIGHT)),
-            Spr::FringeDay => LayerSpec { field: FieldKey::Fringe, tone: T_FRINGE, shade: 0.16, light: LIGHT_DEFAULT, rim: 0.05, opacity: 0.34 },
-            Spr::FringeNight => LayerSpec { field: FieldKey::Fringe, tone: muln(T_FRINGE, NIGHT), shade: 0.16, light: LIGHT_NIGHT, rim: 0.05, opacity: 0.34 },
-            Spr::CirrusThinDay => d(FieldKey::CirrusThin, T_CIRRUS, 0.0, 0.0, 0.16),
-            Spr::CirrusThinNight => d(FieldKey::CirrusThin, mul3(T_CIRRUS, 0.55), 0.0, 0.0, 0.16),
-            Spr::CirrusStreakDay => d(FieldKey::CirrusStreak, T_CIRRUS, 0.0, 0.0, 0.38),
-            Spr::CirrusStreakNight => d(FieldKey::CirrusStreak, mul3(T_CIRRUS, 0.62), 0.0, 0.0, 0.38),
-            Spr::StratusDay => d(FieldKey::Stratus, T_CB, 0.14, 0.10, 0.62),
-            Spr::StratusNight => d(FieldKey::Stratus, muln(T_CB, NIGHT), 0.14, 0.10, 0.62),
-            Spr::BlanketDay => d(FieldKey::Blanket, T_CB, 0.16, 0.12, 1.0),
-            Spr::BlanketNight => d(FieldKey::Blanket, muln(T_CB, NIGHT), 0.16, 0.12, 1.0),
-            Spr::LowPatchDay => d(FieldKey::LowPatch, T_PATCH, 0.10, 0.0, 0.06),
-            Spr::LowPatchNight => d(FieldKey::LowPatch, mul3(T_PATCH, 0.45), 0.10, 0.0, 0.06),
-            Spr::RainDeckDay => LayerSpec { field: FieldKey::RainDeck, tone: mul3(T_CB, 0.82), shade: 0.20, light: LIGHT_DEFAULT, rim: 0.08, opacity: 0.85 },
-            Spr::RainDeckNight => LayerSpec { field: FieldKey::RainDeck, tone: muln(mul3(T_CB, 0.82), NIGHT), shade: 0.20, light: LIGHT_DEFAULT, rim: 0.08, opacity: 0.85 },
-            Spr::RainFarDay => LayerSpec { field: FieldKey::CumFar, tone: clamp3(mul3(T_THREE, 1.12 * 0.80)), shade: 0.10, light: LIGHT_DEFAULT, rim: 0.15, opacity: 0.55 },
-            Spr::RainFarNight => LayerSpec { field: FieldKey::CumFar, tone: clamp3(muln(mul3(T_THREE, 1.12 * 0.80), NIGHT)), shade: 0.10, light: LIGHT_DEFAULT, rim: 0.15, opacity: 0.55 },
-            Spr::RainOneDay => LayerSpec { field: FieldKey::CumOne, tone: mul3(T_ONE, 0.80), shade: 0.20, light: LIGHT_DEFAULT, rim: 0.35, opacity: 1.0 },
-            Spr::RainOneNight => LayerSpec { field: FieldKey::CumOne, tone: muln(mul3(T_ONE, 0.80), NIGHT), shade: 0.20, light: LIGHT_DEFAULT, rim: 0.35, opacity: 1.0 },
-            Spr::RainTwoDay => LayerSpec { field: FieldKey::CumTwo, tone: mul3(T_TWO, 0.80), shade: 0.20, light: LIGHT_DEFAULT, rim: 0.35, opacity: 1.0 },
-            Spr::RainTwoNight => LayerSpec { field: FieldKey::CumTwo, tone: muln(mul3(T_TWO, 0.80), NIGHT), shade: 0.20, light: LIGHT_DEFAULT, rim: 0.35, opacity: 1.0 },
-            Spr::RainThreeDay => LayerSpec { field: FieldKey::CumThree, tone: mul3(T_THREE, 0.80), shade: 0.20, light: LIGHT_DEFAULT, rim: 0.35, opacity: 1.0 },
-            Spr::RainThreeNight => LayerSpec { field: FieldKey::CumThree, tone: muln(mul3(T_THREE, 0.80), NIGHT), shade: 0.20, light: LIGHT_DEFAULT, rim: 0.35, opacity: 1.0 },
-            Spr::RainFringeDay => LayerSpec { field: FieldKey::Fringe, tone: mul3(T_FRINGE, 0.80), shade: 0.16, light: LIGHT_DEFAULT, rim: 0.05, opacity: 0.34 },
-            Spr::RainFringeNight => LayerSpec { field: FieldKey::Fringe, tone: muln(mul3(T_FRINGE, 0.80), NIGHT), shade: 0.16, light: LIGHT_DEFAULT, rim: 0.05, opacity: 0.34 },
-            Spr::SnowDeckDay => LayerSpec { field: FieldKey::SnowDeck, tone: clamp3(mul3(T_CB, 1.12)), shade: 0.10, light: LIGHT_DEFAULT, rim: 0.10, opacity: 0.38 },
-            Spr::SnowDeckNight => LayerSpec { field: FieldKey::SnowDeck, tone: muln(clamp3(mul3(T_CB, 1.12)), NIGHT), shade: 0.10, light: LIGHT_DEFAULT, rim: 0.10, opacity: 0.38 },
-            Spr::FogTopDay => LayerSpec { field: FieldKey::FogTop, tone: mul3(T_PATCH, 0.90), shade: 0.06, light: LIGHT_DEFAULT, rim: 0.0, opacity: 0.20 },
-            Spr::FogMidDay => LayerSpec { field: FieldKey::FogMid, tone: mul3(T_PATCH, 0.90), shade: 0.06, light: LIGHT_DEFAULT, rim: 0.0, opacity: 0.23 },
-            Spr::FogLowDay => LayerSpec { field: FieldKey::FogLow, tone: mul3(T_PATCH, 0.90), shade: 0.06, light: LIGHT_DEFAULT, rim: 0.0, opacity: 0.26 },
-            Spr::FogTopNight => LayerSpec { field: FieldKey::FogTop, tone: [0.50, 0.56, 0.64], shade: 0.06, light: LIGHT_DEFAULT, rim: 0.0, opacity: 0.20 },
-            Spr::FogMidNight => LayerSpec { field: FieldKey::FogMid, tone: [0.50, 0.56, 0.64], shade: 0.06, light: LIGHT_DEFAULT, rim: 0.0, opacity: 0.23 },
-            Spr::FogLowNight => LayerSpec { field: FieldKey::FogLow, tone: [0.50, 0.56, 0.64], shade: 0.06, light: LIGHT_DEFAULT, rim: 0.0, opacity: 0.26 },
-            Spr::FogPatchDay => LayerSpec { field: FieldKey::FogPatch, tone: mul3(T_PATCH, 0.90), shade: 0.06, light: LIGHT_DEFAULT, rim: 0.0, opacity: 0.17 },
-            Spr::FogPatchNight => LayerSpec { field: FieldKey::FogPatch, tone: [0.50, 0.56, 0.64], shade: 0.06, light: LIGHT_DEFAULT, rim: 0.0, opacity: 0.17 },
-            Spr::ThunderFlicker => LayerSpec { field: FieldKey::ThunderFlick, tone: [0.070, 0.075, 0.085], shade: 0.12, light: LIGHT_DEFAULT, rim: 0.35, opacity: 0.30 },
-        }
-    }
-}
 
 struct Rgba {
     w: usize,
     h: usize,
     px: Vec<u8>,
 }
-static RGBAS: [OnceLock<Rgba>; NSPR] = [const { OnceLock::new() }; NSPR];
 
-fn bake_sprite(key: FieldKey, tone: [f32; 3], shade: f32, light: [f32; 2], rim: f32, opacity: f32) -> Rgba {
-    let f = field_of(key);
+#[derive(Clone, Copy)]
+struct SprSpec {
+    field: FieldId,
+    tone: [f32; 3],
+    shade: f32,
+    light: [f32; 2],
+    rim: f32,
+}
+
+const LIGHT_DEFAULT: [f32; 2] = [-0.35, -1.0];
+const LIGHT_ABOVE_LEFT: [f32; 2] = [0.25, -1.0];
+const T_ONE: [f32; 3] = [0.655, 0.678, 0.690];
+const T_TWO: [f32; 3] = [0.694, 0.714, 0.729];
+const T_THREE: [f32; 3] = [0.706, 0.726, 0.741];
+const T_CB: [f32; 3] = [0.635, 0.667, 0.682];
+const T_ONE_BLUE: [f32; 3] = [0.765, 0.816, 0.863];
+const T_TWO_BLUE: [f32; 3] = [0.804, 0.847, 0.882];
+const T_THREE_BLUE: [f32; 3] = [0.824, 0.863, 0.898];
+const T_FRINGE_BLUE: [f32; 3] = [0.828, 0.867, 0.902];
+const T_FRINGE_NEUTRAL: [f32; 3] = [0.745, 0.765, 0.780];
+const T_CUM_STORM: [f32; 3] = [0.518, 0.529, 0.541];
+const T_FRINGE_STORM: [f32; 3] = [0.608, 0.608, 0.624];
+const NIGHT_CELL: [f32; 3] = [0.27, 0.30, 0.35];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(usize)]
+enum Spr {
+    OneBlue = 0,
+    TwoBlue,
+    ThreeBlue,
+    OneBlue9608,
+    TwoBlue9608,
+    ThreeBlue9608,
+    OnePartlyNight,
+    TwoPartlyNight,
+    ThreePartlyNight,
+    OneNightSS,
+    TwoNightSS,
+    ThreeNightSS,
+    OneNight22,
+    TwoNight22,
+    ThreeNight22,
+    OneCloudyDay,
+    TwoCloudyDay,
+    ThreeCloudyDay,
+    OneStorm,
+    TwoStorm,
+    FringeBlue,
+    FringeNeutralFull,
+    FringeNeutralDim,
+    FringeStorm,
+    CirrusDay,
+    CirrusNight,
+    CirrusClearA,
+    CirrusClearB,
+    Nebula,
+    PatchFogDay,
+    PatchFogNight,
+    PatchDustDay,
+    PatchDustNight,
+    PatchSmokeDay,
+    PatchSmokeNight,
+    PatchHazeDay,
+    PatchHazeNight,
+    PatchBlack,
+    CloudyBg88,
+    CloudyBg55,
+    CloudyBg45,
+    CloudyBg30,
+    Flicker,
+    DrizzleDay,
+    DrizzleNight,
+    HurricaneBand,
+    TropicalBand,
+}
+const NSPR: usize = 47;
+static SPRITES: [OnceLock<Rgba>; NSPR] = [const { OnceLock::new() }; NSPR];
+
+fn spr_spec(s: Spr) -> SprSpec {
+    let cum = |field, tone, light, rim| SprSpec { field, tone, shade: 0.20, light, rim };
+    let flat = |field, tone, shade, rim| SprSpec { field, tone, shade, light: LIGHT_DEFAULT, rim };
+    let neutral_night = |field, tone, rim| SprSpec { field, tone: muln(tone, NIGHT_CELL), shade: 0.20, light: LIGHT_DEFAULT, rim };
+    match s {
+        Spr::OneBlue => cum(FieldId::CumOne, T_ONE_BLUE, LIGHT_DEFAULT, 0.35),
+        Spr::TwoBlue => cum(FieldId::CumTwo, T_TWO_BLUE, LIGHT_DEFAULT, 0.35),
+        Spr::ThreeBlue => cum(FieldId::CumThree, T_THREE_BLUE, LIGHT_DEFAULT, 0.35),
+        Spr::OneBlue9608 => cum(FieldId::CumOne, clamp3(mul3(T_ONE_BLUE, 0.9608)), LIGHT_DEFAULT, 0.35),
+        Spr::TwoBlue9608 => cum(FieldId::CumTwo, clamp3(mul3(T_TWO_BLUE, 0.9608)), LIGHT_DEFAULT, 0.35),
+        Spr::ThreeBlue9608 => cum(FieldId::CumThree, clamp3(mul3(T_THREE_BLUE, 0.9608)), LIGHT_DEFAULT, 0.35),
+        Spr::OnePartlyNight => cum(FieldId::CumOne, muln(T_ONE, NIGHT_CELL), LIGHT_ABOVE_LEFT, 0.55),
+        Spr::TwoPartlyNight => cum(FieldId::CumTwo, muln(T_TWO, NIGHT_CELL), LIGHT_ABOVE_LEFT, 0.55),
+        Spr::ThreePartlyNight => cum(FieldId::CumThree, muln(T_THREE, NIGHT_CELL), LIGHT_ABOVE_LEFT, 0.55),
+        Spr::OneNightSS => neutral_night(FieldId::CumOne, T_ONE, 0.40),
+        Spr::TwoNightSS => neutral_night(FieldId::CumTwo, T_TWO, 0.40),
+        Spr::ThreeNightSS => neutral_night(FieldId::CumThree, T_THREE, 0.40),
+        Spr::OneNight22 => neutral_night(FieldId::CumOne, T_ONE, 0.22),
+        Spr::TwoNight22 => neutral_night(FieldId::CumTwo, T_TWO, 0.22),
+        Spr::ThreeNight22 => neutral_night(FieldId::CumThree, T_THREE, 0.22),
+        Spr::OneCloudyDay => cum(FieldId::CumOne, mul3(T_ONE, 0.88), LIGHT_DEFAULT, 0.22),
+        Spr::TwoCloudyDay => cum(FieldId::CumTwo, mul3(T_TWO, 0.88), LIGHT_DEFAULT, 0.22),
+        Spr::ThreeCloudyDay => cum(FieldId::CumThree, mul3(T_THREE, 0.88), LIGHT_DEFAULT, 0.22),
+        Spr::OneStorm => cum(FieldId::CumOne, T_CUM_STORM, LIGHT_DEFAULT, 0.15),
+        Spr::TwoStorm => cum(FieldId::CumTwo, T_CUM_STORM, LIGHT_DEFAULT, 0.15),
+        Spr::FringeBlue => flat(FieldId::Fringe, T_FRINGE_BLUE, 0.16, 0.10),
+        Spr::FringeNeutralFull => flat(FieldId::Fringe, T_FRINGE_NEUTRAL, 0.16, 0.10),
+        Spr::FringeNeutralDim => flat(FieldId::Fringe, mul3(T_FRINGE_NEUTRAL, 0.40), 0.16, 0.04),
+        Spr::FringeStorm => flat(FieldId::Fringe, T_FRINGE_STORM, 0.16, 0.10),
+        Spr::CirrusDay => flat(FieldId::Cirrus, [1.0, 1.0, 1.0], 0.0, 0.0),
+        Spr::CirrusNight => flat(FieldId::Cirrus, [0.45, 0.45, 0.45], 0.0, 0.0),
+        Spr::CirrusClearA => flat(FieldId::CirrusA, [1.0, 1.0, 1.0], 0.0, 0.0),
+        Spr::CirrusClearB => flat(FieldId::CirrusB, [1.0, 1.0, 1.0], 0.0, 0.0),
+        Spr::Nebula => flat(FieldId::Nebula, [0.857, 0.728, 0.612], 0.0, 0.0),
+        Spr::PatchFogDay => flat(FieldId::Patch, [1.0, 1.0, 1.0], 0.06, 0.0),
+        Spr::PatchFogNight => flat(FieldId::Patch, [0.5177, 0.5793, 0.620], 0.06, 0.0),
+        Spr::PatchDustDay => flat(FieldId::Patch, [0.6, 0.519, 0.42], 0.06, 0.0),
+        Spr::PatchDustNight => flat(FieldId::Patch, [0.5, 0.4523, 0.435], 0.06, 0.0),
+        Spr::PatchSmokeDay => flat(FieldId::Patch, [0.7941, 0.7826, 0.7615], 0.06, 0.0),
+        Spr::PatchSmokeNight => flat(FieldId::Patch, [0.4998, 0.4648, 0.4587], 0.06, 0.0),
+        Spr::PatchHazeDay => flat(FieldId::Patch, [0.8941, 0.9243, 0.9249], 0.06, 0.0),
+        Spr::PatchHazeNight => flat(FieldId::Patch, [0.4525, 0.4529, 0.4416], 0.06, 0.0),
+        Spr::PatchBlack => flat(FieldId::Patch, [0.0, 0.0, 0.0], 0.0, 0.0),
+        Spr::CloudyBg88 => flat(FieldId::CloudyBg, clamp3(mul3(T_CB, 0.88)), 0.18, 0.05),
+        Spr::CloudyBg55 => flat(FieldId::CloudyBg, clamp3(mul3(T_CB, 0.55)), 0.18, 0.05),
+        Spr::CloudyBg45 => flat(FieldId::CloudyBg, clamp3(mul3(T_CB, 0.45)), 0.18, 0.05),
+        Spr::CloudyBg30 => flat(FieldId::CloudyBg, clamp3(mul3(T_CB, 0.30)), 0.18, 0.05),
+        Spr::Flicker => SprSpec { field: FieldId::Flicker, tone: [0.182, 0.210, 0.289], shade: 0.05, light: LIGHT_DEFAULT, rim: 0.35 },
+        Spr::DrizzleDay => flat(FieldId::DrizzleBand, [0.533, 0.577, 0.604], 0.12, 0.04),
+        Spr::DrizzleNight => flat(FieldId::DrizzleBand, mul3([0.533, 0.577, 0.604], 0.42), 0.12, 0.04),
+        Spr::HurricaneBand => flat(FieldId::HurricaneBand, [0.247, 0.255, 0.275], 0.20, 0.04),
+        Spr::TropicalBand => flat(FieldId::TropicalBand, [0.350, 0.380, 0.420], 0.18, 0.04),
+    }
+}
+
+fn bake_sprite(sp: SprSpec) -> Rgba {
+    let f = field_of(sp.field);
     let (w, h) = (f.w, f.h);
     let n = w * h;
-    let mut tone_r = vec![tone[0]; n];
-    let mut tone_g = vec![tone[1]; n];
-    let mut tone_b = vec![tone[2]; n];
-    if shade > 0.0 {
+    let mut tr = vec![sp.tone[0]; n];
+    let mut tg = vec![sp.tone[1]; n];
+    let mut tb = vec![sp.tone[2]; n];
+    if sp.shade > 0.0 {
         let mut ht = f.height.clone();
-        gblur(&mut ht, w, h, 2.0 / 0.75 * GEN);
-        let (gx, gy) = grad_of(&ht, w, h);
-        let (mut lx, mut ly) = (light[0], light[1]);
+        blur(&mut ht, w, h, 2.2);
+        let (mut gx, mut gy) = (vec![0f32; n], vec![0f32; n]);
+        grad_of(&ht, w, h, &mut gx, &mut gy);
+        let slope = 16.0f32;
+        let mut pos = vec![[0f32; 3]; n];
+        let mut neg = vec![[0f32; 3]; n];
+        for i in 0..n {
+            let nx = -gx[i] * slope;
+            let ny = gy[i] * slope;
+            let nz = 1.0f32;
+            let inv = 1.0 / (nx * nx + ny * ny + nz * nz).sqrt();
+            let (nx, ny, nz) = (nx * inv, ny * inv, nz * inv);
+            let thick = 0.25 + 0.75 * f.alpha[i].clamp(0.0, 1.0);
+            pos[i] = [nx.max(0.0) * thick, ny.max(0.0) * thick, nz.max(0.0) * thick];
+            neg[i] = [(-nx).max(0.0) * thick, (-ny).max(0.0) * thick, (-nz).max(0.0) * thick];
+        }
+        let (mut lx, mut ly) = (sp.light[0], sp.light[1]);
         let ln = (lx * lx + ly * ly).sqrt().max(1e-6);
         lx /= ln;
         ly /= ln;
-        let (ax, ay) = grad_of(&f.alpha, w, h);
-        let (lit, shadow) = ([tone[0] * 1.06, tone[1] * 1.06, tone[2] * 1.06], [tone[0] * 0.62, tone[1] * 0.68, tone[2] * 0.82]);
+        let dlr = [lx, -ly, 0.35f32];
+        let dln = (dlr[0] * dlr[0] + dlr[1] * dlr[1] + dlr[2] * dlr[2]).sqrt();
+        let dl = [dlr[0] / dln, dlr[1] / dln, dlr[2] / dln];
+        let l2 = [dl[0] * dl[0], dl[1] * dl[1], dl[2] * dl[2]];
+        let lit = clamp3(mul3(sp.tone, 1.10));
+        let shadow = [sp.tone[0] * 0.64, sp.tone[1] * 0.69, sp.tone[2] * 0.83];
+        let (mut ax, mut ay) = (vec![0f32; n], vec![0f32; n]);
+        grad_of(&f.alpha, w, h, &mut ax, &mut ay);
+        let mut lfb = f.height.clone();
+        blur(&mut lfb, w, h, (3.0f32).max(w as f32 / 28.0));
+        let mut db = f.height.clone();
+        blur(&mut db, w, h, 11.0);
         for y in 0..h {
             let rows = if h > 1 { y as f32 / (h - 1) as f32 } else { 0.0 };
             for x in 0..w {
                 let i = y * w + x;
-                let diffuse = (0.5 - (gx[i] * lx + gy[i] * ly) * 9.0 * GRADK).clamp(0.0, 1.0);
+                let sel = [
+                    if dl[0] > 0.0 { pos[i][0] } else { neg[i][0] },
+                    if dl[1] > 0.0 { pos[i][1] } else { neg[i][1] },
+                    if dl[2] > 0.0 { pos[i][2] } else { neg[i][2] },
+                ];
+                let rad = l2[0] * sel[0] + l2[1] * sel[1] + l2[2] * sel[2];
+                let diffuse = (0.5 + (rad - 0.10) * 1.1).clamp(0.0, 1.0);
                 let thick = f.alpha[i].clamp(0.0, 1.0);
-                let mixv = (diffuse * 0.75 + (1.0 - rows) * 0.25).clamp(0.0, 1.0);
-                let ao = 1.0 - shade * thick * rows.powf(1.3);
-                let mut r = (shadow[0] + (lit[0] - shadow[0]) * mixv) * ao;
-                let mut g = (shadow[1] + (lit[1] - shadow[1]) * mixv) * ao;
-                let mut b = (shadow[2] + (lit[2] - shadow[2]) * mixv) * ao;
-                if rim > 0.0 {
-                    let edge = (-(ax[i] * lx + ay[i] * ly) * 3.2 * GRADK).clamp(0.0, 1.0) * (1.0 - thick);
-                    r += edge * rim * 0.55;
-                    g += edge * rim * 0.58;
-                    b += edge * rim * 0.62;
+                let mixv = (diffuse * 0.78 + (1.0 - rows) * 0.26).clamp(0.0, 1.0);
+                let ao = 1.0 - sp.shade * 0.80 * thick * rows.powf(1.3);
+                let mut c = [
+                    (shadow[0] + (lit[0] - shadow[0]) * mixv) * ao,
+                    (shadow[1] + (lit[1] - shadow[1]) * mixv) * ao,
+                    (shadow[2] + (lit[2] - shadow[2]) * mixv) * ao,
+                ];
+                if sp.rim > 0.0 {
+                    let edge = (-(ax[i] * lx + ay[i] * ly) * 3.2).clamp(0.0, 1.0) * (1.0 - thick);
+                    c[0] += edge * sp.rim * 0.42;
+                    c[1] += edge * sp.rim * 0.44;
+                    c[2] += edge * sp.rim * 0.47;
                 }
-                tone_r[i] = r.clamp(0.0, 1.0);
-                tone_g[i] = g.clamp(0.0, 1.0);
-                tone_b[i] = b.clamp(0.0, 1.0);
+                let lf = (lfb[i] / 0.55).clamp(0.0, 1.0);
+                let lk = 0.86 + 0.28 * lf;
+                c[0] *= lk;
+                c[1] *= lk;
+                c[2] *= lk;
+                let hn = (ht[i] / 0.62).clamp(0.0, 1.0);
+                let crest = smoothstep(0.55, 0.95, hn) * diffuse;
+                c[0] += crest * 0.08 * 0.95;
+                c[1] += crest * 0.08 * 0.97;
+                c[2] += crest * 0.08 * 1.0;
+                let dk = 1.0 + ((ht[i] - db[i]) * 1.3).clamp(-0.13, 0.08);
+                tr[i] = (c[0] * dk).clamp(0.0, 1.0);
+                tg[i] = (c[1] * dk).clamp(0.0, 1.0);
+                tb[i] = (c[2] * dk).clamp(0.0, 1.0);
+            }
+        }
+    } else if sp.shade > 0.0 {
+        for y in 0..h {
+            let rows = if h > 1 { y as f32 / (h - 1) as f32 } else { 0.0 };
+            let fac = 1.0 - sp.shade * rows;
+            for x in 0..w {
+                let i = y * w + x;
+                tr[i] = sp.tone[0] * fac;
+                tg[i] = sp.tone[1] * fac;
+                tb[i] = sp.tone[2] * fac;
             }
         }
     }
     let mut px = vec![0u8; n * 4];
     for i in 0..n {
-        let a = (f.alpha[i] * opacity).clamp(0.0, 1.0);
+        let a = f.alpha[i].clamp(0.0, 1.0);
         if a <= 0.002 {
             continue;
         }
         let j = i * 4;
-        px[j] = (tone_b[i] * a * 255.0 + 0.5) as u8;
-        px[j + 1] = (tone_g[i] * a * 255.0 + 0.5) as u8;
-        px[j + 2] = (tone_r[i] * a * 255.0 + 0.5) as u8;
+        px[j] = (tb[i].clamp(0.0, 1.0) * a * 255.0 + 0.5) as u8;
+        px[j + 1] = (tg[i].clamp(0.0, 1.0) * a * 255.0 + 0.5) as u8;
+        px[j + 2] = (tr[i].clamp(0.0, 1.0) * a * 255.0 + 0.5) as u8;
         px[j + 3] = (a * 255.0 + 0.5) as u8;
     }
     Rgba { w, h, px }
 }
 
-fn rgba_of(spr: Spr) -> &'static Rgba {
-    RGBAS[spr as usize].get_or_init(|| {
-        let sp = spr.spec();
-        bake_sprite(sp.field, sp.tone, sp.shade, sp.light, sp.rim, sp.opacity)
-    })
+fn sprite(s: Spr) -> &'static Rgba {
+    SPRITES[s as usize].get_or_init(|| bake_sprite(spr_spec(s)))
 }
 
-fn field_dims(key: FieldKey) -> (f32, f32) {
-    match key {
-        FieldKey::CumOne | FieldKey::CumTwo => (768.0, 384.0),
-        FieldKey::CumThree => (1024.0, 512.0),
-        FieldKey::CumFar => (1250.0, 430.0),
-        FieldKey::Fringe => (256.0, 256.0),
-        FieldKey::CirrusThin => (980.0, 260.0),
-        FieldKey::CirrusStreak => (860.0, 300.0),
-        FieldKey::Stratus => (1500.0, 1250.0),
-        FieldKey::Blanket => (1792.0, 384.0),
-        FieldKey::LowPatch => (1300.0, 700.0),
-        FieldKey::RainDeck => (1600.0, 760.0),
-        FieldKey::SnowDeck => (1600.0, 700.0),
-        FieldKey::FogTop | FieldKey::FogMid | FieldKey::FogLow => (1500.0, 620.0),
-        FieldKey::FogPatch => (512.0, 512.0),
-        FieldKey::ThunderFlick => (480.0, 480.0),
+// ---------------------------------------------------------------- imagens de quadro inteiro / cache geral
+
+static CACHE: OnceLock<Mutex<HashMap<String, &'static Rgba>>> = OnceLock::new();
+
+fn cached_rgba(key: &str, make: impl FnOnce() -> Rgba) -> &'static Rgba {
+    let map = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut m = map.lock().unwrap();
+    if let Some(r) = m.get(key) {
+        return *r;
+    }
+    let r: &'static Rgba = Box::leak(Box::new(make()));
+    m.insert(key.to_string(), r);
+    r
+}
+
+fn grad_color(g: &data::Grad, t: f32) -> [f32; 3] {
+    let mp = g.middle_pos.max(1e-6);
+    let bp = g.bottom_pos.max(mp + 1e-6);
+    if t <= mp {
+        lerp3(g.top, g.middle, (t / mp).clamp(0.0, 1.0))
+    } else if t <= bp {
+        lerp3(g.middle, g.bottom, ((t - mp) / (bp - mp)).clamp(0.0, 1.0))
+    } else {
+        g.bottom
     }
 }
 
-// ---------------------------------------------------------------- recursos especiais (lua, nuvem de tempestade)
+fn rgba_from_rgb(rgb: &[[f32; 3]]) -> Rgba {
+    let n = rgb.len();
+    let mut px = vec![0u8; n * 4];
+    for i in 0..n {
+        let j = i * 4;
+        px[j] = (rgb[i][2].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        px[j + 1] = (rgb[i][1].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        px[j + 2] = (rgb[i][0].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        px[j + 3] = 255;
+    }
+    Rgba { w: W, h: H, px }
+}
 
-static MOON_BUF: OnceLock<Rgba> = OnceLock::new();
-static THUNDER_BUF: OnceLock<Rgba> = OnceLock::new();
-
-fn moon_buf() -> &'static Rgba {
-    MOON_BUF.get_or_init(|| {
-        // bitmap 180x180 no espaco de desenho (escala 1:1): disco com 45.45 de raio
-        let w = 180usize;
-        let h = 180usize;
-        let disk_r = 180.0 * 0.505 * 0.5;
-        let phase = 0.68f32;
-        let mut rng: u64 = 0x51a7_c0de_1234_5678;
-        let maria = fbm(&mut rng, w, h, 7, 4, 0.05, 0.15, 1.0);
-        let craters = fbm(&mut rng, w, h, 26, 3, 0.0, 0.55, 1.0);
-        let mut px = vec![0u8; w * h * 4];
-        let cx = w as f32 * 0.5;
-        let cy = h as f32 * 0.5;
-        for y in 0..h {
-            for x in 0..w {
-                let xl = x as f32 - cx;
-                let yl = y as f32 - cy;
-                let r = (xl * xl + yl * yl).sqrt();
-                let edge = smoothstep(disk_r, disk_r - 1.2, r);
-                if edge <= 0.001 {
-                    continue;
-                }
-                let albedo = 0.94 - smoothstep(0.52, 0.78, maria[y * w + x]) * 0.20 - smoothstep(0.62, 0.9, craters[y * w + x]) * 0.10;
-                let limb = 1.0 - 0.22 * (r / disk_r.max(1.0)).powf(2.5);
-                let term = -(2.0 * phase - 1.0) * (disk_r * disk_r - yl * yl).max(0.0).sqrt();
-                let lit = smoothstep(-disk_r * 0.045, disk_r * 0.045, xl - term);
-                let term_shade = 0.88 + 0.12 * smoothstep(0.0, disk_r * 0.55, (xl - term).abs());
-                let k = albedo * limb * term_shade;
-                let lit_c = [0.94 * k, 0.95 * k, 0.93 * k];
-                let dark = [0.09, 0.10, 0.13];
-                // final = img*(1-A) + RGB; A = edge*(1-0.45*(1-lit)); RGB = edge*((1-lit)*D*0.55 + lit*lit_c)
-                let a = edge * (1.0 - 0.45 * (1.0 - lit));
-                let rgb = [
-                    edge * ((1.0 - lit) * dark[0] * 0.55 + lit * lit_c[0]),
-                    edge * ((1.0 - lit) * dark[1] * 0.55 + lit * lit_c[1]),
-                    edge * ((1.0 - lit) * dark[2] * 0.55 + lit * lit_c[2]),
-                ];
-                let j = (y * w + x) * 4;
-                px[j] = (rgb[2].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-                px[j + 1] = (rgb[1].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-                px[j + 2] = (rgb[0].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-                px[j + 3] = (a.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-            }
+fn bake_gradient(g: &data::Grad) -> Rgba {
+    let mut rgb = vec![[0f32; 3]; W * H];
+    for y in 0..H {
+        let t = lin_t(y, H);
+        let c = grad_color(g, t);
+        let row = &mut rgb[y * W..y * W + W];
+        for p in row.iter_mut() {
+            *p = c;
         }
-        Rgba { w, h, px }
+    }
+    rgba_from_rgb(&rgb)
+}
+
+fn grad_base(cond: &str, day: bool) -> &'static Rgba {
+    // condicoes internas com sufixo de altitude usam a base sem sufixo
+    let base = cond
+        .strip_suffix("LowAltitude")
+        .or_else(|| cond.strip_suffix("MidAltitude"))
+        .or_else(|| cond.strip_suffix("HighAltitude"))
+        .unwrap_or(cond);
+    let base = if base == "sleet" { "wintryMix" } else { base };
+    let key = match day {
+        true => format!("{base}|True"),
+        false => format!("{base}|False"),
+    };
+    let g = data::gradient(&key).or_else(|| data::gradient("default|None")).unwrap();
+    let ck = format!("grad:{base}:{day}");
+    cached_rgba(&ck, move || bake_gradient(&g))
+}
+
+fn tint_base(cond: &str, day: bool, tint: [f32; 3]) -> &'static Rgba {
+    let key = match day {
+        true => format!("{cond}|True"),
+        false => format!("{cond}|False"),
+    };
+    let g = data::gradient(&key).or_else(|| data::gradient("default|None")).unwrap();
+    let ck = format!("tint:{cond}:{day}:{:.3}:{:.3}:{:.3}", tint[0], tint[1], tint[2]);
+    cached_rgba(&ck, move || {
+        let base = bake_gradient(&g);
+        let mut rgb = vec![[0f32; 3]; W * H];
+        for i in 0..W * H {
+            let j = i * 4;
+            let r = base.px[j + 2] as f32 / 255.0 * tint[0];
+            let gg = base.px[j + 1] as f32 / 255.0 * tint[1];
+            let b = base.px[j] as f32 / 255.0 * tint[2];
+            rgb[i] = [r, gg, b];
+        }
+        rgba_from_rgb(&rgb)
     })
 }
 
-fn thunder_buf() -> &'static Rgba {
-    THUNDER_BUF.get_or_init(|| {
-        // campo da nuvem escura em quadro inteiro (640x1136) em GEN
-        let w = ((DW * GEN).round() as usize).max(8);
-        let h = ((DH * GEN).round() as usize).max(8);
-        let mut rng: u64 = 0x7777_3333_1111_5555;
-        let field = fbm(&mut rng, w, h, 6, 6, 0.10, 0.45, 1.0);
-        let e1 = value_noise(&mut rng, w, 4, 7, Some(1));
-        let e2 = value_noise(&mut rng, w, 4, 23, Some(1));
-        let mut alpha = vec![0f32; w * h];
-        for x in 0..w {
-            let edge_y = 0.40 + e1[x] * 0.16 + e2[x] * 0.07;
-            for y in 0..h {
-                let vv = y as f32 / (h - 1).max(1) as f32;
-                let i = y * w + x;
-                let a = smoothstep(0.06, -0.05, vv - edge_y + (field[i] - 0.5) * 0.16);
-                alpha[i] = (a * (0.82 + 0.35 * field[i])).clamp(0.0, 1.0);
+fn clear_day_base() -> &'static Rgba {
+    cached_rgba("clear_day_base", || {
+        let g = data::Grad {
+            top: [0.0, 71.0 / 255.0, 140.0 / 255.0],
+            middle: [46.0 / 255.0, 117.0 / 255.0, 184.0 / 255.0],
+            bottom: [108.0 / 255.0, 166.0 / 255.0, 223.0 / 255.0],
+            middle_pos: 0.5237,
+            bottom_pos: 1.0,
+        };
+        let mut rng: u64 = 0xc1ea_4da7_0001_0001;
+        let lf = fbm(&mut rng, W, H, 3, 3, 0.05, 0.0, 1.6);
+        let mut rgb = vec![[0f32; 3]; W * H];
+        for y in 0..H {
+            let vv = lin_t(y, H);
+            let c = grad_color(&g, vv);
+            let hz = smoothstep(0.45, 1.0, vv) * 0.10;
+            for x in 0..W {
+                let i = y * W + x;
+                let k = 1.0 + (lf[i] - 0.5) * 0.035;
+                rgb[i] = [
+                    ((c[0] * k) * (1.0 - hz) + 0.55 * hz).clamp(0.0, 1.0),
+                    ((c[1] * k) * (1.0 - hz) + 0.70 * hz).clamp(0.0, 1.0),
+                    ((c[2] * k) * (1.0 - hz) + 0.88 * hz).clamp(0.0, 1.0),
+                ];
             }
         }
-        gblur(&mut alpha, w, h, 2.2 / 0.75 * GEN);
-        let mut hf = field.clone();
-        gblur(&mut hf, w, h, 2.0 / 0.75 * GEN);
-        let (gx, gy) = grad_of(&hf, w, h);
-        let base = [0.051f32, 0.051, 0.063];
-        let lit = [base[0] * 2.6 + 0.02, base[1] * 2.6 + 0.025, base[2] * 2.6 + 0.04];
-        let mut px = vec![0u8; w * h * 4];
-        for y in 0..h {
-            let vv = y as f32 / (h - 1).max(1) as f32;
-            for x in 0..w {
-                let i = y * w + x;
-                let a = alpha[i];
-                if a <= 0.002 {
-                    continue;
-                }
-                let diffuse = (0.5 - gy[i] * 5.0 * GRADK).clamp(0.0, 1.0);
-                // nota: gx nao e usado no calculo original (so gy)
-                let _ = gx[i];
-                let m = diffuse * 0.55 * (1.0 - vv);
-                let r = (base[0] + (lit[0] - base[0]) * m).clamp(0.0, 1.0);
-                let g = (base[1] + (lit[1] - base[1]) * m).clamp(0.0, 1.0);
-                let b = (base[2] + (lit[2] - base[2]) * m).clamp(0.0, 1.0);
-                let j = i * 4;
-                px[j] = (b * a * 255.0 + 0.5) as u8;
-                px[j + 1] = (g * a * 255.0 + 0.5) as u8;
-                px[j + 2] = (r * a * 255.0 + 0.5) as u8;
-                px[j + 3] = (a * 255.0 + 0.5) as u8;
+        rgba_from_rgb(&rgb)
+    })
+}
+
+fn thunder_base(kind: &str, day: bool) -> &'static Rgba {
+    let ck = format!("thunder_base:{kind}:{day}");
+    cached_rgba(&ck, || {
+        let strong = kind == "strongStorms";
+        let under: [f32; 3] = if strong {
+            if day { [0.248, 0.349, 0.400] } else { [0.079, 0.095, 0.141] }
+        } else if day {
+            [0.333, 0.405, 0.458]
+        } else {
+            [0.097, 0.117, 0.173]
+        };
+        let mut img = vec![under; W * H];
+        let band_h = 664.0f32 / DH;
+        for y in 0..H {
+            let vv = lin_t(y, H);
+            let band = (((vv - (1.0 - band_h)) / band_h).clamp(0.0, 1.0)).powf(1.2) * 0.39;
+            for x in 0..W {
+                let c = &mut img[y * W + x];
+                c[0] = c[0] * (1.0 - band) + 0.05 * band;
+                c[1] = c[1] * (1.0 - band) + 0.06 * band;
+                c[2] = c[2] * (1.0 - band) + 0.08 * band;
             }
         }
-        Rgba { w, h, px }
+        let mut rng: u64 = if day { 0x7a11_0001_0000_0001 } else { 0x7a11_0002_0000_0001 };
+        let field = fbm(&mut rng, W, H, 6, 7, 0.10, 0.40, 1.0);
+        let e1 = value_noise(&mut rng, W, 4, 7, Some(1));
+        let e2 = value_noise(&mut rng, W, 4, 23, Some(1));
+        let mut a = vec![0f32; W * H];
+        for x in 0..W {
+            let edge_y = 480.0 / DH + e1[x] * 0.08 + e2[x] * 0.04;
+            for y in 0..H {
+                let vv = lin_t(y, H);
+                let i = y * W + x;
+                let v = smoothstep(0.10, -0.10, vv - edge_y + (field[i] - 0.5) * 0.16);
+                a[i] = (v * (0.90 + 0.18 * field[i])).clamp(0.0, 1.0);
+            }
+        }
+        blur(&mut a, W, H, 7.0);
+        let mut fb = field.clone();
+        blur(&mut fb, W, H, 2.0);
+        let (mut gx, mut gy) = (vec![0f32; W * H], vec![0f32; W * H]);
+        grad_of(&fb, W, H, &mut gx, &mut gy);
+        let main_tone = if day { [0.051, 0.051, 0.063] } else { [0.030, 0.034, 0.045] };
+        for y in 0..H {
+            let vv = lin_t(y, H);
+            for x in 0..W {
+                let i = y * W + x;
+                let diffuse = (0.5 - gy[i] * 5.0).clamp(0.0, 1.0);
+                let m = 0.75 + 0.9 * diffuse * (1.0 - vv);
+                let tm = [
+                    (main_tone[0] * m + 0.03 * diffuse).clamp(0.0, 1.0),
+                    (main_tone[1] * m + 0.035 * diffuse).clamp(0.0, 1.0),
+                    (main_tone[2] * m + 0.045 * diffuse).clamp(0.0, 1.0),
+                ];
+                let aa = a[i];
+                let c = &mut img[i];
+                c[0] = c[0] * (1.0 - aa) + tm[0] * aa;
+                c[1] = c[1] * (1.0 - aa) + tm[1] * aa;
+                c[2] = c[2] * (1.0 - aa) + tm[2] * aa;
+            }
+        }
+        rgba_from_rgb(&img)
+    })
+}
+
+fn rain_tile_rgba() -> &'static Rgba {
+    cached_rgba("rain_tile", || {
+        let mut rng: u64 = 0x7a1e_0001_0000_0001;
+        let n = fbm(&mut rng, W, H, 90, 2, 0.02, 0.2, 6.0);
+        let mut s = vec![0f32; W * H];
+        for i in 0..W * H {
+            s[i] = ((n[i] - 0.60) / 0.40).clamp(0.0, 1.0);
+        }
+        blur(&mut s, W, H, 1.6);
+        let mut px = vec![0u8; W * H * 4];
+        for i in 0..W * H {
+            let a = s[i].clamp(0.0, 1.0);
+            let j = i * 4;
+            let v = (a * 255.0 + 0.5) as u8;
+            px[j] = v;
+            px[j + 1] = v;
+            px[j + 2] = v;
+            px[j + 3] = v;
+        }
+        Rgba { w: W, h: H, px }
     })
 }
 
 // ---------------------------------------------------------------- estado por janela
-
-const KEY_THUNDER: u16 = 200;
 
 #[derive(Default)]
 pub struct SkyPhotos {
@@ -789,6 +1100,7 @@ pub struct SkyPhotos {
     last: Option<(Sky, bool)>,
     prev: Option<(Sky, bool)>,
     t_change: f32,
+    star_state: Option<(usize, u32, i32)>,
 }
 
 #[derive(Clone, Copy)]
@@ -796,6 +1108,8 @@ struct Canvas {
     area: RectF,
     s: f32,
     x0: f32,
+    wext: f32,
+    xoff_ext: f32,
 }
 impl Canvas {
     #[inline]
@@ -806,14 +1120,72 @@ impl Canvas {
     fn y(&self, yd: f32) -> f32 {
         self.area.top + (DH - yd) * self.s
     }
+    #[inline]
+    fn px_ext(&self, xe: f32) -> f32 {
+        self.area.left + xe * self.s
+    }
+    #[inline]
+    fn kx(&self) -> f32 {
+        self.wext / DW
+    }
 }
 
+/// SwiftUI Animation.easeInOut: bezier cubico (0.42, 0, 0.58, 1)
 fn ease_in_out(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
-    if t < 0.5 {
-        4.0 * t * t * t
-    } else {
-        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..40 {
+        let u = (lo + hi) * 0.5;
+        let x = 3.0 * (1.0 - u) * (1.0 - u) * u * 0.42 + 3.0 * (1.0 - u) * u * u * 0.58 + u * u * u;
+        if x < t {
+            lo = u;
+        } else {
+            hi = u;
+        }
+    }
+    let u = (lo + hi) * 0.5;
+    3.0 * (1.0 - u) * u * u + u * u * u
+}
+
+// chaves de bitmap (u16)
+const KEY_BASE: u16 = 100; // 100..155 (28 condicoes x dia/noite)
+const KEY_EXTRA: u16 = 158;
+const KEY_SUN: u16 = 200;
+const KEY_THUNDER: u16 = 201; // 201..204
+const KEY_RAIN_TILE: u16 = 205;
+const KEY_STARS: u16 = 210; // 210..241 (4 condicoes x 8 quadros)
+const KEY_MOON: u16 = 245;
+
+fn cond_key_index(cond: &str) -> u16 {
+    match cond {
+        "clear" => 0,
+        "mostlyClear" => 1,
+        "partlyCloudyLowAltitude" => 2,
+        "cloudyLowAltitude" => 3,
+        "mostlyCloudyLowAltitude" => 4,
+        "foggy" => 5,
+        "drizzle" => 6,
+        "freezingDrizzle" => 7,
+        "freezingRain" => 8,
+        "rain" => 9,
+        "heavyRain" => 10,
+        "wintryMix" => 11,
+        "flurries" => 12,
+        "snow" => 13,
+        "thunderstorms" => 14,
+        "strongStorms" => 15,
+        "unknown" => 16,
+        "sunShowers" => 17,
+        "sunFlurries" => 18,
+        "scatteredThunderstorms" => 19,
+        "hurricane" => 20,
+        "tropicalStorm" => 21,
+        "blizzard" => 22,
+        "blowingSnow" => 23,
+        "haze" => 24,
+        "smoky" => 25,
+        "blowingDust" => 26,
+        _ => 27,
     }
 }
 
@@ -843,6 +1215,23 @@ impl SkyPhotos {
         self.bitmaps.get(&key).and_then(|o| o.clone())
     }
 
+    fn blit(&mut self, target: &ID2D1RenderTarget, key: u16, make: impl FnOnce() -> &'static Rgba, dst: RectF, opacity: f32, clip: &RectF) {
+        if dst.right <= clip.left || dst.left >= clip.right || dst.bottom <= clip.top || dst.top >= clip.bottom {
+            return;
+        }
+        if let Some(bmp) = self.bitmap_key(target, key, make) {
+            unsafe {
+                let _ = target.DrawBitmap(&bmp, Some(&dst), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+            }
+        }
+    }
+
+    /// desenha uma imagem de quadro inteiro esticada por toda a largura da area (base de ceu)
+    fn full(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, key: u16, r: &'static Rgba, opacity: f32) {
+        let dst = crate::rf(cv.area.left, cv.y(DH), cv.area.right, cv.y(DH) + DH * cv.s);
+        self.blit(target, key, || r, dst, opacity, &cv.area);
+    }
+
     fn draw_rgba(
         &mut self,
         target: &ID2D1RenderTarget,
@@ -855,26 +1244,19 @@ impl SkyPhotos {
         h_d: f32,
         opacity: f32,
     ) {
-        if let Some(bmp) = self.bitmap_key(target, key, make) {
-            let l = cv.x(cx_d) - w_d * cv.s * 0.5;
-            let t = cv.y(top_y_d);
-            let dst = crate::rf(l, t, l + w_d * cv.s, t + h_d * cv.s);
-            if dst.right <= cv.area.left || dst.left >= cv.area.right || dst.bottom <= cv.area.top || dst.top >= cv.area.bottom {
-                return;
-            }
-            unsafe {
-                let _ = target.DrawBitmap(&bmp, Some(&dst), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
-            }
-        }
+        let l = cv.x(cx_d) - w_d * cv.s * 0.5;
+        let t = cv.y(top_y_d);
+        let dst = crate::rf(l, t, l + w_d * cv.s, t + h_d * cv.s);
+        self.blit(target, key, make, dst, opacity, &cv.area);
     }
 
-    fn spr(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, spr: Spr, cx_d: f32, top_y_d: f32) {
-        let (w_d, h_d) = field_dims(spr.spec().field);
-        self.draw_rgba(target, cv, spr as u16, || rgba_of(spr), cx_d, top_y_d, w_d, h_d, 1.0);
+    fn spr(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, s: Spr, cx_d: f32, top_y_d: f32, opacity: f32) {
+        let (w_d, h_d) = field_dims(spr_spec(s).field);
+        self.draw_rgba(target, cv, s as u16, || sprite(s), cx_d, top_y_d, w_d, h_d, opacity);
     }
 
-    fn spr_sized(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, spr: Spr, cx_d: f32, top_y_d: f32, w_d: f32, h_d: f32, opacity: f32) {
-        self.draw_rgba(target, cv, spr as u16, || rgba_of(spr), cx_d, top_y_d, w_d, h_d, opacity);
+    fn spr_sized(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, s: Spr, cx_d: f32, top_y_d: f32, w_d: f32, h_d: f32, opacity: f32) {
+        self.draw_rgba(target, cv, s as u16, || sprite(s), cx_d, top_y_d, w_d, h_d, opacity);
     }
 
     pub fn draw(&mut self, target: &ID2D1RenderTarget, area: RectF, sky: Sky, day: bool, seconds: f32, _wind: f32) {
@@ -912,7 +1294,9 @@ impl SkyPhotos {
         let h = area.bottom - area.top;
         let s = if h < 240.0 || w < 420.0 { (w / DW).max(0.02) } else { 1.0 };
         let x0 = if w <= DW * s { area.left } else { area.left + (w - DW * s) * 0.5 };
-        let cv = Canvas { area, s, x0 };
+        let wext = (w / s).max(DW);
+        let xoff_ext = if wext > DW { (wext - DW) * 0.5 } else { 0.0 };
+        let cv = Canvas { area, s, x0, wext, xoff_ext };
         unsafe {
             let _ = target.PushAxisAlignedClip(&area, D2D1_ANTIALIAS_MODE_ALIASED);
         }
@@ -944,189 +1328,352 @@ impl SkyPhotos {
         }
     }
 
+    /// desenha uma condicao interna pelo nome (usado por testes/visualizacao)
+    pub fn draw_named(&mut self, target: &ID2D1RenderTarget, area: RectF, cond: &str, day: bool, seconds: f32) {
+        let w = area.right - area.left;
+        let h = area.bottom - area.top;
+        let s = if h < 240.0 || w < 420.0 { (w / DW).max(0.02) } else { 1.0 };
+        let x0 = if w <= DW * s { area.left } else { area.left + (w - DW * s) * 0.5 };
+        let wext = (w / s).max(DW);
+        let xoff_ext = if wext > DW { (wext - DW) * 0.5 } else { 0.0 };
+        let cv = Canvas { area, s, x0, wext, xoff_ext };
+        unsafe {
+            let _ = target.PushAxisAlignedClip(&area, D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+        self.scene_cond(target, &cv, cond, day, seconds);
+        unsafe {
+            let _ = target.PopAxisAlignedClip();
+        }
+    }
+
+    fn base_key(cond: &str, day: bool) -> u16 {
+        KEY_BASE + cond_key_index(cond) * 2 + if day { 1 } else { 0 }
+    }
+
     fn scene(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, sky: Sky, day: bool, secs: f32) {
-        if matches!(sky, Sky::Storm | Sky::Hail) {
-            self.thunderstorm(target, cv, secs);
-            if sky == Sky::Hail {
-                snow(target, cv, secs, 0.22);
-            }
-            return;
-        }
-        let g = sky.grad(day);
-        draw_gradient(target, cv, &g);
-        match sky {
-            Sky::Clear => {
+        self.scene_cond(target, cv, cond_of(sky), day, secs);
+    }
+
+    fn scene_cond(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, cond: &str, day: bool, secs: f32) {
+        let ptone = if day { 1.0f32 } else { 0.62f32 };
+        match cond {
+            "clear" => {
                 if day {
-                    sun(target, cv);
-                    self.spr(target, cv, Spr::CirrusThinDay, 380.0, 1080.0);
+                    let base = clear_day_base();
+                    self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                    self.sun(target, cv, 110.0, 1078.0, 32.8, 1.0, 1.0);
+                    self.spr(target, cv, Spr::CirrusClearA, 380.0, 1080.0, 0.07);
+                    for (top, op) in [(560.0f32, 0.03f32), (430.0, 0.04), (300.0, 0.05), (185.0, 0.06)] {
+                        self.spr(target, cv, Spr::CirrusClearB, 320.0, top, op);
+                    }
                 } else {
-                    stars(target, cv, secs, &STARS_CLEAR, 8.0);
-                    meteor(target, cv, secs);
-                    moon(target, cv);
+                    let base = grad_base("clear", false);
+                    self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                    self.stars_vfx(target, cv, 0, secs, true);
+                    self.meteor(target, cv, secs);
+                    self.moon(target, cv, 535.0, 1015.0, 215.0, 0.92, true);
                 }
             }
-            Sky::Clouds(1) => {
+            "mostlyClear" => {
+                let base = grad_base("mostlyClear", day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
                 if day {
-                    sun(target, cv);
-                    self.spr(target, cv, Spr::CirrusThinDay, 380.0, 1080.0);
+                    self.sun(target, cv, 110.0, 1078.0, 32.8, 1.0, 1.0);
+                    self.cirrus_layers(target, cv, 3, 0.8);
                 } else {
-                    stars(target, cv, secs, &STARS_PARTLY, 1.5);
-                    moon(target, cv);
-                    self.spr(target, cv, Spr::CirrusThinNight, 380.0, 1080.0);
+                    self.stars_vfx(target, cv, 1, secs, true);
+                    self.moon(target, cv, 535.0, 1015.0, 215.0, 0.68, true);
+                    self.cirrus_layers(target, cv, 3, 0.25);
                 }
             }
-            Sky::Clouds(2) => {
+            "partlyCloudyLowAltitude" | "partlyCloudyMidAltitude" | "partlyCloudyHighAltitude" => {
+                let high = cond.ends_with("HighAltitude");
                 if day {
-                    sun(target, cv);
-                    self.spr(target, cv, Spr::CirrusStreakDay, 250.0, 1210.0);
-                    self.spr(target, cv, Spr::CirrusStreakDay, 480.0, 1160.0);
-                    self.cumulus_stack(target, cv, StackSet::day(), [1100.0, 1200.0, 1280.0]);
+                    let base = grad_base("partlyCloudy", true);
+                    self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                    self.sun(target, cv, 110.0, 1078.0, 32.8, 1.0, 1.0);
+                    if high {
+                        self.cirrus_layers(target, cv, 4, 0.8);
+                    } else {
+                        self.cirrus_layers(target, cv, 2, 0.8);
+                        self.cumulus_stack(target, cv, [1100.0, 1200.0, 1280.0], StackKind::Blue, 0.0);
+                        fill_rect(target, cv.area, col(0.0, 0.4975, 1.0, 0.05));
+                    }
+                } else if cond == "partlyCloudyLowAltitude" {
+                    // cena calibrada partly_night (Ventura): base matizada, estrelas, cirros e cumulos noturnos
+                    let base = tint_base("partlyCloudy", false, [0.92, 0.97, 1.08]);
+                    self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                    self.stars_vfx(target, cv, 2, secs, false);
+                    self.cirrus_layers(target, cv, 2, 0.25);
+                    self.cumulus_stack(target, cv, [1100.0, 1200.0, 1280.0], StackKind::PartlyNight, 0.0);
                 } else {
-                    stars(target, cv, secs, &STARS_PARTLY, 1.5);
-                    self.spr(target, cv, Spr::CirrusStreakNight, 250.0, 1210.0);
-                    self.spr(target, cv, Spr::CirrusStreakNight, 480.0, 1160.0);
-                    self.cumulus_stack(target, cv, StackSet::night(), [1100.0, 1200.0, 1280.0]);
+                    let base = grad_base("partlyCloudy", false);
+                    self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                    if !high {
+                        self.stars_vfx(target, cv, 2, secs, true);
+                        self.moon(target, cv, 535.0, 1015.0, 215.0, 0.68, true);
+                    }
+                    if high {
+                        self.cirrus_layers(target, cv, 4, 0.25);
+                    } else {
+                        self.cirrus_layers(target, cv, 2, 0.25);
+                        self.cumulus_stack(target, cv, [1100.0, 1200.0, 1280.0], StackKind::PartlyNight, 0.0);
+                    }
                 }
             }
-            Sky::Clouds(_) => {
+            "mostlyCloudyLowAltitude" | "mostlyCloudyMidAltitude" | "mostlyCloudyHighAltitude" => {
+                let high = cond.ends_with("HighAltitude");
+                let base = grad_base("mostlyCloudy", day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
                 if day {
-                    self.spr(target, cv, Spr::StratusDay, 320.0, 1250.0);
-                    self.spr(target, cv, Spr::BlanketDay, 320.0, 1140.0);
-                    self.cumulus_stack(target, cv, StackSet::day(), [1200.0, 1200.0, 1400.0]);
-                    self.spr(target, cv, Spr::LowPatchDay, 300.0, 760.0);
+                    self.sun(target, cv, 110.0, 1078.0, 32.8, 1.0, 1.0);
+                    self.cirrus_layers(target, cv, 3, 0.8);
+                    if high {
+                        self.cirrus_layers(target, cv, 2, 0.8);
+                        self.spr(target, cv, Spr::CloudyBg45, 838.0, 1140.0, 1.0);
+                    } else {
+                        self.spr(target, cv, Spr::CloudyBg88, 838.0, 1140.0, 1.0);
+                        self.cumulus_stack(target, cv, [1200.0, 1200.0, 1400.0], StackKind::Blue9608, 0.0);
+                        fill_rect(target, cv.area, col(0.5, 0.8333, 1.0, 0.10));
+                    }
                 } else {
-                    self.spr(target, cv, Spr::StratusNight, 320.0, 1250.0);
-                    self.spr(target, cv, Spr::BlanketNight, 320.0, 1140.0);
-                    self.cumulus_stack(target, cv, StackSet::night(), [1200.0, 1200.0, 1400.0]);
-                    self.spr(target, cv, Spr::LowPatchNight, 300.0, 760.0);
+                    self.stars_vfx(target, cv, 3, secs, false);
+                    self.cirrus_layers(target, cv, 3, 0.25);
+                    if high {
+                        self.cirrus_layers(target, cv, 2, 0.25);
+                        self.spr(target, cv, Spr::CloudyBg30, 838.0, 1140.0, 1.0);
+                    } else {
+                        self.spr(target, cv, Spr::CloudyBg55, 838.0, 1140.0, 1.0);
+                        self.cumulus_stack(target, cv, [1200.0, 1200.0, 1400.0], StackKind::NightSS, 0.0);
+                    }
                 }
             }
-            Sky::Fog => fog(self, target, cv, day, secs),
-            Sky::Drizzle => {
-                self.rain_deck(target, cv, day, 0.62);
-                rain(target, cv, secs, 0.40);
+            "cloudyLowAltitude" | "cloudyMidAltitude" | "cloudyHighAltitude" => {
+                let high = cond.ends_with("HighAltitude");
+                let base = grad_base("cloudy", day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                if day {
+                    if high {
+                        self.cirrus_layers(target, cv, 6, 0.8);
+                        self.spr(target, cv, Spr::CloudyBg55, 838.0, 1140.0, 1.0);
+                    } else {
+                        self.spr(target, cv, Spr::CloudyBg88, 838.0, 1140.0, 1.0);
+                        self.cumulus_stack(target, cv, [1200.0, 1200.0, 1400.0], StackKind::CloudyDay, 0.0);
+                    }
+                } else if high {
+                    self.cirrus_layers(target, cv, 6, 0.25);
+                    self.spr(target, cv, Spr::CloudyBg30, 838.0, 1140.0, 1.0);
+                } else {
+                    self.spr(target, cv, Spr::CloudyBg55, 838.0, 1140.0, 1.0);
+                    self.cumulus_stack(target, cv, [1200.0, 1200.0, 1400.0], StackKind::Night22, 0.0);
+                }
             }
-            Sky::Rain(1) => {
-                self.rain_deck(target, cv, day, 0.72);
-                rain(target, cv, secs, 0.62);
+            "foggy" | "blowingDust" | "smoky" | "haze" => {
+                let base = grad_base(cond, day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                self.patch_scene(target, cv, cond, day);
             }
-            Sky::Rain(2) => {
-                self.rain_deck(target, cv, day, 1.0);
-                rain(target, cv, secs, 1.0);
+            "drizzle" | "freezingDrizzle" => {
+                let base = grad_base(cond, day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                let sp = if day { Spr::DrizzleDay } else { Spr::DrizzleNight };
+                self.spr(target, cv, sp, 320.0, 1160.0, 1.0);
+                self.rain(target, cv, secs, RAIN_DRIZZLE, 0.0, ptone);
             }
-            Sky::Rain(_) => {
-                self.rain_deck(target, cv, day, 1.0);
-                rain(target, cv, secs, 1.35);
+            "rain" | "freezingRain" => {
+                let base = grad_base("rain", day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                self.rain_tile(target, cv, 0.04);
+                self.rain(target, cv, secs, RAIN_RAIN, 0.0, ptone);
             }
-            Sky::FreezingDrizzle => {
-                self.rain_deck(target, cv, day, 0.6);
-                rain(target, cv, secs, 0.32);
-                snow(target, cv, secs, 0.18);
+            "heavyRain" => {
+                let base = grad_base("heavyRain", day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                self.rain_tile(target, cv, 0.12);
+                self.rain(target, cv, secs, RAIN_HEAVY, 0.0, ptone);
             }
-            Sky::FreezingRain => {
-                self.rain_deck(target, cv, day, 0.85);
-                rain(target, cv, secs, 0.72);
-                snow(target, cv, secs, 0.22);
+            "wintryMix" => {
+                let base = grad_base("wintryMix", day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                self.rain(target, cv, secs, RAIN_WINTRY, 0.0, 1.0);
+                self.snow(target, cv, secs, SNOW_WINTRY, 1.0);
             }
-            Sky::Sleet => {
-                self.rain_deck(target, cv, day, 0.8);
-                rain(target, cv, secs, 0.5);
-                snow(target, cv, secs, 0.4);
+            "flurries" => {
+                let base = grad_base("flurries", day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                self.background_glow(target, cv, 0.16);
+                self.snow(target, cv, secs, SNOW_FLURRIES, ptone);
             }
-            Sky::Snow(1) => {
-                self.spr(target, cv, if day { Spr::SnowDeckDay } else { Spr::SnowDeckNight }, 320.0, 1240.0);
-                snow(target, cv, secs, 0.55);
+            "snow" => {
+                let base = grad_base("snow", day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                self.snow(target, cv, secs, SNOW_SNOW, ptone);
             }
-            Sky::Snow(_) => {
-                self.spr(target, cv, if day { Spr::SnowDeckDay } else { Spr::SnowDeckNight }, 320.0, 1240.0);
-                snow(target, cv, secs, 1.0);
+            "heavySnow" => {
+                let base = grad_base("heavySnow", day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                self.background_glow(target, cv, if day { 0.20 } else { 0.26 });
+                self.snow(target, cv, secs, SNOW_HEAVY, ptone);
             }
-            Sky::Storm | Sky::Hail | Sky::Unknown => {}
+            "sunShowers" => {
+                if day {
+                    self.sun(target, cv, 110.0, 1078.0, 32.8, 1.0, 1.0);
+                    self.cirrus_layers(target, cv, 3, 0.8);
+                    self.rain(target, cv, secs, RAIN_SCATTERED, 0.0, 1.0);
+                } else {
+                    self.rain(target, cv, secs, RAIN_SHOWERS, 0.0, ptone);
+                }
+            }
+            "sunFlurries" => {
+                if day {
+                    self.sun(target, cv, 110.0, 1078.0, 32.8, 1.0, 1.0);
+                    self.cirrus_layers(target, cv, 3, 0.8);
+                } else {
+                    self.background_glow(target, cv, 0.16);
+                }
+                self.snow(target, cv, secs, SNOW_SUNFLURRIES, ptone);
+            }
+            "scatteredThunderstorms" => {
+                if day {
+                    self.sun(target, cv, 110.0, 1078.0, 32.8, 1.0, 1.0);
+                    self.cumulus_stack(target, cv, [1150.0, 1220.0, 1300.0], StackKind::Storm, 0.0);
+                    for i in 0..2u32 {
+                        let fx = 80.0 + h2(i, 881) * 480.0;
+                        let pulse = 0.4 + 0.6 * (0.5 + 0.5 * (secs * (1.9 + i as f32 * 0.7) + i as f32 * 2.1).sin());
+                        self.spr(target, cv, Spr::Flicker, fx, 1180.0, 0.10 * pulse);
+                    }
+                    self.rain_tile(target, cv, 0.05);
+                    self.cluster_rain(target, cv, secs, 45.0, 10.0, 0.0, 0.3, 0.3234);
+                } else {
+                    self.thunderstorm(target, cv, cond, day, secs);
+                }
+            }
+            "hurricane" => {
+                let base = grad_base("hurricane", day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                self.spr(target, cv, Spr::HurricaneBand, 320.0, 1160.0, 1.0);
+                for i in 0..5u32 {
+                    let cx = h2(i, 911) * 640.0;
+                    let top = 800.0 + h2(i, 912) * 450.0;
+                    self.spr_sized(target, cv, Spr::PatchBlack, cx, top, 640.0, 640.0, 0.25);
+                }
+            }
+            "tropicalStorm" => {
+                let base = grad_base("tropicalStorm", day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                self.spr(target, cv, Spr::TropicalBand, 320.0, 1180.0, 1.0);
+                self.rain_tile(target, cv, 0.12);
+                self.cluster_rain(target, cv, secs, 200.0, 40.0, -0.55, 0.3, 0.3234);
+            }
+            "thunderstorms" | "isolatedThunderstorms" | "strongStorms" => {
+                self.thunderstorm(target, cv, cond, day, secs);
+            }
+            _ => {
+                let base = grad_base("default", false);
+                self.full(target, cv, Self::base_key("unknown", day), base, 1.0);
+            }
         }
     }
 
-    fn rain_deck(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, day: bool, intensity: f32) {
-        // cloud deck (opacidade ja embutida no sprite; a intensidade ajusta o desenho)
-        let deck = if day { Spr::RainDeckDay } else { Spr::RainDeckNight };
-        self.spr_sized(target, cv, deck, 320.0, 1240.0, 1600.0, 760.0, (0.55 + 0.45 * intensity).min(1.0));
-        let st = if day { StackSet::rain_day() } else { StackSet::rain_night() };
-        self.cumulus_stack(target, cv, st, [1220.0, 1260.0, 1380.0]);
+    fn cirrus_layers(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, n: usize, op: f32) {
+        let sp = if op > 0.5 { Spr::CirrusDay } else { Spr::CirrusNight };
+        for i in 0..n {
+            let x = 320.0 + (i as f32 - (n as f32 - 1.0) / 2.0) * 150.0;
+            let top = 1180.0 - i as f32 * 70.0;
+            self.spr(target, cv, sp, x, top, op);
+        }
     }
 
-    fn cumulus_stack(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, st: StackSet, tops: [f32; 3]) {
-        // camada distante primeiro (mais clara e plana)
-        self.spr(target, cv, st.far, 300.0, tops[2] + 60.0);
-        let specs: [(Spr, f32, f32, f32, f32); 3] =
-            [(st.one, 768.0, 384.0, 210.0, tops[0]), (st.two, 768.0, 384.0, 470.0, tops[1]), (st.three, 1024.0, 512.0, 320.0, tops[2])];
-        let mults = [0.86f32, 0.72, 0.94];
-        for (li, (sp, w_d, h_d, cx, top)) in specs.into_iter().enumerate() {
-            self.spr(target, cv, sp, cx, top);
-            let fs = [1.0f32, 0.75, 1.5][li];
-            for (j, dxf) in [-0.28f32, 0.05, 0.32].iter().enumerate() {
-                let sc = fs * mults[(li + j) % 3];
+    fn cumulus_stack(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, tops: [f32; 3], kind: StackKind, xoff: f32) {
+        let (layers, fringe, nlayers): ([Spr; 3], Spr, usize) = match kind {
+            StackKind::Blue => ([Spr::OneBlue, Spr::TwoBlue, Spr::ThreeBlue], Spr::FringeBlue, 3),
+            StackKind::Blue9608 => ([Spr::OneBlue9608, Spr::TwoBlue9608, Spr::ThreeBlue9608], Spr::FringeBlue, 3),
+            StackKind::PartlyNight => ([Spr::OnePartlyNight, Spr::TwoPartlyNight, Spr::ThreePartlyNight], Spr::FringeNeutralFull, 3),
+            StackKind::NightSS => ([Spr::OneNightSS, Spr::TwoNightSS, Spr::ThreeNightSS], Spr::FringeNeutralDim, 3),
+            StackKind::Night22 => ([Spr::OneNight22, Spr::TwoNight22, Spr::ThreeNight22], Spr::FringeNeutralDim, 3),
+            StackKind::CloudyDay => ([Spr::OneCloudyDay, Spr::TwoCloudyDay, Spr::ThreeCloudyDay], Spr::FringeNeutralFull, 3),
+            StackKind::Storm => ([Spr::OneStorm, Spr::TwoStorm, Spr::OneStorm], Spr::FringeStorm, 2),
+        };
+        let specs: [(f32, f32, f32, u32); 3] = [(90.0, 768.0, 384.0, 21), (384.0, 768.0, 384.0, 15), (197.0, 1024.0, 512.0, 21)];
+        for li in 0..nlayers {
+            let (cx, w_d, h_d, n_fringe) = specs[li];
+            let top = tops[li];
+            self.spr(target, cv, layers[li], cx + xoff, top, 1.0);
+            for j in 0..n_fringe {
+                let id = (li as u32) * 100 + j as u32 + fringe_salt(kind);
+                let fx = cx + xoff + (h2(id, 701) * 2.0 - 1.0) * w_d * 0.42;
+                let fy = top - h_d * (0.30 + 0.42 * h2(id, 702));
+                let sc = 0.75 + 0.5 * h2(id, 703);
                 let fw = 256.0 * sc;
-                self.spr_sized(target, cv, st.fringe, cx + w_d * dxf, top - h_d * 0.55, fw, fw, 1.0);
+                self.spr_sized(target, cv, fringe, fx, fy, fw, fw, 0.55);
             }
         }
     }
 
-    fn thunderstorm(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, secs: f32) {
-        fill_rect(target, cv.area, col(0.3332, 0.4052, 0.4575, 1.0));
+    fn patch_scene(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, cond: &str, day: bool) {
+        let (sp, color): (Spr, [f32; 3]) = match (cond, day) {
+            ("foggy", true) => (Spr::PatchFogDay, [1.0, 1.0, 1.0]),
+            ("foggy", false) => (Spr::PatchFogNight, [0.5177, 0.5793, 0.620]),
+            ("blowingDust", true) => (Spr::PatchDustDay, [0.6, 0.519, 0.42]),
+            ("blowingDust", false) => (Spr::PatchDustNight, [0.5, 0.4523, 0.435]),
+            ("smoky", true) => (Spr::PatchSmokeDay, [0.7941, 0.7826, 0.7615]),
+            ("smoky", false) => (Spr::PatchSmokeNight, [0.4998, 0.4648, 0.4587]),
+            ("haze", true) => (Spr::PatchHazeDay, [0.8941, 0.9243, 0.9249]),
+            _ => (Spr::PatchHazeNight, [0.4525, 0.4529, 0.4416]),
+        };
+        let salt = match cond {
+            "foggy" => 801u32,
+            "blowingDust" => 802,
+            "smoky" => 803,
+            _ => 804,
+        } + if day { 0 } else { 50 };
+        for i in 0..8u32 {
+            let sc = 1.5 + (h2(i, salt) * 2.0 - 1.0) * 0.75;
+            let cx = -160.0 + h2(i, salt + 1) * 960.0;
+            let top = 200.0 + h2(i, salt + 2) * 850.0;
+            let d = 512.0 * sc;
+            self.spr_sized(target, cv, sp, cx, top, d, d, 0.3);
+        }
+        if day && (cond == "foggy" || cond == "haze") {
+            fill_rect(target, cv.area, col(0.0, 0.0, 0.0, 0.1));
+        }
+        // veu horizontal mais denso perto do chao (base da tela)
         unsafe {
-            let t1 = col(0.357, 0.376, 0.392, 0.0);
-            let t2 = col(0.357, 0.376, 0.392, 0.142);
-            let t3 = col(0.357, 0.376, 0.392, 0.376);
-            let t4 = col(0.357, 0.376, 0.392, 0.62);
-            let stops = [(0.0, t1), (0.35, t2), (0.7, t3), (1.0, t4)];
-            if let Some(br) = lin_brush(target, &stops, pt(cv.area.left, cv.y(664.0)), pt(cv.area.left, cv.y(0.0))) {
-                target.FillRectangle(&cv.area, &br);
+            let a_at = |vv: f32| smoothstep(0.35, 1.0, vv) * 0.16;
+            let vs = [0.0f32, 0.35, 0.5, 0.65, 0.8, 0.9, 1.0];
+            let stops: Vec<(f32, Cor)> = vs.iter().map(|&v| (v, col(color[0], color[1], color[2], a_at(v)))).collect();
+            if let Some(br) = lin_brush(target, &stops, pt(cv.area.left, cv.y(DH)), pt(cv.area.left, cv.y(0.0))) {
+                let _ = target.FillRectangle(&cv.area, &br);
             }
         }
-        // nuvem escura de quadro inteiro
-        self.draw_rgba(target, cv, KEY_THUNDER, thunder_buf, 320.0, DH, DW, DH, 1.0);
-        // ciclo de raio: 6 s, com pulsos de intensidade
-        let phase = (secs + 0.10).rem_euclid(6.0);
-        let gauss = |x: f32, c: f32, s: f32| -> f32 { (-((x - c) / s).powi(2)).exp() };
-        let inten = (gauss(phase, 0.10, 0.045) + 0.7 * gauss(phase, 0.28, 0.05) + 0.35 * gauss(phase, 0.42, 0.04)).clamp(0.0, 1.2);
-        for i in 0..6 {
-            let op = (1.0 + 0.8 * inten * if i % 2 == 0 { 1.0 } else { 0.35 }).min(1.8);
-            self.spr_sized(target, cv, Spr::ThunderFlicker, 90.0 + i as f32 * 95.0, 1140.0, 480.0, 480.0, op);
-        }
-        if inten > 0.02 {
-            let cyc = ((secs + 0.10) / 6.0).floor() as u32;
-            lightning(target, cv, cyc, inten);
-        }
-        // clarao na tela (mais forte no topo) + flash permanente de 0.045
-        unsafe {
-            let a0 = 0.045 + 0.09 * inten;
-            let stops = [(0.0, col(0.90, 0.94, 1.0, a0)), (0.35, col(0.90, 0.94, 1.0, 0.02 + 0.02 * inten)), (1.0, col(0.90, 0.94, 1.0, 0.0))];
-            if let Some(br) = lin_brush(target, &stops, pt(cv.area.left, cv.area.top), pt(cv.area.left, cv.area.bottom)) {
-                target.FillRectangle(&cv.area, &br);
-            }
-        }
-        rain(target, cv, secs, 0.55);
+    }
+
+    fn rain_tile(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, opacity: f32) {
+        let r = rain_tile_rgba();
+        let dst = crate::rf(cv.area.left, cv.y(DH), cv.area.right, cv.y(DH) + DH * cv.s);
+        self.blit(target, KEY_RAIN_TILE, || r, dst, opacity, &cv.area);
     }
 }
 
-struct StackSet {
-    far: Spr,
-    one: Spr,
-    two: Spr,
-    three: Spr,
-    fringe: Spr,
+#[derive(Clone, Copy)]
+enum StackKind {
+    Blue,
+    Blue9608,
+    PartlyNight,
+    NightSS,
+    Night22,
+    CloudyDay,
+    Storm,
 }
-impl StackSet {
-    fn day() -> Self {
-        Self { far: Spr::FarDay, one: Spr::OneDay, two: Spr::TwoDay, three: Spr::ThreeDay, fringe: Spr::FringeDay }
-    }
-    fn night() -> Self {
-        Self { far: Spr::FarNight, one: Spr::OneNight, two: Spr::TwoNight, three: Spr::ThreeNight, fringe: Spr::FringeNight }
-    }
-    fn rain_day() -> Self {
-        Self { far: Spr::RainFarDay, one: Spr::RainOneDay, two: Spr::RainTwoDay, three: Spr::RainThreeDay, fringe: Spr::RainFringeDay }
-    }
-    fn rain_night() -> Self {
-        Self { far: Spr::RainFarNight, one: Spr::RainOneNight, two: Spr::RainTwoNight, three: Spr::RainThreeNight, fringe: Spr::RainFringeNight }
+fn fringe_salt(k: StackKind) -> u32 {
+    match k {
+        StackKind::Storm => 900,
+        StackKind::PartlyNight => 910,
+        StackKind::NightSS => 920,
+        StackKind::Night22 => 930,
+        StackKind::CloudyDay => 940,
+        StackKind::Blue9608 => 950,
+        StackKind::Blue => 960,
     }
 }
 
@@ -1135,7 +1682,6 @@ impl StackSet {
 fn lin_brush(target: &ID2D1RenderTarget, stops: &[(f32, Cor)], a: Ponto, b: Ponto) -> Option<ID2D1LinearGradientBrush> {
     unsafe {
         let st: Vec<D2D1_GRADIENT_STOP> = stops.iter().map(|(p, c)| D2D1_GRADIENT_STOP { position: *p, color: *c }).collect();
-        // interpolacao direta nos valores sRGB (o pacote de porte interpola os numeros linearmente)
         let gs = target.CreateGradientStopCollection(&st, D2D1_GAMMA_1_0, D2D1_EXTEND_MODE_CLAMP).ok()?;
         let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: a, endPoint: b };
         target.CreateLinearGradientBrush(&props, None, &gs).ok()
@@ -1163,461 +1709,903 @@ fn fill_rect(target: &ID2D1RenderTarget, r: RectF, c: Cor) {
     }
 }
 
-fn fill_poly(target: &ID2D1RenderTarget, br: &ID2D1Brush, pts: &[Ponto]) {
-    if pts.len() < 3 {
-        return;
-    }
-    unsafe {
-        let Ok(f) = target.GetFactory() else { return };
-        let Ok(g) = f.CreatePathGeometry() else { return };
-        if let Ok(sk) = g.Open() {
-            sk.BeginFigure(pts[0], D2D1_FIGURE_BEGIN_FILLED);
-            for p in &pts[1..] {
-                sk.AddLine(*p);
-            }
-            sk.EndFigure(D2D1_FIGURE_END_CLOSED);
-            let _ = sk.Close();
-            let _ = target.FillGeometry(&g, br, None);
-        }
-    }
-}
-
-fn draw_gradient(target: &ID2D1RenderTarget, cv: &Canvas, g: &data::Grad) {
-    let top = col(g.top[0], g.top[1], g.top[2], 1.0);
-    let mid = col(g.middle[0], g.middle[1], g.middle[2], 1.0);
-    let bot = col(g.bottom[0], g.bottom[1], g.bottom[2], 1.0);
-    let stops = [(0.0, top), (g.middle_pos.clamp(0.01, 0.99), mid), (1.0, bot)];
-    if let Some(br) = lin_brush(target, &stops, pt(cv.area.left, cv.y(DH)), pt(cv.area.left, cv.y(0.0))) {
-        unsafe {
-            let _ = target.FillRectangle(&cv.area, &br);
-        }
-    } else {
-        fill_rect(target, cv.area, top);
-    }
-}
-
 // ---------------------------------------------------------------- sol, lua, estrelas, meteoro
 
-fn sun(target: &ID2D1RenderTarget, cv: &Canvas) {
-    unsafe {
-        let c = pt(cv.x(0.0), cv.y(DH));
-        // brilho: exp(-r/95)*0.58 + exp(-r/32)*0.88 + ray_glow
-        let rad = 430.0 * cv.s;
-        let a = |r: f32| -> f32 { (((-r / 95.0).exp() * 0.58 + (-r / 32.0).exp() * 0.88) * 0.98).min(1.0) };
-        let pos = |r: f32| r / 430.0;
-        let stops = [
-            (0.0, col(1.0, 0.98, 0.90, a(0.0))),
-            (pos(30.0), col(1.0, 0.98, 0.90, a(30.0))),
-            (pos(60.0), col(1.0, 0.98, 0.90, a(60.0))),
-            (pos(95.0), col(1.0, 0.98, 0.90, a(95.0))),
-            (pos(140.0), col(1.0, 0.98, 0.90, a(140.0))),
-            (pos(200.0), col(1.0, 0.98, 0.90, a(200.0))),
-            (pos(290.0), col(1.0, 0.98, 0.90, a(290.0))),
-            (1.0, col(1.0, 0.98, 0.90, 0.0)),
-        ];
-        if let Some(br) = rad_brush(target, &stops, c, rad) {
-            let _ = target.FillEllipse(&ell(c, rad, rad), &br);
+const SUN_HALF_DESIGN: f32 = 640.0; // meia-largura do sprite de brilho do sol (em unidades de desenho)
+const DISCS: [(f32, f32, f32, f32); 5] = [(218.0, 217.0, 47.0, 0.10), (291.0, 326.0, 72.0, 0.09), (335.0, 384.0, 38.0, 0.06), (409.0, 493.0, 81.0, 0.07), (587.0, 766.0, 60.0, 0.035)];
+
+fn hsv_arc_rgb(hue: f32) -> [f32; 3] {
+    let h6 = (hue * 6.0).rem_euclid(6.0);
+    let f = h6 - h6.floor();
+    let seg = h6.floor() as usize;
+    let p_ = 0.45f32;
+    let q_ = 1.0 - 0.55 * f;
+    let u_ = 0.45 + 0.55 * f;
+    let pick = |arr: [f32; 6]| arr[seg.min(5)];
+    [
+        pick([1.0, q_, p_, p_, u_, 1.0]),
+        pick([u_, 1.0, 1.0, q_, p_, p_]),
+        pick([p_, p_, u_, 1.0, 1.0, q_]),
+    ]
+}
+
+/// gera o sprite local do brilho branco do sol + arco iris (sem o halo quente), centrado em (0,0)
+/// com raio util ate ~600 unidades de desenho; sintetiza as camadas em RGBA premultiplicado.
+fn bake_sun_glow(ray_angle: f32, arc_scale: f32) -> Rgba {
+    let np = (SUN_HALF_DESIGN * 2.0 * S).round() as usize; // 960
+    let half = np as f32 * 0.5;
+    let inv_s = 1.0 / S;
+    // ruido angular dos raios
+    let mut rng: u64 = 0x5a17_9001_0000_0001;
+    let rn = value_noise(&mut rng, 512, 8, 48, Some(1));
+    let ray_noise: Vec<f32> = (0..512)
+        .map(|x| {
+            let mut s = 0.0f32;
+            for k in -12..=12isize {
+                s += rn[((x as isize + k).clamp(0, 511)) as usize];
+            }
+            s / 25.0
+        })
+        .collect();
+    let nxs: Vec<f32> = (0..512).map(|i| i as f32 / 511.0).collect();
+    let peak_ang = (90.0 - ray_angle).to_radians();
+    let r_bw = 78.0f32;
+    let r0 = 340.0 - r_bw * 0.5;
+    let mut px = vec![0u8; np * np * 4];
+    for y in 0..np {
+        let dy_design = (y as f32 + 0.5 - half) * inv_s;
+        for x in 0..np {
+            let dx_design = (x as f32 + 0.5 - half) * inv_s;
+            let r = (dx_design * dx_design + dy_design * dy_design).sqrt();
+            if r > 640.0 {
+                continue;
+            }
+            let ang = dy_design.atan2(dx_design);
+            let rays = interp1((ang + std::f32::consts::PI) / (2.0 * std::f32::consts::PI), &nxs, &ray_noise);
+            let ray_glow = (-r / 340.0).exp() * smoothstep(0.50, 0.95, rays) * 0.05;
+            let halo = (-((r - 215.0) / 55.0).powi(2)).exp() * 0.06;
+            let spike = (-(2.0 * ang).sin().abs() * 14.0).exp() * (-r / 150.0).exp() * 0.16 * smoothstep(18.0, 55.0, r);
+            let fade = 1.0 - smoothstep(600.0, 638.0, r);
+            let glow = ((1.94 * (-r / 65.0).exp() + halo * 0.5 + ray_glow + spike * 0.625) * fade).clamp(0.0, 1.0);
+            // arco
+            let t = (r - r0) / r_bw;
+            let band = (-((t - 0.5) / 0.34).powi(2)).exp();
+            let quad = 0.65 + 0.35 * (ang - peak_ang).cos().clamp(0.0, 1.0).powf(1.5);
+            let hue = 0.78 * (1.0 - t.clamp(0.0, 1.0));
+            let arc_a = (band * quad * 0.10 * arc_scale * fade).clamp(0.0, 1.0);
+            let c_arc = hsv_arc_rgb(hue);
+            let c_glow = [1.0f32, 0.995, 0.98];
+            let (g, a) = (glow, arc_a);
+            // img*(1-g)*c_g + g*c_g  seguido de (1-a) e arco
+            let k = (1.0 - g) * (1.0 - a);
+            let om_r = c_glow[0] * g * (1.0 - a) + c_arc[0] * a;
+            let om_g = c_glow[1] * g * (1.0 - a) + c_arc[1] * a;
+            let om_b = c_glow[2] * g * (1.0 - a) + c_arc[2] * a;
+            let alpha = 1.0 - k;
+            if alpha <= 0.002 {
+                continue;
+            }
+            let j = (y * np + x) * 4;
+            px[j] = (om_b.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            px[j + 1] = (om_g.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            px[j + 2] = (om_r.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            px[j + 3] = (alpha * 255.0 + 0.5) as u8;
         }
-        // raios: cunhas estreitas com brilho que desvanece com a distancia (ruido angular deterministico)
-        {
-            let mut seed: u64 = 0x5a17_9001 | 1;
-            for _k in 0..14 {
-                let u = rng_next(&mut seed);
-                let ang0 = (5.0 + u * 80.0).to_radians();
-                let len = (320.0 + rng_next(&mut seed) * 260.0) * cv.s;
-                let wd = 0.012 + rng_next(&mut seed) * 0.022;
-                let l = len.min(560.0 * cv.s);
-                let p1 = pt(c.x + l * (ang0 - wd).cos(), c.y + l * (ang0 - wd).sin());
-                let p2 = pt(c.x + l * (ang0 + wd).cos(), c.y + l * (ang0 + wd).sin());
-                let stops = [
-                    (0.0, col(1.0, 0.98, 0.92, 0.0)),
-                    (0.12, col(1.0, 0.98, 0.92, 0.045)),
-                    (0.5, col(1.0, 0.98, 0.92, 0.022)),
-                    (1.0, col(1.0, 0.98, 0.92, 0.0)),
-                ];
-                let mid = pt(c.x + l * 0.5 * ang0.cos(), c.y + l * 0.5 * ang0.sin());
-                if let Some(br) = lin_brush(target, &stops, c, mid) {
-                    fill_poly(target, &br, &[c, p1, p2]);
-                }
+    }
+    Rgba { w: np, h: np, px }
+}
+
+impl SkyPhotos {
+    #[allow(clippy::too_many_arguments)]
+    fn sun(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, cx_d: f32, cy_d: f32, ray_angle: f32, iris_scale: f32, arc_scale: f32) {
+        let sx = cv.x(cx_d);
+        let sy = cv.area.top + (DH - cy_d) * cv.s;
+        unsafe {
+            // halo quente: 0.481 exp(-r/423) rumo a (1, 0.890, 0.829)
+            let radii: [f32; 21] = [0.0, 10.0, 20.0, 35.0, 50.0, 70.0, 95.0, 125.0, 160.0, 200.0, 250.0, 310.0, 380.0, 460.0, 550.0, 660.0, 800.0, 980.0, 1200.0, 1500.0, 2000.0];
+            let rmax = 2000.0f32;
+            let stops: Vec<(f32, Cor)> = radii.iter().map(|&r| (r / rmax, col(1.0, 0.890, 0.829, (0.481 * (-r / 423.0).exp()).min(1.0)))).collect();
+            if let Some(br) = rad_brush(target, &stops, pt(sx, sy), rmax * cv.s) {
+                let _ = target.FillEllipse(&ell(pt(sx, sy), rmax * cv.s, rmax * cv.s), &br);
             }
         }
-        // fantasmas de flare: heptagonos sem contorno, bem suaves (dois aneis para simular blur)
-        let sizes = [120.0f32, 72.0, 150.0, 58.0, 92.0];
-        for alpha_layer in [(1.28f32, 0.012f32), (1.0f32, 0.022f32)] {
-            let fill = solid(target, col(1.0, 1.0, 1.0, alpha_layer.1));
-            for (i, sd) in sizes.iter().enumerate() {
-                let k = (i + 1) as f32;
-                let cx = cv.x(120.0 + 78.0 * k);
-                let cy = cv.y(1016.0 - 62.0 * k);
-                let r = sd * 0.5 * cv.s * alpha_layer.0;
-                let mut pts = Vec::with_capacity(7);
-                for j in 0..7 {
-                    let ang = 2.0 * std::f32::consts::PI * j as f32 / 7.0 + 0.4;
-                    pts.push(pt(cx + r * ang.cos(), cy + r * ang.sin()));
+        // sprite local: nucleo branco + halo + raios + arco
+        let ck = format!("sunglow:{ray_angle:.2}:{arc_scale:.3}");
+        let sp = cached_rgba(&ck, move || bake_sun_glow(ray_angle, arc_scale));
+        let half_px_design = SUN_HALF_DESIGN * cv.s;
+        let dst = crate::rf(sx - half_px_design, sy - half_px_design, sx + half_px_design, sy + half_px_design);
+        self.blit(target, KEY_SUN, || sp, dst, 1.0, &cv.area);
+        // reflexos em disco e mancha violeta (eixo gira com rayAngle)
+        let da = (ray_angle - 32.8).to_radians();
+        let (cd, sd) = (da.cos(), da.sin());
+        let flare_pos = |gx: f32, gy_top: f32| -> (f32, f32) {
+            let ox = gx - 110.0;
+            let oy = gy_top - 58.0;
+            (cx_d + ox * cd + oy * sd, (DH - cy_d) - ox * sd + oy * cd)
+        };
+        unsafe {
+            for &(gx_d, gy_top_d, size_d, peak) in DISCS.iter() {
+                let (fx, fy_top) = flare_pos(gx_d, gy_top_d);
+                let gx = cv.x(fx);
+                let gy = cv.area.top + fy_top * cv.s;
+                let rad_d = size_d * 0.8;
+                let nst = 14;
+                let mut stops = Vec::with_capacity(nst);
+                for k in 0..=nst {
+                    let u = k as f32 / nst as f32;
+                    let d = u * rad_d;
+                    let ring = (-((d - size_d * 0.5) / (size_d * 0.08)).powi(2)).exp();
+                    let fill = smoothstep(size_d * 0.5, size_d * 0.30, d);
+                    let a = (peak * iris_scale * (fill * 0.85 + ring * 0.35)).clamp(0.0, 1.0);
+                    stops.push((u, col(0.85, 0.90, 1.0, a)));
                 }
-                if let Some(b) = &fill {
-                    fill_poly(target, b, &pts);
+                if let Some(br) = rad_brush(target, &stops, pt(gx, gy), rad_d * cv.s) {
+                    let _ = target.FillEllipse(&ell(pt(gx, gy), rad_d * cv.s, rad_d * cv.s), &br);
                 }
+            }
+            let (fx, fy_top) = flare_pos(187.0, 171.0);
+            let gx = cv.x(fx);
+            let gy = cv.area.top + fy_top * cv.s;
+            let rad_d = 45.2; // ~3.47 sigma
+            let nst = 10;
+            let mut stops = Vec::with_capacity(nst + 1);
+            for k in 0..=nst {
+                let u = k as f32 / nst as f32;
+                let d = u * rad_d;
+                let a = (0.16 * iris_scale * (-(d / 13.0).powi(2)).exp()).clamp(0.0, 1.0);
+                stops.push((u, col(0.62, 0.60, 1.0, a)));
+            }
+            if let Some(br) = rad_brush(target, &stops, pt(gx, gy), rad_d * cv.s) {
+                let rx = 1.9 * rad_d * cv.s;
+                let ry = rad_d * cv.s;
+                let _ = target.FillEllipse(&ell(pt(gx, gy), rx, ry), &br);
             }
         }
     }
 }
 
-fn moon(target: &ID2D1RenderTarget, cv: &Canvas) {
-    unsafe {
-        let cx_d = 500.0f32;
-        let cy_d = 985.0f32;
-        let sprite_d = 180.0f32;
-        let phase = 0.68f32;
-        let glow_r = sprite_d * 0.73 / 2.0;
+// ---- lua
+
+struct MoonNoise {
+    maria: Vec<f32>,
+    craters: Vec<f32>,
+}
+static MOON_NOISE: OnceLock<MoonNoise> = OnceLock::new();
+const MW: usize = DW as usize; // 640
+const MH: usize = DH as usize; // 1136
+
+fn moon_noise() -> &'static MoonNoise {
+    MOON_NOISE.get_or_init(|| {
+        let mut r1: u64 = 0x2026_1218_0000_0001;
+        let maria = fbm(&mut r1, MW, MH, 7, 4, 0.05, 0.15, 1.0);
+        let mut r2: u64 = 0x2026_1219_0000_0001;
+        let craters = fbm(&mut r2, MW, MH, 26, 3, 0.0, 0.55, 1.0);
+        MoonNoise { maria, craters }
+    })
+}
+
+const MOON_CX_PX: f32 = 535.0;
+const MOON_CY_PX: f32 = DH - 1015.0;
+
+fn moon_disk_rgba(phase: f32, waxing: bool, sprite_d: f32) -> Rgba {
+    // resolucao 1:1 em unidades de desenho (disco nitido em s=1)
+    let np = sprite_d.round().max(8.0) as usize + 2;
+    let half = np as f32 * 0.5;
+    let disk_r = sprite_d * 0.505 * 0.5;
+    let nz = moon_noise();
+    let phase = phase.clamp(0.0, 1.0);
+    let side = if waxing { 1.0f32 } else { -1.0f32 };
+    let tone = [0.82f32, 0.83, 0.82];
+    let earth = 0.35 + 0.65 * (1.0 - phase);
+    let dark_c = [0.05 * earth, 0.06 * earth, 0.09 * earth];
+    let mut px = vec![0u8; np * np * 4];
+    for y in 0..np {
+        let yl = y as f32 + 0.5 - half;
+        let gy = (MOON_CY_PX + yl).round().clamp(0.0, (MH - 1) as f32) as usize;
+        for x in 0..np {
+            let xl = x as f32 + 0.5 - half;
+            let gx = (MOON_CX_PX + xl).round().clamp(0.0, (MW - 1) as f32) as usize;
+            let r = (xl * xl + yl * yl).sqrt();
+            let edge = smoothstep(disk_r, disk_r - 1.2, r) * (0.12 + 0.88 * phase);
+            if edge <= 0.001 {
+                continue;
+            }
+            let i = gy * MW + gx;
+            let albedo = 0.98 - smoothstep(0.52, 0.78, nz.maria[i]) * 0.07 - smoothstep(0.62, 0.9, nz.craters[i]) * 0.02;
+            let limb = 1.0 - 0.05 * (r / disk_r.max(1.0)).powf(2.5);
+            let term = -side * (2.0 * phase - 1.0) * (disk_r * disk_r - yl * yl).max(0.0).sqrt();
+            let lit = smoothstep(-disk_r * 0.045, disk_r * 0.045, side * xl - side * term);
+            let term_shade = 0.96 + 0.04 * smoothstep(0.0, disk_r * 0.55, (xl - term).abs());
+            let k = albedo * limb * term_shade;
+            let lit_c = [tone[0] * k, tone[1] * k, tone[2] * k];
+            let disk = [
+                dark_c[0] * (1.0 - lit) + lit_c[0] * lit,
+                dark_c[1] * (1.0 - lit) + lit_c[1] * lit,
+                dark_c[2] * (1.0 - lit) + lit_c[2] * lit,
+            ];
+            let j = (y * np + x) * 4;
+            px[j] = (disk[2].clamp(0.0, 1.0) * edge * 255.0 + 0.5) as u8;
+            px[j + 1] = (disk[1].clamp(0.0, 1.0) * edge * 255.0 + 0.5) as u8;
+            px[j + 2] = (disk[0].clamp(0.0, 1.0) * edge * 255.0 + 0.5) as u8;
+            px[j + 3] = (edge.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        }
+    }
+    Rgba { w: np, h: np, px }
+}
+
+impl SkyPhotos {
+    fn moon(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, cx_d: f32, cy_d: f32, sprite_d: f32, phase: f32, waxing: bool) {
         let cx = cv.x(cx_d);
-        let cy = cv.y(cy_d);
-        let c = pt(cx, cy);
-        let max_r = glow_r * 2.2;
-        let ga = |r: f32| -> f32 {
-            ((-(r / (glow_r * 0.42)).powi(2)).exp() * 0.20 + (-(r / (glow_r * 1.15)).powi(2)).exp() * 0.05) * phase
-        };
-        let stops = [
-            (0.0, col(0.82, 0.88, 1.0, ga(0.0))),
-            (0.2, col(0.82, 0.88, 1.0, ga(max_r * 0.2))),
-            (0.4, col(0.82, 0.88, 1.0, ga(max_r * 0.4))),
-            (0.6, col(0.82, 0.88, 1.0, ga(max_r * 0.6))),
-            (0.8, col(0.82, 0.88, 1.0, ga(max_r * 0.8))),
-            (1.0, col(0.82, 0.88, 1.0, 0.0)),
-        ];
-        if let Some(br) = rad_brush(target, &stops, c, max_r * cv.s) {
-            let _ = target.FillEllipse(&ell(c, max_r * cv.s, max_r * cv.s), &br);
-        }
-        // disco (bitmap 180x180 com mares, craters e terminador suave)
-        let b = moon_buf();
-        let props = D2D1_BITMAP_PROPERTIES {
-            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
-            dpiX: 96.0,
-            dpiY: 96.0,
-        };
-        if let Ok(bmp) = target.CreateBitmap(D2D_SIZE_U { width: b.w as u32, height: b.h as u32 }, Some(b.px.as_ptr() as *const _), (b.w * 4) as u32, &props) {
-            let l = ox_center(cv, cx_d, sprite_d);
-            let t = cv.y(cy_d + sprite_d * 0.5);
-            let dst = crate::rf(l, t, l + sprite_d * cv.s, t + sprite_d * cv.s);
-            let _ = target.DrawBitmap(&bmp, Some(&dst), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
-        }
-    }
-}
-
-#[inline]
-fn ox_center(cv: &Canvas, cx_d: f32, w_d: f32) -> f32 {
-    cv.x(cx_d) - w_d * cv.s * 0.5
-}
-
-struct StarCell {
-    birth: f32,
-    rgb: [f32; 3],
-    op: f32,
-    scale0: f32,
-}
-const STARS_CLEAR: [StarCell; 4] = [
-    StarCell { birth: 1.6, rgb: [1.0, 0.9935, 0.9737], op: 0.6439, scale0: 0.6 },
-    StarCell { birth: 0.8, rgb: [0.8005, 0.901, 1.0], op: 0.61, scale0: 0.6 },
-    StarCell { birth: 0.4, rgb: [0.8784, 0.9412, 1.0], op: 0.7565, scale0: 0.6 },
-    StarCell { birth: 0.2, rgb: [0.8784, 0.9412, 1.0], op: 0.7565, scale0: 1.2 },
-];
-const STARS_PARTLY: [StarCell; 2] = [
-    StarCell { birth: 0.8, rgb: [0.8005, 0.901, 1.0], op: 0.61, scale0: 0.6 },
-    StarCell { birth: 0.4, rgb: [0.8784, 0.9412, 1.0], op: 0.7565, scale0: 0.6 },
-];
-
-fn stars(target: &ID2D1RenderTarget, cv: &Canvas, secs: f32, cells: &[StarCell], drift: f32) {
-    unsafe {
-        for (ci, cell) in cells.iter().enumerate() {
-            let Some(br) = solid(target, col(cell.rgb[0], cell.rgb[1], cell.rgb[2], 1.0)) else { continue };
-            let n = (cell.birth * 6.0 * 64.0) as usize;
-            let salt = 1000 + ci as u32 * 97;
-            let frame = (secs * 6.0).floor() as u32;
-            for i in 0..n {
-                let id = salt + i as u32;
-                let by = h2(id, 29) * DH;
-                let dist = DH - by;
-                let a_fall = (1.0 - dist / 750.0).max(0.0);
-                if a_fall <= 0.01 {
-                    continue;
-                }
-                let bx = h2(id, 17) * DW;
-                let x = (bx + secs * drift).rem_euclid(DW);
-                let mag = h2(id, 47).powf(2.6);
-                let tw = 0.80 + 0.20 * h2(id ^ frame.wrapping_mul(0x9e37_79b9), 53);
-                let a = (cell.op * a_fall * (0.22 + 0.95 * mag) * tw).clamp(0.0, 1.0);
-                if a < 0.015 {
-                    continue;
-                }
-                let px = cv.x(x);
-                let py = cv.y(by);
-                if mag > 0.93 {
-                    // halo suave + cruz de difracao
-                    let r = ((2.2 * cell.scale0 + 1.2) * cv.s).max(1.0);
-                    let _ = br.SetOpacity((a * 0.55).min(1.0));
-                    let _ = target.FillEllipse(&ell(pt(px, py), r, r), &br);
-                    let arm = r * 3.2;
-                    let _ = br.SetOpacity((a * 0.38).min(1.0));
-                    let _ = target.DrawLine(pt(px - arm, py), pt(px + arm, py), &br, (1.0 * cv.s).max(0.8), None);
-                    let _ = target.DrawLine(pt(px, py - arm), pt(px, py + arm), &br, (1.0 * cv.s).max(0.8), None);
-                }
-                let _ = br.SetOpacity((a * 1.05).min(1.0));
-                let rr = (0.62 * cell.scale0).max(0.5) * cv.s;
-                let _ = target.FillEllipse(&ell(pt(px, py), rr, rr), &br);
-            }
-        }
-    }
-}
-
-fn meteor(target: &ID2D1RenderTarget, cv: &Canvas, secs: f32) {
-    // ciclo de 9 s; durante 0.6 s um meteoro cruza 20 graus a direita de baixo para cima
-    let t = secs.rem_euclid(9.0);
-    let dur = 0.6f32;
-    let start = 3.2f32;
-    if t < start || t > start + dur {
-        return;
-    }
-    let u = (t - start) / dur;
-    let (dx, dy) = (20.0f32.to_radians().sin(), 20.0f32.to_radians().cos());
-    // cabeca no ponto medido (215, 1010) com deslocamento ao longo da direcao
-    let (bx, by) = (215.0f32, 1010.0f32);
-    let hx = bx + dx * 90.0 * u;
-    let hy = by - dy * 90.0 * u;
-    let trail = 300.0f32;
-    if let Some(br) = solid(target, col(240.0 / 255.0, 244.0 / 255.0, 1.0, 1.0)) {
+        let cy = cv.area.top + (DH - cy_d) * cv.s;
+        let glow_r = sprite_d * 0.73 * 0.5; // unidades de desenho
+        let max_r = glow_r * 2.6;
         unsafe {
-            let seg = 40;
-            for i in 0..seg {
-                let t0 = i as f32 / seg as f32;
-                let t1 = (i + 1) as f32 / seg as f32;
-                let a = 0.75 * (1.0 - t0).powf(1.9) * (1.0 - u * 0.45);
-                let _ = br.SetOpacity(a.clamp(0.0, 1.0));
-                let p0 = pt(cv.x(hx - dx * trail * t0), cv.y(hy + dy * trail * t0));
-                let p1 = pt(cv.x(hx - dx * trail * t1), cv.y(hy + dy * trail * t1));
-                let _ = target.DrawLine(p0, p1, &br, ((3.2 * (1.0 - t0) + 0.6).max(0.8)) * cv.s, None);
+            let ga = |r: f32| -> f32 {
+                (((-(r / (glow_r * 0.42)).powi(2)).exp() * 0.10 + (-(r / (glow_r * 1.15)).powi(2)).exp() * 0.03) * phase).clamp(0.0, 1.0)
+            };
+            let n = 16;
+            let stops: Vec<(f32, Cor)> = (0..=n).map(|k| { let u = k as f32 / n as f32; let r = u * max_r; (u, col(0.82, 0.88, 1.0, ga(r))) }).collect();
+            if let Some(br) = rad_brush(target, &stops, pt(cx, cy), max_r * cv.s) {
+                let _ = target.FillEllipse(&ell(pt(cx, cy), max_r * cv.s, max_r * cv.s), &br);
             }
         }
+        let is_default = (phase - 0.92).abs() < 1e-4 && waxing && (sprite_d - 215.0).abs() < 0.01;
+        let ck = format!("moon:{:.3}:{}:{:.1}", phase, waxing, sprite_d);
+        let sp = cached_rgba(&ck, move || moon_disk_rgba(phase, waxing, sprite_d));
+        let n_design = sp.w as f32;
+        let hw = n_design * 0.5 * cv.s;
+        let dst = crate::rf(cx - hw, cy - hw, cx + hw, cy + hw);
+        let key = if is_default { KEY_MOON } else { KEY_EXTRA };
+        self.blit(target, key, || sp, dst, 1.0, &cv.area);
     }
-    if let Some(br) = solid(target, col(1.0, 1.0, 1.0, 0.9 * (1.0 - u * 0.4))) {
-        unsafe {
-            let _ = target.FillEllipse(&ell(pt(cv.x(hx), cv.y(hy)), 2.6 * cv.s, 2.6 * cv.s), &br);
+
+    fn stars_vfx(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, cond_idx: usize, secs: f32, moon_avoid: bool) {
+        let cfg = &STAR_CFG[cond_idx];
+        if cfg.cloud_op > 0.0 {
+            for i in 0..cfg.n_cloud {
+                let id = i as u32 + (cond_idx as u32 + 1) * 1000;
+                let cx = -80.0 + h2(id, 501) * 800.0;
+                let top = 500.0 + h2(id, 502) * 750.0;
+                self.spr(target, cv, Spr::Nebula, cx, top, cfg.cloud_op);
+            }
         }
-    }
-}
-
-// ---------------------------------------------------------------- neblina, chuva, neve, raio
-
-fn fog(photos: &mut SkyPhotos, target: &ID2D1RenderTarget, cv: &Canvas, day: bool, secs: f32) {
-    let (top, mid, low, patch) = if day {
-        (Spr::FogTopDay, Spr::FogMidDay, Spr::FogLowDay, Spr::FogPatchDay)
-    } else {
-        (Spr::FogTopNight, Spr::FogMidNight, Spr::FogLowNight, Spr::FogPatchNight)
-    };
-    // estratos horizontais em 3 profundidades
-    photos.spr(target, cv, top, 320.0, 1280.0);
-    photos.spr(target, cv, mid, 320.0, 1050.0);
-    photos.spr(target, cv, low, 320.0, 820.0);
-    // ~6 manchas (celulas medidas), deriva lenta para a esquerda
-    for i in 0..6u32 {
-        let sc = 1.5 + (h2(i, 401) * 1.5 - 0.75);
-        let base_cx = -80.0 + h2(i, 402) * 800.0;
-        let top_y = 620.0 + h2(i, 403) * 660.0;
-        let cx = ((base_cx - secs * 14.0 + 110.0).rem_euclid(910.0)) - 80.0;
-        let bob = (secs * 0.05 + i as f32).sin() * 7.0;
-        let mult = 0.9 + 0.2 * h2(i, 404);
-        photos.spr_sized(target, cv, patch, cx, top_y + bob, 512.0 * sc, 512.0 * sc, mult);
-    }
-    // nevoa de profundidade: quadro inferior mais claro
-    unsafe {
-        let c = if day { [0.86f32, 0.88, 0.89] } else { [0.52, 0.57, 0.64] };
-        let (a0, a1) = if day { (0.075f32, 0.30f32) } else { (0.05, 0.18) };
-        let stops = [(0.0, col(c[0], c[1], c[2], a0)), (1.0, col(c[0], c[1], c[2], a1))];
-        if let Some(br) = lin_brush(target, &stops, pt(cv.area.left, cv.y(DH)), pt(cv.area.left, cv.y(0.0))) {
-            target.FillRectangle(&cv.area, &br);
+        // camada de estrelas gerada na resolucao 1:1 do espaco de desenho (nitida em s=1) e
+        // regerada somente quando o quadro/condicao/largura muda (1 quadro residente por janela)
+        let frame = ((secs * 6.0).floor() as i64).rem_euclid(8) as u32;
+        let wq = cv.wext.round() as i32;
+        let key = KEY_STARS + cond_idx as u16 * 8 + frame as u16;
+        if self.source.as_ref() != Some(target) {
+            self.bitmaps.clear();
+            self.source = Some(target.clone());
+            self.star_state = None;
         }
-    }
-    fill_rect(target, cv.area, col(0.0, 0.0, 0.0, 0.06));
-}
-
-#[inline]
-fn density(cv: &Canvas) -> f32 {
-    let vw = cv.area.right - cv.area.left;
-    let vh = cv.area.bottom - cv.area.top;
-    ((vw * vh) / (480.0 * 852.0)).clamp(0.05, 1.15)
-}
-
-fn rain(target: &ID2D1RenderTarget, cv: &Canvas, secs: f32, scale: f32) {
-    let k = density(cv) * scale;
-    let Some(br) = solid(target, col(222.0 / 255.0, 236.0 / 255.0, 247.0 / 255.0, 1.0)) else { return };
-    // planos: (quantidade, escala_base, variacao, opacidade, velocidade, variacao_vel)
-    let cells: [(f32, f32, f32, f32, f32, f32); 3] =
-        [(750.0, 0.35, 0.4, 0.2184, 1000.0, 399.0), (170.0, 0.9, 0.5, 0.2997, 2000.0, 1000.0), (32.0, 1.8, 0.3, 0.1463, 2400.0, 800.0)];
-    let span = DH + 160.0;
-    unsafe {
-        for (ci, &(count, sc0, scr, op, vel, velr)) in cells.iter().enumerate() {
-            let n = (count * k).round().max(if ci == 2 && k > 0.02 { 2.0 } else { 0.0 }) as usize;
-            let salt = 5000 + ci as u32 * 131;
-            for i in 0..n {
-                let id = salt + i as u32;
-                let sc = (sc0 + (h2(id, 11) * 2.0 - 1.0) * scr).max(0.05);
-                let length = 50.0 * sc * (0.75 + 0.45 * h2(id, 29));
-                let width = ((5.0 * sc * 0.55).max(0.8)) * cv.s;
-                let speed = vel + (h2(id, 13) * 2.0 - 1.0) * velr;
-                let phase = h2(id, 17);
-                let yb = DH + 100.0 - (phase * span + speed * secs).rem_euclid(span);
-                let xd = h2(id, 19) * DW;
-                let tilt = (h2(id, 37) * 2.0 - 1.0) * 0.035 * length;
-                let base_a = (255.0 * op * (0.4 + 0.6 * h2(id, 23)) / 255.0).clamp(0.0, 1.0);
-                let x = cv.x(xd);
-                let y_top = cv.y(yb + length);
-                let y_bot = cv.y(yb);
-                if y_bot < cv.area.top - 2.0 || y_top > cv.area.bottom + 2.0 {
-                    continue;
-                }
-                let segs = 4;
-                for s in 0..segs {
-                    let t0 = s as f32 / segs as f32;
-                    let t1 = (s + 1) as f32 / segs as f32;
-                    let a = base_a * (0.12 + 0.88 * t1.powf(1.6));
-                    let _ = br.SetOpacity(a.clamp(0.0, 1.0));
-                    let p0 = pt(x + tilt * cv.s * t0, y_top + (y_bot - y_top) * t0);
-                    let p1 = pt(x + tilt * cv.s * t1, y_top + (y_bot - y_top) * t1);
-                    let _ = target.DrawLine(p0, p1, &br, width * (0.8 + 0.25 * t1), None);
+        if self.star_state != Some((cond_idx, frame, wq)) {
+            let xoff = cv.xoff_ext;
+            let wext = cv.wext;
+            let sp = bake_stars(cond_idx, frame, wext, xoff, moon_avoid);
+            let bmp = Self::make_bitmap(target, &sp);
+            self.bitmaps.insert(key, bmp);
+            self.star_state = Some((cond_idx, frame, wq));
+        }
+        let dst = crate::rf(cv.area.left, cv.y(DH), cv.area.left + cv.wext * cv.s, cv.y(DH) + DH * cv.s);
+        if dst.right > cv.area.left && dst.left < cv.area.right && dst.bottom > cv.area.top && dst.top < cv.area.bottom {
+            if let Some(Some(bmp)) = self.bitmaps.get(&key) {
+                unsafe {
+                    let _ = target.DrawBitmap(bmp, Some(&dst), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
                 }
             }
         }
     }
-}
 
-fn snow(target: &ID2D1RenderTarget, cv: &Canvas, secs: f32, scale: f32) {
-    let k = density(cv) * scale;
-    let Some(br) = solid(target, col(1.0, 1.0, 1.0, 1.0)) else { return };
-    let soft = rad_brush(
-        target,
-        &[(0.0, col(1.0, 1.0, 1.0, 0.95)), (0.35, col(1.0, 1.0, 1.0, 0.62)), (0.7, col(1.0, 1.0, 1.0, 0.18)), (1.0, col(1.0, 1.0, 1.0, 0.0))],
-        pt(0.0, 0.0),
-        1.0,
-    );
-    // (quantidade, escala, variacao, opacidade, velocidade, variacao, periodo_sway)
-    let cells: [(f32, f32, f32, f32, f32, f32, f32); 4] = [
-        (2400.0, 0.5, 0.45, 0.5, 200.0, 100.0, 66.4),
-        (240.0, 1.1, 0.6, 0.6637, 300.0, 200.0, 20.8),
-        (64.0, 1.4, 0.6, 0.6637, 300.0, 200.0, 20.8),
-        (48.0, 2.0, 0.8, 0.4488, 300.0, 200.0, 20.8),
-    ];
-    let span = DH + 60.0;
-    unsafe {
-        for (ci, &(count, sc0, scr, op, vel, velr, period)) in cells.iter().enumerate() {
-            let n = (count * k).round().max(if ci >= 2 && k > 0.03 { 1.0 } else { 0.0 }) as usize;
-            let salt = 7000 + ci as u32 * 137;
-            for i in 0..n {
-                let id = salt + i as u32;
-                let sc = (sc0 + (h2(id, 11) * 2.0 - 1.0) * scr).max(0.08);
-                let r = (5.0 * sc * 0.5).min(5.0) * cv.s;
-                let speed = vel + (h2(id, 13) * 2.0 - 1.0) * velr;
-                let phase = h2(id, 17);
-                let yd = DH + 30.0 - (phase * span + speed * secs).rem_euclid(span);
-                let sway = (2.0 * std::f32::consts::PI * secs / period + 3.0 * phase).sin() * 50.0 * (0.4 + 0.6 * h2(id, 29));
-                let slant = (speed * secs * 0.14 + phase * 200.0) * (h2(id, 31) * 2.0 - 1.0);
-                let xd = (h2(id, 19) * DW + sway + slant).rem_euclid(DW);
-                let x = cv.x(xd);
-                let y = cv.y(yd);
-                if y < cv.area.top - 8.0 || y > cv.area.bottom + 8.0 {
-                    continue;
-                }
-                let alpha = (op * (0.30 + 0.55 * h2(id, 23))).clamp(0.0, 1.0);
-                let stretch = 1.12;
-                if let Some(sb) = &soft {
-                    // flocos com brilho radial suave; os grandes viram bokeh
-                    let rad = r * (if r * cv.s > 1.5 { 2.1 } else { 1.6 });
-                    let _ = br.SetOpacity((alpha * 0.95).min(1.0));
-                    // pincel radial e criado no centro 0,0 e preenchido no floco via transformacao manual:
-                    // usa elipse solida central + halo radial para os maiores
-                    if r * cv.s > 1.5 {
-                        let _ = sb.SetTransform(&crate::mat::trans(x, y));
-                        let _ = sb.SetOpacity(alpha.clamp(0.0, 1.0));
-                        let _ = target.FillEllipse(&ell(pt(0.0, 0.0), rad, rad * stretch), sb);
-                        let _ = sb.SetTransform(&crate::mat::ident());
-                    }
-                    let _ = br.SetOpacity(alpha.clamp(0.0, 1.0));
-                    let rc = (r * 0.72).max(0.55 * cv.s);
-                    let _ = target.FillEllipse(&ell(pt(x, y), rc, rc * stretch), &br);
-                }
-            }
-        }
-    }
-}
-
-fn lightning(target: &ID2D1RenderTarget, cv: &Canvas, cycle: u32, intensity: f32) {
-    let mut rng: u64 = (cycle as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0xabcdef123456789 | 1;
-    // fractal de deslocamento de ponto medio em coordenadas de desenho
-    fn fractal(rng: &mut u64, p0: (f32, f32), p1: (f32, f32), rough: f32, depth: u32, out: &mut Vec<Ponto>, cv: &Canvas) {
-        if depth == 0 {
-            out.push(pt(cv.x(p1.0), cv.y(p1.1)));
+    fn meteor(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, secs: f32) {
+        // ciclo de 9 s; durante 0,3 s um meteoro cruza 300 unidades na direcao 20 graus a direita de baixo
+        let t = secs.rem_euclid(9.0);
+        let start = 3.2f32;
+        let dur = 0.30f32;
+        if t < start || t > start + dur {
             return;
         }
-        let mx = (p0.0 + p1.0) * 0.5 + rng_normal(rng) * rough;
-        let my = (p0.1 + p1.1) * 0.5 + rng_normal(rng) * rough * 0.35;
-        fractal(rng, p0, (mx, my), rough * 0.55, depth - 1, out, cv);
-        fractal(rng, (mx, my), p1, rough * 0.55, depth - 1, out, cv);
-    }
-    let mut pts = vec![pt(cv.x(300.0), cv.y(1120.0))];
-    fractal(&mut rng, (300.0, 1120.0), (345.0, 300.0), 46.0, 6, &mut pts, cv);
-
-    // brilho na nuvem ao redor do raio (radial suave em pontos amostrados)
-    unsafe {
-        if let Some(gb) = rad_brush(
-            target,
-            &[
-                (0.0, col(0.55, 0.68, 0.95, 0.20 * intensity)),
-                (30.0 / 170.0, col(0.55, 0.68, 0.95, 0.11 * intensity)),
-                (95.0 / 170.0, col(0.55, 0.68, 0.95, 0.035 * intensity)),
-                (1.0, col(0.55, 0.68, 0.95, 0.0)),
-            ],
-            pt(0.0, 0.0),
-            170.0 * cv.s,
-        ) {
-            for p in pts.iter().step_by(4) {
-                let _ = gb.SetTransform(&crate::mat::trans(p.x, p.y));
-                let _ = target.FillEllipse(&ell(pt(0.0, 0.0), 170.0 * cv.s, 170.0 * cv.s), &gb);
-            }
-            let _ = gb.SetTransform(&crate::mat::ident());
-        }
-        // ramos afinando
-        if let Some(br) = solid(target, col(150.0 / 255.0, 198.0 / 255.0, 1.0, 1.0)) {
-            let mut i = 4usize;
-            let mut bi = 0usize;
-            while i + 8 < pts.len() {
-                // converte o ponto de tela de volta para o espaco de desenho
-                let pdx = ((pts[i].x - cv.x(0.0)) / cv.s).max(0.0);
-                let pdy = DH - (pts[i].y - cv.area.top) / cv.s;
-                let sgn = if bi % 2 == 0 { -1.0f32 } else { 1.0f32 };
-                bi += 1;
-                let end = (pdx + sgn * (55.0 + rng_next(&mut rng) * 50.0), pdy - (70.0 + rng_next(&mut rng) * 60.0));
-                let mut bp = vec![pt(cv.x(pdx), cv.y(pdy))];
-                fractal(&mut rng, (pdx, pdy), end, 13.0, 4, &mut bp, cv);
-                for j in 0..bp.len().saturating_sub(1) {
-                    let t = j as f32 / (bp.len() - 1).max(1) as f32;
-                    let _ = br.SetOpacity((150.0 / 255.0 * (1.0 - t) * intensity).clamp(0.0, 1.0));
-                    let _ = target.DrawLine(bp[j], bp[j + 1], &br, ((2.4 * (1.0 - t)).max(1.0)) * cv.s, None);
+        let u = (t - start) / dur;
+        let seed = 0x6d37u32;
+        let bx = 300.0 + h2(seed, 61) * 240.0;
+        let by_top = 950.0 + h2(seed, 62) * 130.0;
+        let (dx, dy) = (20.0f32.to_radians().sin(), 20.0f32.to_radians().cos()); // dx>0 direita, dy>0 para baixo
+        let travel = 300.0 * u;
+        let hx = bx + dx * travel;
+        let hy_top = by_top + dy * travel;
+        let trail = 300.0f32;
+        let sx = cv.area.left + (cv.xoff_ext + hx) * cv.s;
+        let sy = cv.area.top + hy_top * cv.s;
+        let seg = 48;
+        if let Some(br) = solid(target, col(235.0 / 255.0, 242.0 / 255.0, 1.0, 1.0)) {
+            unsafe {
+                for i in 0..seg {
+                    let t0 = i as f32 / seg as f32;
+                    let t1 = (i + 1) as f32 / seg as f32;
+                    let a = 0.48 * (1.0 - t0).powf(1.9) * (1.0 - u * 0.35);
+                    let _ = br.SetOpacity(a.clamp(0.0, 1.0));
+                    let p0 = pt(sx - dx * trail * t0 * cv.s, sy - dy * trail * t0 * cv.s);
+                    let p1 = pt(sx - dx * trail * t1 * cv.s, sy - dy * trail * t1 * cv.s);
+                    let w = ((3.2 * (1.0 - t0) + 0.6) / 0.75).max(1.0) * cv.s;
+                    let _ = target.DrawLine(p0, p1, &br, w, None);
                 }
-                i += 11;
             }
         }
-        // raio principal: varias larguras/camadas (bloom)
-        let layers: [(f32, Cor); 4] = [
-            (13.0, col(127.0 / 255.0, 191.0 / 255.0, 1.0, 46.0 / 255.0 * intensity)),
-            (6.0, col(160.0 / 255.0, 205.0 / 255.0, 1.0, 110.0 / 255.0 * intensity)),
-            (3.0, col(215.0 / 255.0, 233.0 / 255.0, 1.0, 225.0 / 255.0 * intensity)),
-            (1.0, col(1.0, 1.0, 1.0, 1.0 * intensity)),
-        ];
-        for (wd, c) in layers {
-            let c = Cor { a: c.a.clamp(0.0, 1.0), ..c };
-            if let Some(br) = solid(target, c) {
-                crate::draw_polyline(target, &br, &pts, (wd * cv.s).max(0.8), false, None);
+        if let Some(br) = solid(target, col(1.0, 1.0, 1.0, (230.0 / 255.0) * (1.0 - u * 0.3))) {
+            unsafe {
+                let r = (2.4 / 0.75) * cv.s;
+                let _ = target.FillEllipse(&ell(pt(sx, sy), r, r), &br);
             }
         }
     }
+}
+
+struct StarCfg {
+    op: f32,
+    n_star: usize,
+    n_bright: usize,
+    b_amt: f32,
+    b_spd: f32,
+    n_cloud: usize,
+    cloud_op: f32,
+    t_spd: f32,
+    t_amt: f32,
+    star_size: (f32, f32),
+    bright_size: (f32, f32),
+}
+const STAR_CFG: [StarCfg; 4] = [
+    // clear
+    StarCfg { op: 1.0, n_star: 3500, n_bright: 100, b_amt: 0.5, b_spd: 0.5, n_cloud: 30, cloud_op: 0.04, t_spd: 1.0, t_amt: 0.75, star_size: (0.3, 1.0), bright_size: (0.8, 1.0) },
+    // mostlyClear
+    StarCfg { op: 0.2, n_star: 3250, n_bright: 200, b_amt: 0.0, b_spd: 5.0, n_cloud: 30, cloud_op: 0.015, t_spd: 10.0, t_amt: 0.45, star_size: (0.2, 0.9), bright_size: (0.7, 0.9) },
+    // partlyCloudy
+    StarCfg { op: 1.0, n_star: 3250, n_bright: 200, b_amt: 0.2, b_spd: 15.0, n_cloud: 30, cloud_op: 0.0, t_spd: 12.0, t_amt: 0.4, star_size: (0.2, 0.9), bright_size: (0.7, 0.9) },
+    // mostlyCloudy
+    StarCfg { op: 1.0, n_star: 3250, n_bright: 200, b_amt: 0.7, b_spd: 15.0, n_cloud: 30, cloud_op: 0.0, t_spd: 15.0, t_amt: 0.22, star_size: (0.2, 0.9), bright_size: (0.7, 0.9) },
+];
+
+fn bake_stars(cond_idx: usize, frame: u32, wext: f32, xoff_ext: f32, moon_avoid: bool) -> Rgba {
+    let cfg = &STAR_CFG[cond_idx.min(3)];
+    // resolucao 1:1 em unidades de desenho (nitido quando o canvas desenha em s=1)
+    let wp = wext.round().max(8.0) as usize;
+    let hp = DH as usize;
+    let kx = wext / DW;
+    let mut acc = vec![0f32; wp * hp];
+    let aspect = DW / DH;
+    let moon_ndc_x = (535.0 + xoff_ext) / wext * 2.0 - 1.0;
+    let moon_ndc_y = 1015.0 / DH * 2.0 - 1.0;
+    let mx = moon_ndc_x * 0.24 * aspect * 750.0;
+    let my = moon_ndc_y * 0.24 * 750.0;
+    let groups: [(&str, f32, f32, f32, f32, (f32, f32), usize, u32); 2] = [
+        ("s", 0.015, 0.62, cfg.t_amt, cfg.t_spd, cfg.star_size, ((cfg.n_star as f32 * kx).round() as usize), 0),
+        ("b", 0.30, 0.95, cfg.b_amt, cfg.b_spd, cfg.bright_size, ((cfg.n_bright as f32 * kx).round() as usize), 1),
+    ];
+    for (_, peak_lo, peak_hi, tw_amt, tw_spd, size_range, n, grp) in groups {
+        let base_id = (cond_idx as u32) * 1_000_000 + grp * 500_000;
+        for i in 0..n {
+            let id = base_id + i as u32;
+            let xs = h2(id, 1) * wp as f32;
+            let ys = h2(id, 2) * hp as f32;
+            let size = size_range.0 + (size_range.1 - size_range.0) * h2(id, 3);
+            let sigma = (0.32 + 0.62 * size) / S;
+            let peak0 = peak_lo + (peak_hi - peak_lo) * h2(id, 4).powf(2.4);
+            let phase = h2(id, 5) * 6.28 - 3.14;
+            let r0 = h2(id, 6);
+            let r1 = h2(id, 7);
+            let fo = (h2(id, 8) * 8.0) as u32;
+            let speed_p = tw_spd * (0.8 + 0.2 * r0);
+            let amount_p = tw_amt * (0.65 + 0.35 * r1);
+            let tf = (frame + fo) as f32 * 0.35;
+            let sine = 0.5 + 0.5 * (phase + speed_p * tf).sin();
+            let mut peak = peak0 * (1.0 - amount_p + amount_p * sine) * cfg.op * (1.0 - 0.55 * (ys / hp as f32).powi(2));
+            if moon_avoid {
+                let sx = (xs / wp as f32 * 2.0 - 1.0) * 0.24 * aspect * 750.0;
+                let sy = (1.0 - ys / hp as f32 * 2.0) * 0.24 * 750.0;
+                let dist = ((sx - mx).powi(2) + (sy - my).powi(2)).sqrt();
+                let t = ((dist - 0.5 * 23.65) / 5.5).clamp(0.0, 1.0);
+                peak *= t * t * (3.0 - 2.0 * t);
+            }
+            if peak <= 1e-5 {
+                continue;
+            }
+            let xi = (xs as isize).clamp(1, wp as isize - 2);
+            let yi = (ys as isize).clamp(1, hp as isize - 2);
+            let inv2s2 = 1.0 / (2.0 * sigma * sigma);
+            for dy in -1..=1isize {
+                for dx in -1..=1isize {
+                    let w = (-((dx * dx + dy * dy) as f32) * inv2s2).exp();
+                    acc[((yi + dy) as usize) * wp + ((xi + dx) as usize)] += peak * w;
+                }
+            }
+        }
+    }
+    let mut px = vec![0u8; wp * hp * 4];
+    for i in 0..wp * hp {
+        let v = (acc[i].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        let j = i * 4;
+        px[j] = v;
+        px[j + 1] = v;
+        px[j + 2] = v;
+        px[j + 3] = v;
+    }
+    Rgba { w: wp, h: hp, px }
+}
+
+// ---------------------------------------------------------------- precipitacao / tempestade
+
+const RAIN_RAIN: &[(f32, f32, f32, f32)] = &[(750.0, 0.35, 0.4, 0.2184), (170.0, 0.9, 0.5, 0.2997), (32.0, 1.8, 0.3, 0.1463)];
+const RAIN_DRIZZLE: &[(f32, f32, f32, f32)] = &[(1500.0, 0.25, 0.25, 0.35), (20.0, 1.0, 0.25, 0.2015)];
+const RAIN_HEAVY: &[(f32, f32, f32, f32)] = &[(2400.0, 0.25, 0.5, 0.1604), (200.0, 1.2, 0.4, 0.0947), (24.0, 1.8, 0.3, 0.0295)];
+const RAIN_SHOWERS: &[(f32, f32, f32, f32)] = &[(1200.0, 0.25, 0.5, 0.2085), (120.0, 1.2, 0.4, 0.0947)];
+const RAIN_SCATTERED: &[(f32, f32, f32, f32)] = &[(2400.0, 0.25, 0.5, 0.1604), (60.0, 1.2, 0.4, 0.0947)];
+const RAIN_WINTRY: &[(f32, f32, f32, f32)] = &[(227.0, 0.5, 0.3, 0.4), (45.0, 1.2, 0.4, 0.2), (8.0, 1.8, 0.3, 0.1)];
+const SNOW_SNOW: &[(f32, f32, f32, f32)] = &[(2400.0, 0.5, 0.45, 0.5), (240.0, 1.1, 0.6, 0.6637), (64.0, 1.4, 0.6, 0.6637), (48.0, 2.0, 0.8, 0.4488)];
+const SNOW_FLURRIES: &[(f32, f32, f32, f32)] = &[(3600.0, 0.5, 0.45, 0.6637), (240.0, 1.1, 0.6, 0.6637), (2800.0, 0.3, 0.3, 0.6637)];
+const SNOW_HEAVY: &[(f32, f32, f32, f32)] = &[(3600.0, 0.5, 0.45, 0.5), (600.0, 1.1, 0.6, 0.6637), (144.0, 1.4, 0.6, 0.6637), (100.0, 2.0, 0.8, 0.4488), (64.0, 3.5, 0.8, 0.2402), (32.0, 5.0, 0.8, 0.1375)];
+const SNOW_WINTRY: &[(f32, f32, f32, f32)] = &[(1400.0, 0.5, 0.45, 0.4)];
+const SNOW_SUNFLURRIES: &[(f32, f32, f32, f32)] = &[(2800.0, 0.5, 0.45, 0.6637), (200.0, 1.1, 0.6, 0.6637), (2400.0, 0.3, 0.3, 0.6637), (700.0, 0.5, 0.45, 1.0)];
+
+impl SkyPhotos {
+    fn rain(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, secs: f32, cells: &[(f32, f32, f32, f32)], tilt: f32, tone: f32) {
+        let kx = cv.kx();
+        let Some(br) = solid(target, col(tone.clamp(0.0, 1.0), tone.clamp(0.0, 1.0), tone.clamp(0.0, 1.0), 1.0)) else { return };
+        let speeds = [1000.0f32, 2000.0, 2400.0];
+        let segs: [(f32, f32, f32); 3] = [(0.0, 0.45, 0.35), (0.45, 0.8, 0.7), (0.8, 1.0, 1.0)];
+        unsafe {
+            for (ci, &(count, sc0, scr, op)) in cells.iter().enumerate() {
+                let n = (count * kx).round() as usize;
+                let salt = 5000 + ci as u32 * 131;
+                let vel = speeds[ci.min(2)];
+                for i in 0..n {
+                    let id = salt + i as u32;
+                    let s_ = (sc0 + (h2(id, 11) * 2.0 - 1.0) * scr).max(0.05);
+                    let length = 50.0 * s_;
+                    let a0 = op * (0.5 + 0.5 * h2(id, 23));
+                    let speed = vel * (0.7 + 0.6 * h2(id, 13));
+                    let phase = h2(id, 17);
+                    let span = DH + 120.0;
+                    let y_head = DH + 60.0 - (phase * span + speed * secs).rem_euclid(span);
+                    let x_base = cv.px_ext(h2(id, 19) * cv.wext);
+                    let y_top = cv.y(y_head + length);
+                    let y_bot = cv.y(y_head);
+                    if y_bot < cv.area.top - 4.0 || y_top > cv.area.bottom + 4.0 {
+                        continue;
+                    }
+                    let width_px = (5.0 * s_ * S * 0.55).round().max(1.0);
+                    let width = (width_px / S) * cv.s;
+                    for &(t0, t1, k) in segs.iter() {
+                        let _ = br.SetOpacity((a0 * k).clamp(0.0, 1.0));
+                        let x0 = x_base + tilt * length * t0 * cv.s;
+                        let x1 = x_base + tilt * length * t1 * cv.s;
+                        let p0 = pt(x0, cv.y(y_head + length * (1.0 - t0)));
+                        let p1 = pt(x1, cv.y(y_head + length * (1.0 - t1)));
+                        let _ = target.DrawLine(p0, p1, &br, width, None);
+                    }
+                }
+            }
+        }
+    }
+
+    fn snow(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, secs: f32, cells: &[(f32, f32, f32, f32)], tone: f32) {
+        let kx = cv.kx();
+        let tc = tone.clamp(0.0, 1.0);
+        let Some(br) = solid(target, col(tc, tc, tc, 1.0)) else { return };
+        let soft = rad_brush(
+            target,
+            &[(0.0, col(1.0, 1.0, 1.0, 0.95)), (0.35, col(1.0, 1.0, 1.0, 0.62)), (0.7, col(1.0, 1.0, 1.0, 0.18)), (1.0, col(1.0, 1.0, 1.0, 0.0))],
+            pt(0.0, 0.0),
+            1.0,
+        );
+        let periods = [66.4f32, 20.8, 20.8, 20.8, 20.8, 20.8];
+        let span = DH + 60.0;
+        unsafe {
+            for (ci, &(count, sc0, scr, op)) in cells.iter().enumerate() {
+                let n = (count * kx).round() as usize;
+                let salt = 7000 + ci as u32 * 137;
+                let period = periods[ci.min(5)];
+                let vel = if ci == 0 { 200.0f32 } else { 300.0 };
+                for i in 0..n {
+                    let id = salt + i as u32;
+                    let sc = (sc0 + (h2(id, 11) * 2.0 - 1.0) * scr).max(0.08);
+                    let r = (5.0 * sc * 0.5).max(0.6);
+                    let speed = vel + (h2(id, 13) * 2.0 - 1.0) * 100.0;
+                    let phase = h2(id, 17);
+                    let y_head = DH + 30.0 - (phase * span + speed * secs).rem_euclid(span);
+                    let sway = (std::f32::consts::TAU * secs / period + 3.0 * phase).sin() * 22.0 * (0.4 + 0.6 * h2(id, 29));
+                    let x_ext = (h2(id, 19) * cv.wext + sway).rem_euclid(cv.wext);
+                    let x = cv.px_ext(x_ext);
+                    let y = cv.y(y_head);
+                    if y < cv.area.top - 10.0 || y > cv.area.bottom + 10.0 {
+                        continue;
+                    }
+                    let alpha = (op * (0.45 + 0.5 * h2(id, 23))).clamp(0.0, 1.0);
+                    let rp = r * cv.s;
+                    if rp > 1.6 {
+                        if let Some(sb) = &soft {
+                            let _ = br.SetOpacity(alpha.min(1.0));
+                            let _ = target.FillEllipse(&ell(pt(x, y), rp, rp), &br);
+                            // halo suave
+                            let _ = sb.SetOpacity((alpha * 0.55).clamp(0.0, 1.0));
+                            let _ = target.FillEllipse(&ell(pt(x, y), rp * 1.8, rp * 1.8), sb);
+                        }
+                    } else {
+                        let _ = br.SetOpacity(alpha);
+                        let _ = target.FillEllipse(&ell(pt(x, y), rp.max(0.6), rp.max(0.6)), &br);
+                    }
+                }
+            }
+        }
+    }
+
+    fn background_glow(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, strength: f32) {
+        let cx = cv.area.left + cv.xoff_ext * cv.s + cv.wext * 0.5 * cv.s;
+        let cy = cv.area.top + (DH * 0.28) * cv.s;
+        // elipse de raios (W*0.75, H*0.42) estendida ate 1.6x para a cauda exp(-t^2) sumir
+        let ext = 1.6f32;
+        let rx = cv.wext * 0.75 * cv.s * ext;
+        let ry = DH * 0.42 * cv.s * ext;
+        unsafe {
+            let steps = 26usize;
+            let s_at = |t: f32| -> f32 { strength * (-(t * ext) * (t * ext)).exp() };
+            let mut prev_rem = 1.0 - s_at(1.0);
+            for k in (0..steps).rev() {
+                let t = (k as f32 + 1.0) / steps as f32;
+                let s_k = s_at(t);
+                let rem_k = 1.0 - s_k;
+                let a = 1.0 - rem_k / prev_rem.max(1e-6);
+                prev_rem = rem_k;
+                if a > 0.0005 {
+                    if let Some(br) = solid(target, col(1.0, 1.0, 1.0, a.clamp(0.0, 1.0))) {
+                        let _ = target.FillEllipse(&ell(pt(cx, cy), rx * t, ry * t), &br);
+                    }
+                }
+            }
+        }
+    }
+
+    fn cluster_rain(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, secs: f32, cluster_birth: f32, hero_birth: f32, tilt: f32, cluster_op: f32, hero_op: f32) {
+        let kx = cv.kx();
+        let n_cl = ((cluster_birth * DH / 1700.0) * kx).round() as usize;
+        let n_hero = ((hero_birth * DH / 2200.0) * kx).round() as usize;
+        let Some(br) = solid(target, col(1.0, 1.0, 1.0, 1.0)) else { return };
+        unsafe {
+            let w1 = (1.0f32 / S) * cv.s;
+            let w2 = (2.0f32 / S) * cv.s;
+            for ci in 0..n_cl {
+                let cid = 9000 + ci as u32;
+                let cx_d = h2(cid, 31) * cv.wext;
+                let cy_d = h2(cid, 32) * DH;
+                let fall = ((secs * 1700.0) + h2(cid, 33) * DH).rem_euclid(DH + 40.0);
+                let cy = cy_d - fall;
+                for j in 0..12u32 {
+                    let id = cid * 31 + j;
+                    let dx = (h2(id, 41) * 2.0 - 1.0) * 26.0;
+                    let dy = (h2(id, 42) * 2.0 - 1.0) * 8.0;
+                    let ln = 10.0 + h2(id, 43) * 14.0;
+                    let a = cluster_op * (0.4 + 0.6 * h2(id, 44));
+                    let x_d = (cx_d + dx).rem_euclid(cv.wext);
+                    let y_top_d = cy + dy - ln;
+                    let p0 = pt(cv.px_ext(x_d), cv.y(y_top_d + ln));
+                    let p1 = pt(cv.px_ext(x_d + tilt * ln), cv.y(y_top_d));
+                    if p0.y < cv.area.top - 4.0 || p0.y > cv.area.bottom + 4.0 || p1.y < cv.area.top - 4.0 || p1.y > cv.area.bottom + 4.0 {
+                        // ainda pode cruzar a tela se comprido; desenha mesmo assim
+                    }
+                    let _ = br.SetOpacity(a.clamp(0.0, 1.0));
+                    let _ = target.DrawLine(p0, p1, &br, w1, None);
+                }
+            }
+            for hi in 0..n_hero {
+                let id = 12000 + hi as u32;
+                let x_d = h2(id, 51) * cv.wext;
+                let phase = h2(id, 52);
+                let ln = 60.0f32;
+                let span = DH + 80.0;
+                let y_head = DH + 40.0 - (phase * span + 2200.0 * secs).rem_euclid(span);
+                let a = hero_op * (0.5 + 0.5 * h2(id, 53));
+                let p0 = pt(cv.px_ext(x_d), cv.y(y_head + ln));
+                let p1 = pt(cv.px_ext(x_d + tilt * ln), cv.y(y_head));
+                let _ = br.SetOpacity(a.clamp(0.0, 1.0));
+                let _ = target.DrawLine(p0, p1, &br, w2, None);
+            }
+        }
+    }
+
+    fn thunderstorm(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, kind: &str, day: bool, secs: f32) {
+        let base = thunder_base(kind, day);
+        let key = KEY_THUNDER + (if kind == "strongStorms" { 2 } else { 0 }) + if day { 0 } else { 1 };
+        self.full(target, cv, key, base, 1.0);
+        // celulas de flicker 480x480
+        let n_flicker = if kind == "isolatedThunderstorms" || kind == "scatteredThunderstorms" { 6 } else { 12 };
+        let peaks = [0.75f32, 0.25, 0.25, 1.0, 0.5, 0.75];
+        for i in 0..n_flicker {
+            let fid = 15000 + i as u32;
+            let fx = h2(fid, 71) * 640.0;
+            let fy = 1000.0 + h2(fid, 72) * 250.0;
+            let peak = peaks[(i % 6) as usize];
+            let pulse = 0.35 + 0.65 * (0.5 + 0.5 * (secs * (1.7 + h2(fid, 73) * 2.5) + h2(fid, 74) * 6.28).sin());
+            let op = 0.03 + 0.09 * peak * pulse;
+            self.spr(target, cv, Spr::Flicker, fx, fy, op.clamp(0.0, 1.0));
+        }
+        let phase = (secs + 0.10).rem_euclid(6.0);
+        let gauss = |x: f32, c: f32, s: f32| -> f32 { (-((x - c) / s).powi(2)).exp() };
+        let inten = (gauss(phase, 0.10, 0.045) + 0.7 * gauss(phase, 0.28, 0.05) + 0.35 * gauss(phase, 0.42, 0.04)).clamp(0.0, 1.2);
+        let mut bolt = true;
+        match kind {
+            "strongStorms" => {
+                self.rain_tile(target, cv, 0.05);
+                self.cluster_rain(target, cv, secs, 200.0, 100.0, -0.55, 0.3, 0.3234);
+            }
+            "thunderstorms" => {
+                self.cluster_rain(target, cv, secs, 100.0, 50.0, 0.0, 0.3, 0.3234);
+            }
+            "isolatedThunderstorms" => {
+                self.cluster_rain(target, cv, secs, 45.0, 10.0, 0.0, 0.3, 0.3234);
+            }
+            _ => {
+                self.rain_tile(target, cv, 0.05);
+                self.cluster_rain(target, cv, secs, 45.0, 10.0, 0.0, 0.15, 0.10);
+                bolt = false;
+            }
+        }
+        if bolt {
+            self.lightning(target, cv, secs, inten);
+        }
+        // flash (mais forte no topo)
+        unsafe {
+            let a_top = if day { 0.02f32 } else { 0.045f32 };
+            let vv = [0.0f32, 0.25, 0.5, 0.75, 1.0];
+            let stops: Vec<(f32, Cor)> = vv.iter().map(|&v| (v, col(1.0, 1.0, 1.0, a_top * (-v * 2.6).exp()))).collect();
+            if let Some(br) = lin_brush(target, &stops, pt(cv.area.left, cv.y(DH)), pt(cv.area.left, cv.y(0.0))) {
+                let _ = target.FillRectangle(&cv.area, &br);
+            }
+        }
+    }
+
+    fn lightning(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, secs: f32, intensity: f32) {
+        let cyc = ((secs + 0.10) / 6.0).floor() as u32;
+        let inten = intensity.clamp(0.0, 1.0);
+        // o raio permanece visivel durante o ciclo (com pulsacao); o flash/flicker seguem a intensidade
+        let gv = 0.45 + 0.55 * inten;
+        let bv = 0.62 + 0.38 * inten;
+        let mut rng: u64 = (cyc as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0xabcdef123456789 | 1;
+        fn fractal(rng: &mut u64, p0: (f32, f32), p1: (f32, f32), rough: f32, depth: u32, out: &mut Vec<(f32, f32)>) {
+            if depth == 0 {
+                out.push(p1);
+                return;
+            }
+            let mx = (p0.0 + p1.0) * 0.5 + rng_normal(rng) * rough;
+            let my = (p0.1 + p1.1) * 0.5 + rng_normal(rng) * rough * 0.35;
+            fractal(rng, p0, (mx, my), rough * 0.55, depth - 1, out);
+            fractal(rng, (mx, my), p1, rough * 0.55, depth - 1, out);
+        }
+        let x0 = 300.0 + rng_next(&mut rng) * 160.0;
+        let x1 = 280.0 + rng_next(&mut rng) * 200.0;
+        let mut pts: Vec<(f32, f32)> = vec![(x0, 760.0)];
+        fractal(&mut rng, (x0, 760.0), (x1, -60.0), 40.0, 6, &mut pts);
+        let to_screen = |p: (f32, f32), cv: &Canvas| -> Ponto { pt(cv.x(p.0), cv.y(p.1)) };
+        unsafe {
+            // brilho ao redor do raio
+            if let Some(gb) = rad_brush(
+                target,
+                &[
+                    (0.0, col(0.498, 0.749, 1.0, (0.21 * gv).min(1.0))),
+                    (30.0 / 320.0, col(0.498, 0.749, 1.0, (0.1595 * gv).min(1.0))),
+                    (95.0 / 320.0, col(0.498, 0.749, 1.0, (0.080 * gv).min(1.0))),
+                    (190.0 / 320.0, col(0.498, 0.749, 1.0, (0.028 * gv).min(1.0))),
+                    (1.0, col(0.498, 0.749, 1.0, 0.0)),
+                ],
+                pt(0.0, 0.0),
+                320.0 * cv.s,
+            ) {
+                for (k, p) in pts.iter().enumerate().step_by(4) {
+                    let _ = k;
+                    let sp = to_screen(*p, cv);
+                    let _ = gb.SetTransform(&crate::mat::trans(sp.x, sp.y));
+                    let _ = target.FillEllipse(&ell(pt(0.0, 0.0), 320.0 * cv.s, 320.0 * cv.s), &gb);
+                }
+                let _ = gb.SetTransform(&crate::mat::ident());
+            }
+            // ramos
+            if let Some(br) = solid(target, col(127.0 / 255.0, 191.0 / 255.0, 1.0, 1.0)) {
+                let mut i = 4usize;
+                while i + 8 < pts.len() {
+                    let (bx, by) = pts[i];
+                    let sgn = if (i / 11) % 2 == 0 { -1.0f32 } else { 1.0f32 };
+                    let end = (bx + sgn * (55.0 + rng_next(&mut rng) * 50.0), by - (70.0 + rng_next(&mut rng) * 60.0));
+                    let mut bp: Vec<(f32, f32)> = vec![(bx, by)];
+                    fractal(&mut rng, (bx, by), end, 13.0, 4, &mut bp);
+                    for j in 0..bp.len().saturating_sub(1) {
+                        let t = j as f32 / (bp.len() - 1).max(1) as f32;
+                        let _ = br.SetOpacity(((150.0 / 255.0) * (1.0 - t) * bv).clamp(0.0, 1.0));
+                        let _ = target.DrawLine(to_screen(bp[j], cv), to_screen(bp[j + 1], cv), &br, (2.4 * (1.0 - t)).max(1.0) * cv.s, None);
+                    }
+                    i += 11;
+                }
+            }
+            // raio principal em camadas
+            let layers: [(f32, Cor); 4] = [
+                (10.0 / S, col(127.0 / 255.0, 191.0 / 255.0, 1.0, (38.0 / 255.0 * bv).min(1.0))),
+                (5.0 / S, col(160.0 / 205.0, 205.0 / 255.0, 1.0, (95.0 / 255.0 * bv).min(1.0))),
+                (2.0 / S, col(215.0 / 255.0, 233.0 / 255.0, 1.0, (220.0 / 255.0 * bv).min(1.0))),
+                (1.0 / S, col(1.0, 1.0, 1.0, bv.min(1.0))),
+            ];
+            let spts: Vec<Ponto> = pts.iter().map(|p| to_screen(*p, cv)).collect();
+            for (wd, c) in layers {
+                if let Some(br) = solid(target, c) {
+                    crate::draw_polyline(target, &br, &spts, wd * cv.s, false, None);
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- tabelas de elevacao / keyframes (API v29)
+
+#[inline]
+fn fin(v: f32) -> f32 {
+    if v.is_finite() {
+        v
+    } else {
+        0.0
+    }
+}
+
+/// gradiente base pela tabela de elevacao solar (geracao 0=ventura, 1=sequoia, 2=tahoe, 3=golden_gate)
+pub fn elevation_gradient(generation: u8, table: &str, elevation: f32, is_pm: bool) -> Option<data::Grad> {
+    let rows = data::elevation_table(generation, table)?;
+    let e = fin(elevation).clamp(-90.0, 90.0);
+    let x = if is_pm { 180.0 - e } else { e };
+    let mut xs = [0f32; 25];
+    for i in 0..25 {
+        xs[i] = rows[i * 10];
+    }
+    let mut ch = [0f32; 9];
+    for c in 0..9 {
+        let mut ys = [0f32; 25];
+        for i in 0..25 {
+            ys[i] = rows[i * 10 + 1 + c];
+        }
+        ch[c] = interp1(x, &xs, &ys);
+    }
+    Some(data::Grad {
+        top: [ch[0], ch[1], ch[2]],
+        middle: [ch[3], ch[4], ch[5]],
+        bottom: [ch[6], ch[7], ch[8]],
+        middle_pos: 0.5,
+        bottom_pos: 1.0,
+    })
+}
+
+/// tabela de elevacao para uma condicao interna (nomes do pacote v29)
+pub fn cond_elevation_table(cond: &str) -> Option<&'static str> {
+    data::cond_elevation_table(cond)
+}
+
+/// projecao NDC do centro do sol (aspect padrao 640/1136)
+pub fn sun_ndc(cx: f32, cy_from_top: f32, aspect: Option<f32>) -> (f32, f32) {
+    let a = aspect.unwrap_or(DW / DH);
+    let start_x = cx * 22.6 - 11.3;
+    (start_x / (24.0 * a), ((1.0 - cy_from_top) * 45.6 - 22.8) / 24.0)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SunKeyframe {
+    pub cx: f32,
+    pub cy_from_top: f32,
+    pub ray_angle: f32,
+    pub rays_color: [f32; 4],
+    pub rainbow_path_opacity: f32,
+    pub iris_count: f32,
+    pub iris_length: f32,
+    pub iris_scale_freq: f32,
+    pub iris_scale_amp: f32,
+    pub ndc: (f32, f32),
+    pub frames: usize,
+}
+
+const SUN_KEYFRAME_HOURS: [f32; 9] = [0.0, 6.0, 6.5, 7.5, 12.0, 16.5, 17.5, 18.0, 24.0];
+const SUN_KEYFRAME_RAY_ANGLE: [f32; 9] = [80.0, 80.0, 45.0, 40.0, 0.0, -40.0, -45.0, -80.0, -80.0];
+const SUN_KEYFRAME_RAINBOW_PATH_OPACITY: [f32; 9] = [0.0, 0.0, 0.12, 0.25, 0.3, 0.25, 0.12, 0.0, 0.0];
+const SUN_KEYFRAME_IRIS_COUNT: [f32; 9] = [0.0, 0.0, 0.0, 10.0, 7.0, 3.0, 0.0, 0.0, 0.0];
+const SUN_KEYFRAME_IRIS_LENGTH: [f32; 9] = [0.0, 0.0, 0.0, 25.8, 15.0, 5.0, 0.0, 0.0, 0.0];
+const SUN_KEYFRAME_IRIS_SCALE_FREQ: [f32; 9] = [0.18, 0.18, 0.16, 0.1, 0.14, 0.18, 0.18, 0.18, 0.18];
+const SUN_KEYFRAME_IRIS_SCALE_AMP: [f32; 9] = [0.0, 0.0, 1.9, 1.9, 1.9, 0.5, 0.0, 0.0, 0.0];
+const SUN_KEYFRAME_CENTERS_VENTURA: [[(f32, f32); 9]; 4] = [
+    [(-2.0, 0.5), (-2.0, 0.5), (-0.1, 0.2), (0.1, 0.1), (0.5, 0.0), (0.9, 0.1), (1.1, 0.2), (3.0, 0.5), (3.0, 0.5)],
+    [(-2.0, 0.5), (-2.0, 0.3), (-0.3, 0.12), (0.0, 0.05), (0.5, 0.02), (1.0, 0.05), (1.3, 0.12), (3.0, 0.3), (3.0, 0.5)],
+    [(-2.0, 0.5), (-2.0, 0.35), (-0.45, 0.25), (-0.1, 0.18), (0.5, 0.1), (1.1, 0.18), (1.55, 0.25), (3.0, 0.35), (3.0, 0.5)],
+    [(-2.0, 0.5), (-2.0, 0.4), (-0.6, 0.36), (-0.4, 0.31), (0.5, 0.28), (1.4, 0.31), (1.55, 0.36), (3.0, 0.4), (3.0, 0.5)],
+];
+const SUN_KEYFRAME_RAYS_COLOR_VENTURA: [[f32; 4]; 9] = [
+    [1.0, 1.0, 1.0, 0.0],
+    [0.99, 0.67, 1.0, 0.0],
+    [0.35, 0.35, 0.35, 0.2],
+    [0.7, 0.7, 0.7, 0.2],
+    [0.7, 0.7, 0.7, 0.22],
+    [0.7, 0.7, 0.7, 0.2],
+    [0.35, 0.35, 0.35, 0.2],
+    [0.0, 0.0, 0.0, 0.0],
+    [0.0, 0.0, 0.0, 0.0],
+];
+
+/// keyframe interpolado do sol (geracao 0=ventura 4x9; 1..3 sequoia/tahoe/golden_gate)
+pub fn sun_keyframe(hour: f32, size_class: u32, sunrise_hour: f32, day_length: f32, generation: u8, aspect: Option<f32>) -> Option<SunKeyframe> {
+    let mut hours: Vec<f32> = Vec::new();
+    let mut vals: Vec<[f32; 13]> = Vec::new(); // hour, cx, cy, rayAngle, rgba, rainbow, irisCount, irisLength, freq, amp
+    if generation == 0 {
+        let ci = (size_class as usize).min(3);
+        for i in 0..9 {
+            let c = SUN_KEYFRAME_CENTERS_VENTURA[ci][i];
+            let col4 = SUN_KEYFRAME_RAYS_COLOR_VENTURA[i];
+            vals.push([
+                SUN_KEYFRAME_HOURS[i],
+                c.0,
+                c.1,
+                SUN_KEYFRAME_RAY_ANGLE[i],
+                col4[0],
+                col4[1],
+                col4[2],
+                col4[3],
+                SUN_KEYFRAME_RAINBOW_PATH_OPACITY[i],
+                SUN_KEYFRAME_IRIS_COUNT[i],
+                SUN_KEYFRAME_IRIS_LENGTH[i],
+                SUN_KEYFRAME_IRIS_SCALE_FREQ[i],
+                SUN_KEYFRAME_IRIS_SCALE_AMP[i],
+            ]);
+        }
+    } else {
+        let raw = data::sun_frames(generation, size_class)?;
+        for fr in raw.chunks_exact(13) {
+            vals.push([fr[0], fr[1], fr[2], fr[3], fr[4], fr[5], fr[6], fr[7], fr[8], fr[9], fr[10], fr[11], fr[12]]);
+        }
+    }
+    for v in &vals {
+        hours.push(6.0 + (v[0] - 6.0) * day_length / 12.0 + (sunrise_hour - 6.0));
+    }
+    let get = |k: usize| -> f32 {
+        let ys: Vec<f32> = vals.iter().map(|v| v[k]).collect();
+        interp1(hour, &hours, &ys)
+    };
+    let cx = get(1);
+    let cy = get(2);
+    Some(SunKeyframe {
+        cx,
+        cy_from_top: cy,
+        ray_angle: get(3),
+        rays_color: [get(4), get(5), get(6), get(7)],
+        rainbow_path_opacity: get(8),
+        iris_count: get(9),
+        iris_length: get(10),
+        iris_scale_freq: get(11),
+        iris_scale_amp: get(12),
+        ndc: sun_ndc(cx, cy, aspect),
+        frames: vals.len(),
+    })
+}
+
+/// posicao NDC da lua: (ndc_x, ndc_y, u, t)
+pub fn moon_ndc(rise_to_set: f32, elevation: f32) -> (f32, f32, f32, f32) {
+    let r = rise_to_set;
+    let u = 0.5 * r + 0.1 + if r > 0.5 { 0.3 } else { 0.0 };
+    let t = (elevation.max(30.0 * (u * std::f32::consts::PI).sin().powi(4)) / 45.0).clamp(0.0, 1.0);
+    (2.0 * u - 1.0, 0.4 + 0.45 * t, u, t)
+}
+/// escala da lua: lerp(range, clamp(elevacao/30)) * 0.855
+pub fn moon_scale(range: (f32, f32), elevation: f32) -> f32 {
+    let t = (elevation / 30.0).clamp(0.0, 1.0);
+    (range.0 + (range.1 - range.0) * t) * 0.855
+}
+/// (cx_d, cy_d, sprite_d) em unidades de desenho a partir de rise_to_set + elevation
+pub fn moon_design_position(rise_to_set: f32, elevation: f32, scale_range: (f32, f32)) -> (f32, f32, f32) {
+    let (nx, ny, _u, _t) = moon_ndc(rise_to_set, elevation);
+    let cx_d = (nx + 1.0) * 0.5 * DW;
+    let cy_d = (ny + 1.0) * 0.5 * DH;
+    let sprite_d = moon_scale(scale_range, elevation) / 750.0 / 0.24 / 2.0 * DH;
+    (cx_d, cy_d, sprite_d)
+}
+/// minimumElevationForSunAppearance = 9.0 graus (comparacao estrita)
+pub fn sun_above_minimum_elevation(elevation_degrees: f32) -> bool {
+    elevation_degrees > 9.0
 }
 
 #[cfg(test)]
@@ -1651,23 +2639,6 @@ mod tests {
     }
 
     #[test]
-    fn fields_hit_alpha_targets() {
-        for (name, k, target) in [
-            ("one", FieldKey::CumOne, 0.3753f32),
-            ("two", FieldKey::CumTwo, 0.1954),
-            ("three", FieldKey::CumThree, 0.2492),
-            ("fringe", FieldKey::Fringe, 0.0348),
-            ("cirrus", FieldKey::CirrusStreak, 0.035),
-            ("blanket", FieldKey::Blanket, 0.5722),
-        ] {
-            let f = build_field(k);
-            let m = f.alpha.iter().sum::<f32>() / f.alpha.len() as f32;
-            println!("field {name} {}x{} mean={m:.4} target={target}", f.w, f.h);
-            assert!((m - target).abs() < 0.03, "{name}: {m} vs {target}");
-        }
-    }
-
-    #[test]
     fn all_conditions_have_a_gradient() {
         for sky in [
             Sky::Clear,
@@ -1692,6 +2663,89 @@ mod tests {
                 let g = sky.grad(day);
                 assert!(g.top[0].is_finite() && g.bottom[2].is_finite());
             }
+        }
+    }
+
+    #[test]
+    fn ease_matches_swiftui_bezier() {
+        assert!((ease_in_out(0.0)).abs() < 1e-5);
+        assert!((ease_in_out(1.164) - 1.0).abs() < 1e-5);
+        // x(u)=0.5 em u=0.5 -> y=0.5
+        assert!((ease_in_out(0.5) - 0.5).abs() < 1e-4);
+        // diferenca maxima para o polinomio cubico antigo ocorre perto de t=0.2
+        assert!(ease_in_out(0.25) < 0.25);
+    }
+
+    #[test]
+    fn elevation_tables_are_wired_for_all_generations() {
+        // todos os 25 stops existem e o gradiente interpola os extremos
+        for (gen, table) in [(0u8, "default"), (1, "default_low"), (1, "overcast_mid"), (2, "default_high"), (3, "tornado")] {
+            let g = elevation_gradient(gen, table, -90.0, false).unwrap();
+            assert!(g.top.iter().all(|v| v.is_finite()));
+            let g2 = elevation_gradient(gen, table, 30.0, true).unwrap();
+            assert!(g2.bottom.iter().all(|v| v.is_finite()));
+        }
+        assert!(elevation_gradient(0, "default_mid", 10.0, false).is_none());
+        assert_eq!(cond_elevation_table("clear"), Some("default_low"));
+        assert_eq!(cond_elevation_table("foggy"), Some("overcast_low"));
+        assert_eq!(cond_elevation_table("cloudyHighAltitude"), Some("overcast_high"));
+        // values from params: ventura default at elevation -90
+        let g = elevation_gradient(0, "default", -90.0, false).unwrap();
+        assert!((g.top[0] - 0.0117647).abs() < 1e-4);
+        assert!((g.bottom[2] - 0.368627).abs() < 1e-4);
+    }
+
+    #[test]
+    fn sun_and_moon_keyframes_match_extracted_values() {
+        // ventura 7.5h sizeClass 1 -> centre (0, 0.05), rayAngle 40
+        let k = sun_keyframe(7.5, 1, 6.0, 12.0, 0, None).unwrap();
+        assert!((k.cx - 0.0).abs() < 1e-4);
+        assert!((k.cy_from_top - 0.05).abs() < 1e-4);
+        assert!((k.ray_angle - 40.0).abs() < 1e-3);
+        assert!((k.iris_count - 10.0).abs() < 1e-3);
+        // sequoia noon sizeClass 0
+        let k2 = sun_keyframe(12.0, 0, 6.0, 12.0, 1, None).unwrap();
+        assert_eq!(k2.frames, 9);
+        assert!((k2.ray_angle - 0.0).abs() < 1e-3);
+        // GG sizeClass 7 uses 11 frames
+        let k3 = sun_keyframe(12.0, 7, 6.0, 12.0, 3, None).unwrap();
+        assert_eq!(k3.frames, 11);
+        // NDC mapping at design aspect: cx=0.1, cy=0.1 -> within frame
+        let (nx, ny) = sun_ndc(0.1, 0.1, None);
+        assert!(nx < 0.0 && ny > 0.7);
+        assert!((nx + 0.6686).abs() < 1e-2 && (ny - 0.76).abs() < 1e-2);
+        // moon: rise_to_set 0 -> u=0.1, ndcX=-0.8; elevation 45 -> t=1 -> ndcY=0.85
+        let (mx, my, u, t) = moon_ndc(0.0, 45.0);
+        assert!((u - 0.1).abs() < 1e-5);
+        assert!((mx + 0.8).abs() < 1e-5);
+        assert!((t - 1.0).abs() < 1e-5);
+        assert!((my - 0.85).abs() < 1e-5);
+        let s = moon_scale((23.65, 26.4), 30.0);
+        assert!((s - 26.4 * 0.855).abs() < 1e-4);
+        let (cx, cy, sd) = moon_design_position(0.25, 30.0, (23.65, 26.4));
+        assert!((cx - 144.0).abs() < 1e-2); // u=0.225 -> ndcX=-0.55 -> cx=144
+        assert!(cy > 0.0 && sd > 0.0);
+        let (cx2, _cy2, _sd2) = moon_design_position(0.8, 0.0, (23.65, 26.4));
+        assert!((cx2 - 512.0).abs() < 1e-2); // r>0.5 acrescenta 0.3: u=0.8 -> ndcX=0.6 -> cx=512
+        assert!(sun_above_minimum_elevation(9.5));
+        assert!(!sun_above_minimum_elevation(9.0));
+    }
+
+    #[test]
+    fn fields_hit_alpha_targets() {
+        for (name, k, target) in [
+            ("one", FieldId::CumOne, 0.3753f32),
+            ("two", FieldId::CumTwo, 0.1954),
+            ("three", FieldId::CumThree, 0.2492),
+            ("fringe", FieldId::Fringe, 0.0348),
+            ("cirrus", FieldId::Cirrus, 0.035),
+            ("blanket", FieldId::CloudyBg, 0.5722),
+            ("patch", FieldId::Patch, 5244.0 / 21474.0),
+        ] {
+            let f = build_field(k);
+            let m = f.alpha.iter().sum::<f32>() / f.alpha.len() as f32;
+            println!("field {name} {}x{} mean={m:.4} target={target}", f.w, f.h);
+            assert!((m - target).abs() < 0.02, "{name}: {m} vs {target}");
         }
     }
 }
