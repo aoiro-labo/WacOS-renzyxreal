@@ -1499,17 +1499,20 @@ fn card_vento(r: RectF, wy: &Wx) {
     card_title(r, "wind", &heading("VENTO"));
     let s = ((r.right - r.left).min(r.bottom - r.top) / 144.0).max(0.5);
     let cx = (r.left + r.right) * 0.5;
-    let cy = r.top + 84.0 * s;
-    let rad = ((r.bottom - r.top - 36.0 * s) * 0.5)
-        .min((r.right - r.left) * 0.5 - 22.0 * s)
-        .clamp(24.0 * s, 50.0 * s);
+    let cy = r.top + 72.0 * s;
+    let rad = 41.5 * s;
     let c = pt(cx, cy);
-    // anel de marcas fino e denso (60 marcas, como no app do iPhone)
+    // anel de marcas fino e denso (60 posicoes, com vao nos pontos cardeais para os rotulos)
     let mut graus: Vec<(Ponto, Ponto)> = Vec::new();
     for k in 0..60 {
-        let an = k as f32 * PIF / 30.0;
+        let deg = k as f32 * 6.0;
+        let d_card = (deg % 90.0).min(90.0 - (deg % 90.0));
+        if d_card < 11.0 {
+            continue;
+        }
+        let an = deg.to_radians();
         let (s_, co) = (an.sin(), an.cos());
-        let r0 = rad - 4.6 * s;
+        let r0 = rad - 4.0 * s;
         graus.push((pt(c.x + s_ * r0, c.y - co * r0), pt(c.x + s_ * rad, c.y - co * rad)));
     }
     unsafe { ic_stroke_segs(&graus, w_(0.28), 1.0 * s); }
@@ -1517,10 +1520,10 @@ fn card_vento(r: RectF, wy: &Wx) {
     let an = (wy.dir + 180.0).to_radians();
     let (vx, vy) = (an.sin(), -an.cos());
     let r_in = rad * 0.55;
-    let tail = pt(c.x - vx * rad * 0.84, c.y - vy * rad * 0.84);
-    let tip = pt(c.x + vx * rad * 0.97, c.y + vy * rad * 0.97);
-    let head_len = 9.5 * s;
-    let head_hw = 4.2 * s;
+    let tail = pt(c.x - vx * rad * 0.88, c.y - vy * rad * 0.88);
+    let tip = pt(c.x + vx * rad * 0.99, c.y + vy * rad * 0.99);
+    let head_len = 11.0 * s;
+    let head_hw = 5.0 * s;
     let base = pt(tip.x - vx * head_len, tip.y - vy * head_len);
     let perp = pt(-vy, vx);
     let tri = [
@@ -1533,7 +1536,7 @@ fn card_vento(r: RectF, wy: &Wx) {
     }
     let haste = [
         (
-            pt(tail.x + vx * 2.6 * s, tail.y + vy * 2.6 * s),
+            pt(tail.x + vx * 3.2 * s, tail.y + vy * 3.2 * s),
             pt(c.x - vx * (r_in + 1.0 * s), c.y - vy * (r_in + 1.0 * s)),
         ),
         (
@@ -1541,24 +1544,27 @@ fn card_vento(r: RectF, wy: &Wx) {
             pt(base.x + vx * 1.5 * s, base.y + vy * 1.5 * s),
         ),
     ];
-    unsafe { ic_stroke_segs(&haste, rgb(255, 255, 255, 0.97), 2.3 * s); }
-    circle(tail, 3.1 * s, rgb(255, 255, 255, 0.97), true, 0.0);
+    unsafe { ic_stroke_segs(&haste, rgb(255, 255, 255, 0.97), 2.4 * s); }
+    circle(tail, 3.8 * s, rgb(255, 255, 255, 0.97), true, 0.0);
     // disco central sutil: esconde o eixo atras dos valores
     circle(c, r_in, col(0.02, 0.08, 0.18, 0.08), true, 0.0);
-    circle(c, r_in, w_(0.12), false, 0.8 * s);
-    // direcoes cardeais
-    let lr = rad * 0.68;
+    circle(c, r_in, w_(0.09), false, 0.8 * s);
+    // direcoes cardeais sobre o anel de marcas
+    let lr = rad * 0.90;
     for k in 0..4 {
         let an = k as f32 * PIF / 2.0;
         let (s_, co) = (an.sin(), an.cos());
         let lp = pt(c.x + s_ * lr, c.y - co * lr);
         let ls = idioma::compass(k);
-        text(&ls, tf("cmpdir"), rf(lp.x - 20.0 * s, lp.y - 7.0 * s, lp.x + 20.0 * s, lp.y + 8.0 * s), rgb(255, 255, 255, 0.86));
+        text(&ls, tf("cmpdir"), rf(lp.x - 20.0 * s, lp.y - 7.0 * s, lp.x + 20.0 * s, lp.y + 8.0 * s), rgb(255, 255, 255, 0.88));
     }
     // valores centrais
     let (val, uni) = vel_parts(wy.wind);
-    text(&val, tf("cmpval"), rf(cx - 42.0 * s, cy - 18.5 * s, cx + 42.0 * s, cy + 5.5 * s), rgb(255, 255, 255, 1.0));
-    text(&uni, tf("cmpms"), rf(cx - 42.0 * s, cy - 2.0 * s, cx + 42.0 * s, cy + 12.0 * s), rgb(255, 255, 255, 0.88));
+    text(&val, tf("cmpval"), rf(cx - 42.0 * s, cy - 20.6 * s, cx + 42.0 * s, cy + 3.4 * s), rgb(255, 255, 255, 1.0));
+    text(&uni, tf("cmpunit"), rf(cx - 42.0 * s, cy + 0.4 * s, cx + 42.0 * s, cy + 15.4 * s), rgb(255, 255, 255, 0.88));
+    // rajada na base, como no app do iPhone
+    let (gv, gu) = vel_parts(wy.gust);
+    text(&format!("{}: {} {}", tr("Rajadas"), gv, gu), tf("gustlbl"), rf(r.left + 10.0 * s, r.top + 120.0 * s, r.right - 8.0 * s, r.top + 136.0 * s), rgb(255, 255, 255, 0.94));
     hit(34, 0, r);
 }
 
@@ -1684,12 +1690,12 @@ fn card_sol(r: RectF, wy: &Wx, now: f64) {
         (hm_of(d0.set, wy.off), tr("Nascer do sol: "), hm_of(d0.rise, wy.off), 1.0f32, false)
     };
     // hora grande (como no app: 29 px, regular, alinhada a esquerda)
-    text(&grande, tf("solbig"), rf(l, r.top + 27.0 * s, rr, r.top + 62.0 * s), rgb(255, 255, 255, 1.0));
+    text(&grande, tf("solbig"), rf(l, r.top + 30.4 * s, rr, r.top + 65.0 * s), rgb(255, 255, 255, 1.0));
     // onda do sol: cruza o horizonte em 25% e 75% da largura; abaixo do horizonte fica escura
     let bx0 = r.left;
     let bx1 = r.right;
-    let base = r.top + 89.0 * s;
-    let amp = 16.5 * s;
+    let base = r.top + 87.0 * s;
+    let amp = 16.2 * s;
     let u0 = 0.25f32;
     let u1 = 0.75f32;
     let ponto = |u: f32| -> Ponto { pt(bx0 + (bx1 - bx0) * u, base - ((u - u0) * std::f32::consts::TAU).sin() * amp) };
@@ -1698,20 +1704,20 @@ fn card_sol(r: RectF, wy: &Wx, now: f64) {
         (0..=n).map(|k| ponto(ua + (ub - ua) * k as f32 / n as f32)).collect()
     };
     unsafe {
-        ic_stroke_poly(&arco(0.0, u0), rgb(8, 24, 48, 0.34), 2.4 * s);
-        ic_stroke_poly(&arco(u1, 1.0), rgb(8, 24, 48, 0.34), 2.4 * s);
-        ic_stroke_poly(&arco(u0, u1), rgb(255, 255, 255, 0.52), 2.4 * s);
+        ic_stroke_poly(&arco(0.0, u0), rgb(8, 24, 48, 0.34), 2.2 * s);
+        ic_stroke_poly(&arco(u1, 1.0), rgb(8, 24, 48, 0.34), 2.2 * s);
+        ic_stroke_poly(&arco(u0, u1), rgb(255, 255, 255, 0.52), 2.2 * s);
     }
     // linha do horizonte
-    fill(rf(bx0, base - 0.5 * s, bx1, base + 0.5 * s), rgb(255, 255, 255, 0.42), 0.0);
+    fill(rf(bx0, base - 0.4 * s, bx1, base + 0.4 * s), rgb(255, 255, 255, 0.45), 0.0);
     // sol: ponto branco com brilho suave sobre o arco
     let px = |f: f32| bx0 + (bx1 - bx0) * (u0 + (u1 - u0) * f);
     let py = |f: f32| base - (f * PIF).sin() * amp;
     if aceso {
         let sc = pt(px(frac), py(frac));
-        circle(sc, 9.5 * s, rgb(255, 255, 255, 0.10), true, 0.0);
-        circle(sc, 6.8 * s, rgb(255, 255, 255, 0.18), true, 0.0);
-        circle(sc, 4.4 * s, rgb(255, 255, 255, 1.0), true, 0.0);
+        circle(sc, 10.5 * s, rgb(255, 255, 255, 0.09), true, 0.0);
+        circle(sc, 7.6 * s, rgb(255, 255, 255, 0.16), true, 0.0);
+        circle(sc, 5.0 * s, rgb(255, 255, 255, 1.0), true, 0.0);
     } else {
         let f = if frac >= 0.99 { 1.0 } else { 0.0 };
         let sc = pt(px(f), py(f));
@@ -1746,37 +1752,29 @@ fn card_pressao(r: RectF, wy: &Wx, now: f64) {
     let s = ((r.right - r.left).min(r.bottom - r.top) / 144.0).max(0.5);
     let cx = (r.left + r.right) * 0.5;
     let cy = r.top + 84.0 * s;
-    let rad = 48.0 * s;
+    let rad = 45.5 * s;
     let c = pt(cx, cy);
-    // 980..1050 hPa no arco de -120 a +120 graus (0 = topo, sentido horario)
-    let frac = ((p - 980.0) / 70.0).clamp(0.0, 1.0);
-    let ang = |f: f32| (-120.0 + 240.0 * f).to_radians();
+    // 960..1070 hPa no arco de -126 a +126 graus (43 marcas a cada 6 graus)
+    let frac = ((p - 960.0) / 110.0).clamp(0.0, 1.0);
+    let ang = |f: f32| (-126.0 + 252.0 * f).to_radians();
     let a_agulha = ang(frac);
-    let n = 60usize;
-    let mut base: Vec<(Ponto, Ponto)> = Vec::new();
-    let mut acesas: Vec<(Ponto, Ponto)> = Vec::new();
-    for k in 0..=n {
-        let a = ang(k as f32 / n as f32);
+    let mut marcas: Vec<(Ponto, Ponto)> = Vec::new();
+    for k in 0..=42 {
+        let a = ang(k as f32 / 42.0);
         let (s_, co) = (a.sin(), a.cos());
         let r1 = rad;
-        let r0 = rad - 9.0 * s;
-        let seg = (pt(c.x + s_ * r0, c.y - co * r0), pt(c.x + s_ * r1, c.y - co * r1));
-        if (a - a_agulha).abs() <= 0.30 {
-            acesas.push(seg);
-        } else {
-            base.push(seg);
-        }
+        let r0 = rad - 4.6 * s;
+        marcas.push((pt(c.x + s_ * r0, c.y - co * r0), pt(c.x + s_ * r1, c.y - co * r1)));
     }
-    unsafe { ic_stroke_segs(&base, w_(0.28), 1.5 * s); }
-    unsafe { ic_stroke_segs(&acesas, rgb(255, 255, 255, 0.86), 1.5 * s); }
+    unsafe { ic_stroke_segs(&marcas, w_(0.27), 1.5 * s); }
     // agulha
     let (sn, cn) = (a_agulha.sin(), a_agulha.cos());
     let agulha = [(
-        pt(c.x + sn * rad * 0.66, c.y - cn * rad * 0.66),
-        pt(c.x + sn * rad * 1.03, c.y - cn * rad * 1.03),
+        pt(c.x + sn * rad * 0.82, c.y - cn * rad * 0.82),
+        pt(c.x + sn * rad * 1.14, c.y - cn * rad * 1.14),
     )];
-    unsafe { ic_stroke_segs(&agulha, rgb(255, 255, 255, 0.97), 4.4 * s); }
-    // tendencia (ultimas 3 h): seta acima do valor
+    unsafe { ic_stroke_segs(&agulha, rgb(255, 255, 255, 0.97), 5.0 * s); }
+    // tendencia (ultimas 3 h): seta acima do valor; estavel = "=" (como no app do iPhone)
     let tend: i32 = if let Some(h) = wy.hours.iter().rev().find(|h| h.t <= now - 3.0 * 3600.0 + 900.0 && h.press > 0.0) {
         let d = p - h.press;
         if d >= 1.0 { 1 } else if d <= -1.0 { -1 } else { 0 }
@@ -1786,25 +1784,24 @@ fn card_pressao(r: RectF, wy: &Wx, now: f64) {
     } else {
         0
     };
-    let ya = cy - 16.5 * s;
+    let ya = cy - 19.3 * s;
     if tend != 0 {
         let hh = 6.0 * s;
-        let hw = 4.8 * s;
+        let hw = 5.0 * s;
         let tip = pt(cx, ya - tend as f32 * hh);
         let segs = [
             (pt(cx, ya + tend as f32 * hh), pt(cx, ya - tend as f32 * (hh - 1.2 * s))),
             (tip, pt(cx - hw, ya - tend as f32 * (hh - 4.6 * s))),
             (tip, pt(cx + hw, ya - tend as f32 * (hh - 4.6 * s))),
         ];
-        unsafe { ic_stroke_segs(&segs, rgb(255, 255, 255, 0.95), 2.0 * s); }
-    } else {
-        // pressao estavel: sinal "=" (duas barras curtas), como no app do iPhone
-        let hw = 4.8 * s;
-        let segs = [
-            (pt(cx - hw, ya - 2.3 * s), pt(cx + hw, ya - 2.3 * s)),
-            (pt(cx - hw, ya + 2.3 * s), pt(cx + hw, ya + 2.3 * s)),
-        ];
         unsafe { ic_stroke_segs(&segs, rgb(255, 255, 255, 0.95), 2.1 * s); }
+    } else {
+        let hw = 6.0 * s;
+        let segs = [
+            (pt(cx - hw, ya - 2.8 * s), pt(cx + hw, ya - 2.8 * s)),
+            (pt(cx - hw, ya + 2.8 * s), pt(cx + hw, ya + 2.8 * s)),
+        ];
+        unsafe { ic_stroke_segs(&segs, rgb(255, 255, 255, 0.95), 2.5 * s); }
     }
     // numero + unidade + rotulos
     let ds = (p.round() as i32).to_string();
@@ -1815,10 +1812,10 @@ fn card_pressao(r: RectF, wy: &Wx, now: f64) {
         }
         txt.push(ch);
     }
-    text(&txt, tf("pressval"), rf(cx - 48.0 * s, cy - 8.0 * s, cx + 48.0 * s, cy + 16.0 * s), rgb(255, 255, 255, 1.0));
-    text("hPa", tf("pressunit"), rf(cx - 40.0 * s, cy + 10.5 * s, cx + 40.0 * s, cy + 25.0 * s), rgb(255, 255, 255, 0.86));
-    text(&tr("Baixa"), tf("presslbl"), rf(cx - 56.0 * s, cy + 22.5 * s, cx - 2.0 * s, cy + 37.0 * s), rgb(255, 255, 255, 0.86));
-    text(&tr("Alta"), tf("presslbl"), rf(cx + 2.0 * s, cy + 22.5 * s, cx + 56.0 * s, cy + 37.0 * s), rgb(255, 255, 255, 0.86));
+    text(&txt, tf("pressval"), rf(cx - 48.0 * s, cy - 12.0 * s, cx + 48.0 * s, cy + 12.0 * s), rgb(255, 255, 255, 1.0));
+    text("hPa", tf("pressunit"), rf(cx - 40.0 * s, cy + 6.5 * s, cx + 40.0 * s, cy + 20.5 * s), rgb(255, 255, 255, 0.88));
+    text(&tr("Baixa"), tf("presslbl"), rf(cx - 40.0 * s, cy + 35.2 * s, cx - 4.6 * s, cy + 49.5 * s), rgb(255, 255, 255, 0.88));
+    text(&tr("Alta"), tf("presslbl"), rf(cx + 4.6 * s, cy + 35.2 * s, cx + 40.0 * s, cy + 49.5 * s), rgb(255, 255, 255, 0.88));
     hit(39, 0, r);
 }
 

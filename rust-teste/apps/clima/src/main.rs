@@ -2430,12 +2430,13 @@ fn main() {
         ("bigvalr", f(26.0, DWRITE_FONT_WEIGHT_NORMAL, T, false, Some(&disp))),
         ("solbig", f(29.0, DWRITE_FONT_WEIGHT_NORMAL, L, false, Some(&disp))),
         ("cmpval", f(18.0, sb_, C, false, Some(&disp))),
-        ("pressval", f(18.5, sb_, C, false, Some(&disp))),
+        ("pressval", f(17.2, sb_, C, false, Some(&disp))),
         ("cmpunit", f(11.5, sb_, C, false, None)),
         ("cmpms", f(10.5, sb_, C, false, None)),
-        ("pressunit", f(11.5, sb_, C, false, None)),
+        ("pressunit", f(11.0, sb_, C, false, None)),
         ("cmpdir", f(9.0, sb_, C, false, None)),
-        ("presslbl", f(10.0, sb_, C, false, None)),
+        ("presslbl", f(12.0, sb_, C, false, None)),
+        ("gustlbl", f(13.0, me, L, false, None)),
         ("sub", f(13.0, sb_, L, false, None)),
         ("desc", {
             let d = f(12.0, me, L, true, None);
