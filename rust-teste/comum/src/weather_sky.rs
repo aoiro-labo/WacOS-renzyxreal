@@ -127,6 +127,35 @@ impl Sky {
         let g = self.grad(day);
         (col(g.top[0], g.top[1], g.top[2], 1.0), col(g.middle[0], g.middle[1], g.middle[2], 1.0))
     }
+
+    /// Cor efetiva do fundo no ponto (xd, yd) em coordenadas de projeto do ceu (640x1136,
+    /// origem no canto superior esquerdo): gradiente da cena + halo solar quente (quando dia).
+    /// Usada para calibrar os tiles como material translucido do sistema (blur 15 + chroma 1.85
+    /// + cinza 46 a 30%).
+    pub fn backdrop_at(self, day: bool, xd: f32, yd: f32, sun: (f32, f32)) -> [f32; 3] {
+        let v = (yd / DH).clamp(0.0, 1.0);
+        let mut c = if day && self == Sky::Clear {
+            let g = data::Grad {
+                top: [0.0, 71.0 / 255.0, 140.0 / 255.0],
+                middle: [46.0 / 255.0, 117.0 / 255.0, 184.0 / 255.0],
+                bottom: [108.0 / 255.0, 166.0 / 255.0, 223.0 / 255.0],
+                middle_pos: 0.5237,
+                bottom_pos: 1.0,
+            };
+            let c = grad_color(&g, v);
+            let hz = smoothstep(0.45, 1.0, v) * 0.10;
+            [c[0] * (1.0 - hz) + 0.55 * hz, c[1] * (1.0 - hz) + 0.70 * hz, c[2] * (1.0 - hz) + 0.88 * hz]
+        } else {
+            grad_color(&self.grad(day), v)
+        };
+        if day {
+            let dx = xd - sun.0;
+            let dy = yd - sun.1;
+            let a = (0.481 * (-(dx * dx + dy * dy).sqrt() / 423.0).exp()).clamp(0.0, 1.0);
+            c = [c[0] * (1.0 - a) + a, c[1] * (1.0 - a) + 0.890 * a, c[2] * (1.0 - a) + 0.829 * a];
+        }
+        c
+    }
 }
 
 /// condicao interna (apelido) para a composicao v29

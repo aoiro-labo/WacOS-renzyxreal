@@ -14,8 +14,23 @@ fn tema_atual() -> comum::tema::Tema {
 fn pop_azul() -> bool {
     matches!(tema_atual(), comum::tema::Tema::Tahoe | comum::tema::Tema::GoldenGate)
 }
-const SB: f32 = 270.0;
-const CARD_R: f32 = 16.0;
+/// Largura da barra lateral por geracao (ideal; min/max constantes de cada sistema).
+fn sb_w() -> f32 {
+    match tema_atual() {
+        comum::tema::Tema::Leopard => 200.0,     // Ventura medido
+        comum::tema::Tema::Sequoia => 240.0,     // min 160 / ideal 240 / max 320
+        comum::tema::Tema::Tahoe => 272.0,       // Solarium ativo: 248 / 272 / 360
+        comum::tema::Tema::GoldenGate => 272.0,  // 248 / 272 / 360
+    }
+}
+/// Raio dos tiles: Ventura medido r=8; Tahoe/Golden Gate (vidro) constante candidata 18.
+fn card_r() -> f32 {
+    if pop_azul() {
+        18.0
+    } else {
+        8.0
+    }
+}
 const PIF: f32 = std::f32::consts::PI;
 pub(super) const SWIPE_W: f32 = 84.0;
 
@@ -116,25 +131,59 @@ unsafe fn botao_vidro_liquido(r: RectF, escuro: bool) {
     comum::vidro::borda(rt(), r, rad, 1.0, escuro, 1.0, true, 1.0, -1.0, -1.0);
 }
 
+/// Material dos tiles (receita weather-material: blur 15, saturação 2.0 → chroma efetiva 1.85,
+/// cinza 46 a 30%). Aplicado sobre a cor efetiva do céu atrás do tile (gradiente + halo solar),
+/// preservando o gradiente vertical do fundo (não é cor única).
+fn calib_tile(c: [f32; 3]) -> Cor {
+    let l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    let g = 46.0 / 255.0;
+    let mut o = [0f32; 3];
+    for k in 0..3 {
+        let s = (l + (c[k] - l) * 1.85).clamp(0.0, 1.0);
+        o[k] = (0.70 * s + 0.30 * g).clamp(0.0, 1.0);
+    }
+    rgb((o[0] * 255.0).round() as i32, (o[1] * 255.0).round() as i32, (o[2] * 255.0).round() as i32, 1.0)
+}
+
+fn tile_surface(r: RectF) -> (Cor, Cor, Cor) {
+    // medido (Ventura): dia #2268AC–#2E72B0 / noite #1A1E2A sobre #121720
+    let fallback = |day: bool| {
+        if day {
+            (rgb(46, 112, 176, 1.0), rgb(47, 116, 181, 1.0), rgb(48, 120, 186, 1.0))
+        } else {
+            (rgb(26, 30, 42, 1.0), rgb(28, 32, 45, 1.0), rgb(30, 34, 48, 1.0))
+        }
+    };
+    let sel = a().sel;
+    let Some(area) = a().sky_area else { return fallback(false) };
+    let Some(pl) = (if sel >= 0 { a().places.get(sel as usize) } else { None }) else { return fallback(false) };
+    if !pl.wx.ok {
+        return fallback(false);
+    }
+    let day = pl.wx.day;
+    let aw = (area.right - area.left).max(1.0);
+    let ah = (area.bottom - area.top).max(1.0);
+    let scene = Sky::from_code(pl.wx.code);
+    let s = if ah < 240.0 || aw < 420.0 { (aw / 640.0).max(0.02) } else { 1.0 };
+    let x0rel = if aw <= 640.0 * s { 0.0 } else { (aw - 640.0 * s) * 0.5 };
+    // sol em coordenadas de projeto (xc=110, y de baixo=1078 -> y do topo=58)
+    let sun = (110.0, 1136.0 - 1078.0);
+    let cx = (r.left + r.right) * 0.5 - area.left;
+    let xd = (cx - x0rel) / s;
+    let sample = |yy: f32| -> Cor { calib_tile(scene.backdrop_at(day, xd, (yy - area.top) / s, sun)) };
+    (sample(r.top), sample((r.top + r.bottom) * 0.5), sample(r.bottom))
+}
+
 fn glass_card(r: RectF) {
-    // dia: vidro azul translucido (guias Ventura/Sequoia/Tahoe/Golden Gate davam ~rgb(56,130,200));
-    // noite: painel escuro azul-acinzentado (refs noturnas ~rgb(34,40,50))
-    let claro = CARD_CLARO.load(std::sync::atomic::Ordering::Relaxed);
+    let (top, mid, bot) = tile_surface(r);
+    let rad = card_r();
     unsafe {
-        let (top, bot, gloss, borda) = if claro {
-            (col(0.02, 0.37, 0.72, 0.42), col(0.02, 0.32, 0.68, 0.38), 0.09, 0.16)
+        if let Some(lg) = linear(rt(), &[(0.0, top), (0.5, mid), (1.0, bot)], pt(r.left, r.top), pt(r.left, r.bottom)) {
+            rt().FillRoundedRectangle(&rr(r, rad, rad), &lg);
         } else {
-            (col(0.145, 0.180, 0.240, 0.62), col(0.095, 0.125, 0.185, 0.56), 0.055, 0.12)
-        };
-        if let Some(lg) = linear(rt(), &[(0.0, top), (1.0, bot)], pt(r.left, r.top), pt(r.left, r.bottom)) {
-            rt().FillRoundedRectangle(&rr(r, CARD_R, CARD_R), &lg);
-        } else {
-            fill(r, top, CARD_R);
+            fill(r, top, rad);
         }
-        if let Some(gl) = linear(rt(), &[(0.0, col(1.0, 1.0, 1.0, gloss)), (1.0, col(1.0, 1.0, 1.0, 0.0))], pt(r.left, r.top), pt(r.left, r.top + 46.0)) {
-            rt().FillRoundedRectangle(&rr(r, CARD_R, CARD_R), &gl);
-        }
-        stroke_rect(rf(r.left + 0.25, r.top + 0.25, r.right - 0.25, r.bottom - 0.25), w_(borda), CARD_R - 0.25, 0.6);
+        stroke_rect(rf(r.left + 0.25, r.top + 0.25, r.right - 0.25, r.bottom - 0.25), w_(0.10), rad - 0.25, 0.6);
     }
 }
 
@@ -259,9 +308,9 @@ unsafe fn hdr_icon(kind: &str, cx: f32, cy: f32, c: Cor) {
 
 fn card_title(r: RectF, icon: &str, title: &str) {
     unsafe {
-        hdr_icon(icon, r.left + 20.0, r.top + 17.0, w_(0.72));
+        hdr_icon(icon, r.left + 17.0, r.top + 17.0, w_(0.72));
     }
-    text(title, tf("hdrg"), rf(r.left + 32.0, r.top + 8.0, r.right - 12.0, r.top + 26.0), w_(0.78));
+    text(title, tf("hdrg"), rf(r.left + 29.0, r.top + 8.0, r.right - 10.0, r.top + 26.0), w_(0.78));
 }
 
 // ---------------------------------------------------------------- glifos do tempo (simbolos multicor)
@@ -1214,22 +1263,69 @@ fn sidebar_card(i: usize, r: RectF, dark: bool, text_c: Cor, gray: Cor, photo: &
 
 // ---------------------------------------------------------------- cabeçalho, faixa por hora
 
+/// Titulos dos tiles: em ingles a fonte pt e maiuscula; o guia usa Title Case ("Air Quality",
+/// "UV Index", "10 Day Forecast", "Sunrise and Sunset"...). Em GG+jp o diario vira "1日ごとの天気予報".
+fn heading(key: &str) -> String {
+    if comum::idioma::en() {
+        return match key {
+            "PREVISÃO PARA 10 DIAS" => "10 Day Forecast",
+            "QUALIDADE DO AR" => "Air Quality",
+            "ÍNDICE UV" => "UV Index",
+            "NASCER E PÔR DO SOL" => "Sunrise and Sunset",
+            "VENTO" => "Wind",
+            "PRECIPITAÇÃO" => "Precipitation",
+            "SENSAÇÃO" => "Feels Like",
+            "UMIDADE" => "Humidity",
+            "LUA" => "Moon",
+            "PRESSÃO" => "Pressure",
+            "VISIBILIDADE" => "Visibility",
+            "MAPA" => "Map",
+            _ => return tr(key),
+        }
+        .to_string();
+    }
+    if key == "PREVISÃO PARA 10 DIAS" && tema_atual() == comum::tema::Tema::GoldenGate && is_ja_ui() {
+        return "1日ごとの天気予報".to_string();
+    }
+    tr(key)
+}
+
 fn header(l: f32, larg: f32, pl: &Place, sel: i32) {
     let wcol = rgb(255, 255, 255, 1.0);
     let meu = sel == 0;
-    if meu {
-        text(&tr("Meu Local").to_uppercase(), tf("labelg"), rf(l, 64.0, l + larg, 80.0), w_(0.82));
-    }
-    let cy = if meu { 76.0 } else { 88.0 };
-    text(&pl.name, tf("cityg"), rf(l, cy, l + larg, cy + 26.0), wcol);
-    text(&format!(" {}", graus(pl.wx.temp)), tf("tempg"), rf(l, 98.0, l + larg, 164.0), wcol);
     let wy = &pl.wx;
-    text(&cond_text_dia(wy.code, wy.day), tf("condg"), rf(l, 156.0, l + larg, 176.0), wcol);
+    if pop_azul() {
+        if meu {
+            text(&tr("Meu Local").to_uppercase(), tf("labelg"), rf(l, 64.0, l + larg, 80.0), w_(0.82));
+        }
+        let cy = if meu { 76.0 } else { 88.0 };
+        text(&pl.name, tf("cityg"), rf(l, cy, l + larg, cy + 26.0), wcol);
+        text(&format!(" {}", graus(wy.temp)), tf("tempg"), rf(l, 98.0, l + larg, 164.0), wcol);
+        text(&cond_text_dia(wy.code, wy.day), tf("condg"), rf(l, 156.0, l + larg, 176.0), wcol);
+        if let Some(d0) = wy.days.first() {
+            text(
+                &cf!(tr("Máx.: %d°  Mín.: %d°"), tf_(d0.hi).round() as i32, tf_(d0.lo).round() as i32),
+                tf("condg"),
+                rf(l, 174.0, l + larg, 192.0),
+                wcol,
+            );
+        }
+        return;
+    }
+    // Ventura medido: nome y77-97, temperatura y106-148, condicao y160-170, max/min y184-195,
+    // tile horario em y=252. As caixas de texto tem ~4-11 px de folga de linha acima do glifo.
+    if meu {
+        text(&tr("Meu Local").to_uppercase(), tf("labelg"), rf(l, 48.0, l + larg, 64.0), w_(0.82));
+    }
+    let cy = if meu { 64.0 } else { 72.0 };
+    text(&pl.name, tf("cityg"), rf(l, cy, l + larg, cy + 30.0), wcol);
+    text(&format!(" {}", graus(wy.temp)), tf("tempg"), rf(l, 96.0, l + larg, 168.0), wcol);
+    text(&cond_text_dia(wy.code, wy.day), tf("condg"), rf(l, 154.0, l + larg, 174.0), wcol);
     if let Some(d0) = wy.days.first() {
         text(
             &cf!(tr("Máx.: %d°  Mín.: %d°"), tf_(d0.hi).round() as i32, tf_(d0.lo).round() as i32),
             tf("condg"),
-            rf(l, 174.0, l + larg, 192.0),
+            rf(l, 178.0, l + larg, 198.0),
             wcol,
         );
     }
@@ -1312,7 +1408,7 @@ fn hourly_card(hc: RectF, wy: &Wx, now: f64) {
 
 fn card_diario(r: RectF, wy: &Wx, now: f64) {
     glass_card(r);
-    card_title(r, "cal", &tr("PREVISÃO PARA 10 DIAS"));
+    card_title(r, "cal", &heading("PREVISÃO PARA 10 DIAS"));
     if wy.days.is_empty() {
         return;
     }
@@ -1331,11 +1427,11 @@ fn card_diario(r: RectF, wy: &Wx, now: f64) {
         let yy = top0 + k as f32 * rh;
         let row = rf(r.left + 4.0, yy, r.right - 4.0, yy + rh);
         if k > 0 {
-            fill(rf(r.left + 14.0, yy, r.right - 14.0, yy + 0.5), w_(0.16), 0.0);
+            fill(rf(r.left + 10.0, yy, r.right - 10.0, yy + 0.5), w_(0.16), 0.0);
         }
         let cy = yy + rh * 0.5;
         let nome = if k == 0 { tr("Hoje") } else { weekday_short(wday_of(d.t + 12.0 * 3600.0, wy.off)) };
-        text(&nome, tf("dayname"), rf(r.left + 14.0, cy - 14.0, icon_cx - 14.0, cy + 14.0), rgb(255, 255, 255, 1.0));
+        text(&nome, tf("dayname"), rf(r.left + 10.0, cy - 14.0, icon_cx - 14.0, cy + 14.0), rgb(255, 255, 255, 1.0));
         unsafe {
             weather_glyph(d.code, true, icon_cx, cy - 2.0, 21.0);
         }
@@ -1378,8 +1474,8 @@ fn card_condicoes(r: RectF, wy: &Wx, now: f64) {
     // hora atual e proximas 5 horas
     let start = wy.hours.iter().rposition(|h| h.t <= now).unwrap_or(0);
     let n = 6usize;
-    let x0 = r.left + 14.0;
-    let x1 = r.right - 14.0;
+    let x0 = r.left + 10.0;
+    let x1 = r.right - 10.0;
     let cw = (x1 - x0) / n as f32;
     for k in 0..n {
         let cx = x0 + cw * (k as f32 + 0.5);
@@ -1421,20 +1517,20 @@ fn card_temperatura(r: RectF, wy: &Wx, now: f64) {
     glass_card(r);
     card_title(r, "temp", &tr("Temperatura"));
     let _ = now;
-    text(&graus(wy.temp), tf("bigval"), rf(r.left + 14.0, r.top + 22.0, r.right - 62.0, r.top + 56.0), rgb(255, 255, 255, 1.0));
+    text(&graus(wy.temp), tf("bigval"), rf(r.left + 10.0, r.top + 22.0, r.right - 62.0, r.top + 56.0), rgb(255, 255, 255, 1.0));
     unsafe {
         weather_glyph(wy.code, wy.day, r.right - 34.0, r.top + 46.0, 44.0);
     }
     if let Some(d0) = wy.days.first() {
         let hl = cf!(tr("Máx.: %d°  Mín.: %d°"), tf_(d0.hi).round() as i32, tf_(d0.lo).round() as i32);
-        text(&hl, tf("metric"), rf(r.left + 14.0, r.top + 56.0, r.right - 14.0, r.top + 74.0), w_(0.78));
+        text(&hl, tf("metric"), rf(r.left + 10.0, r.top + 56.0, r.right - 10.0, r.top + 74.0), w_(0.78));
     }
     let vals = temp_vals(wy, 0);
     let dense = catmull_dense(&vals);
     let lo = vals.iter().cloned().fold(f32::INFINITY, f32::min);
     let hi = vals.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
     let span = (hi - lo).max(1.0);
-    let (x0, x1) = (r.left + 14.0, r.right - 14.0);
+    let (x0, x1) = (r.left + 10.0, r.right - 10.0);
     let (y0, y1) = (r.top + 84.0, r.bottom - 10.0);
     let pts: Vec<Ponto> = dense
         .iter()
@@ -1454,35 +1550,37 @@ fn card_temperatura(r: RectF, wy: &Wx, now: f64) {
 
 fn card_ar(r: RectF, wy: &Wx) {
     glass_card(r);
-    card_title(r, "air", &tr("QUALIDADE DO AR"));
+    card_title(r, "air", &heading("QUALIDADE DO AR"));
     let white = rgb(255, 255, 255, 1.0);
     if !wy.aqi_ok {
-        text("—", tf("bigval"), rf(r.left + 14.0, r.top + 18.0, r.right - 14.0, r.top + 46.0), white);
-        text(&tr("Sem dados de qualidade do ar agora."), tf("desc"), rf(r.left + 14.0, r.top + 56.0, r.right - 14.0, r.bottom - 8.0), w_(0.85));
+        text("—", tf("bigval"), rf(r.left + 10.0, r.top + 18.0, r.right - 10.0, r.top + 46.0), white);
+        text(&tr("Sem dados de qualidade do ar agora."), tf("desc"), rf(r.left + 10.0, r.top + 56.0, r.right - 10.0, r.bottom - 8.0), w_(0.85));
         hit(32, 0, r);
         return;
     }
     let v = wy.aqi;
-    let cat = aqi_color(v);
-    text(&format!("{}", v.round() as i32), tf("bigval"), rf(r.left + 14.0, r.top + 16.0, r.right - 14.0, r.top + 46.0), white);
-    text(&aqi_cat(v), tf("sub"), rf(r.left + 14.0, r.top + 42.0, r.right - 14.0, r.top + 60.0), white);
-    let bar = rf(r.left + 14.0, r.top + 64.0, r.right - 14.0, r.top + 72.0);
+    // medido (Ventura): "58 - 中程度" numa linha; barra 284x4; ponto branco 3 px em AQI/500
+    text(&format!("{} - {}", v.round() as i32, aqi_cat(v)), tf("bigval"), rf(r.left + 10.0, r.top + 30.0, r.right - 10.0, r.top + 60.0), white);
+    let bar = rf(r.left + 10.0, r.top + 64.0, r.right - 10.0, r.top + 68.0);
     grad_bar(
         bar,
-        4.0,
+        2.0,
         &[
-            (0.0, rgb(52, 199, 89, 1.0)),
-            (0.17, rgb(255, 214, 10, 1.0)),
-            (0.34, rgb(255, 149, 0, 1.0)),
-            (0.52, rgb(255, 59, 48, 1.0)),
-            (0.72, rgb(191, 90, 242, 1.0)),
-            (1.0, rgb(136, 38, 62, 1.0)),
+            (0.0, rgb(0x73, 0xD4, 0x6B, 1.0)),
+            (0.2, rgb(0xF4, 0xE2, 0x38, 1.0)),
+            (0.4, rgb(0xD9, 0x60, 0x29, 1.0)),
+            (0.6, rgb(0xA8, 0x2D, 0xA3, 1.0)),
+            (0.8, rgb(0x7A, 0x24, 0xA7, 1.0)),
+            (1.0, rgb(0x63, 0x20, 0x27, 1.0)),
         ],
     );
-    let px = bar.left + (bar.right - bar.left) * (v / 300.0).clamp(0.0, 1.0);
-    marker(pt(px, (bar.top + bar.bottom) / 2.0), cat);
-    let desc = cf!(tr("O índice de qualidade do ar é %d. Está quase igual ao de ontem a esta hora."), v.round() as i32);
-    text(&desc, tf("desc"), rf(r.left + 14.0, r.top + 78.0, r.right - 14.0, r.bottom - 4.0), w_(0.9));
+    let px = bar.left + (bar.right - bar.left) * (v / 500.0).clamp(0.0, 1.0);
+    circle(pt(px, (bar.top + bar.bottom) / 2.0), 1.7, white, true, 0.0);
+    let mut desc = aqi_desc(v);
+    if wy.pm25 > 0.0 {
+        desc.push_str(&format!("\nPM2.5: {:.1} µg/m³", wy.pm25));
+    }
+    text(&desc, tf("desc"), rf(r.left + 10.0, r.top + 74.0, r.right - 10.0, r.bottom - 4.0), w_(0.9));
     hit(32, 0, r);
 }
 
@@ -1496,10 +1594,10 @@ fn vel_parts(kmh: f32) -> (String, String) {
 
 fn card_vento(r: RectF, wy: &Wx) {
     glass_card(r);
-    card_title(r, "wind", &tr("VENTO"));
+    card_title(r, "wind", &heading("VENTO"));
     if tema_atual() != comum::tema::Tema::GoldenGate {
         // guias Sequoia/Tahoe: linhas (vento, rajadas, direcao) a esquerda e bussola a direita
-        let l = r.left + 14.0;
+        let l = r.left + 10.0;
         let dial_r = ((r.bottom - r.top - 34.0) * 0.5).clamp(22.0, 33.0).min((r.right - r.left) * 0.25);
         let cx = r.right - 10.0 - dial_r;
         let cy = r.top + 26.0 + (r.bottom - r.top - 32.0) * 0.5;
@@ -1608,29 +1706,26 @@ fn card_vento(r: RectF, wy: &Wx) {
 
 fn card_uv(r: RectF, wy: &Wx, now: f64) {
     glass_card(r);
-    card_title(r, "uv", &tr("ÍNDICE UV"));
+    card_title(r, "uv", &heading("ÍNDICE UV"));
     let cur = hour_now(wy, now).map(|h| h.uv).unwrap_or(0.0);
     let peak = wy.days.first().map(|d| d.uv).unwrap_or(cur);
     let v = if wy.hours.is_empty() { peak } else { cur };
-    text(&format!("{}", v.round() as i32), tf("bigval"), rf(r.left + 14.0, r.top + 22.0, r.right - 14.0, r.top + 52.0), rgb(255, 255, 255, 1.0));
-    text(&uv_cat(v), tf("sub"), rf(r.left + 14.0, r.top + 50.0, r.right - 14.0, r.top + 68.0), rgb(255, 255, 255, 1.0));
-    let bar = rf(r.left + 14.0, r.top + 72.0, r.right - 14.0, r.top + 79.0);
+    text(&format!("{}", v.round() as i32), tf("bigval"), rf(r.left + 10.0, r.top + 22.0, r.right - 10.0, r.top + 52.0), rgb(255, 255, 255, 1.0));
+    text(&uv_cat(v), tf("sub"), rf(r.left + 10.0, r.top + 50.0, r.right - 10.0, r.top + 68.0), rgb(255, 255, 255, 1.0));
+    // medido (Ventura, tile 144): barra 123x4, 4 cores; ponto branco 3 px em UV/10 (UV1 ~ 10%)
+    let bar = rf(r.left + 10.0, r.top + 72.0, r.left + 133.0, r.top + 76.0);
     grad_bar(
         bar,
-        4.0,
+        2.0,
         &[
-            (0.0, rgb(52, 199, 89, 1.0)),
-            (0.03, rgb(190, 220, 60, 1.0)),
-            (0.04, rgb(255, 214, 10, 1.0)),
-            (0.54, rgb(255, 149, 0, 1.0)),
-            (0.55, rgb(255, 105, 60, 1.0)),
-            (0.72, rgb(255, 59, 48, 1.0)),
-            (0.73, rgb(200, 90, 240, 1.0)),
-            (1.0, rgb(140, 90, 250, 1.0)),
+            (0.0, rgb(0x79, 0xCC, 0x48, 1.0)),
+            (0.33, rgb(0xEC, 0xBC, 0x2B, 1.0)),
+            (0.66, rgb(0xDB, 0x5E, 0x3F, 1.0)),
+            (1.0, rgb(0xA3, 0x59, 0xE4, 1.0)),
         ],
     );
-    let px = bar.left + (bar.right - bar.left) * (v / 11.0).clamp(0.0, 1.0);
-    marker(pt(px, (bar.top + bar.bottom) / 2.0), rgb(255, 214, 10, 1.0));
+    let px = bar.left + (bar.right - bar.left) * (v / 10.0).clamp(0.0, 1.0);
+    circle(pt(px, (bar.top + bar.bottom) / 2.0), 1.7, rgb(255, 255, 255, 1.0), true, 0.0);
     let cur = hour_now(wy, now).map(|h| h.uv).unwrap_or(0.0);
     let pico = wy.days.first().map(|d| d.uv).unwrap_or(cur);
     let ultima = wy.hours.iter().filter(|h| h.t + 1800.0 >= now && h.t <= now + 14.0 * 3600.0 && h.uv >= 3.0).last().map(|h| h.t);
@@ -1643,7 +1738,7 @@ fn card_uv(r: RectF, wy: &Wx, now: f64) {
     } else {
         tr("Low for the rest of the day.")
     };
-    text(&desc, tf("desc"), rf(r.left + 14.0, r.top + 86.0, r.right - 14.0, r.bottom - 4.0), w_(0.9));
+    text(&desc, tf("desc"), rf(r.left + 10.0, r.top + 86.0, r.right - 10.0, r.bottom - 4.0), w_(0.9));
     hit(30, 0, r);
 }
 
@@ -1671,9 +1766,9 @@ fn uv_text(wy: &Wx, now: f64) -> String {
 
 fn card_precip(r: RectF, wy: &Wx, now: f64) {
     glass_card(r);
-    card_title(r, "drop", &tr("PRECIPITAÇÃO"));
-    let l = r.left + 14.0;
-    let rr = r.right - 14.0;
+    card_title(r, "drop", &heading("PRECIPITAÇÃO"));
+    let l = r.left + 10.0;
+    let rr = r.right - 10.0;
     let p24 = chuva_24h(wy, now);
     let n24: f32 = wy.hours.iter().filter(|h| h.t >= now && h.t <= now + 86400.0).map(|h| h.precip).sum();
     text(&format!("{} mm", fmt_mm(p24)), tf("bigval"), rf(l, r.top + 18.0, rr, r.top + 48.0), rgb(255, 255, 255, 1.0));
@@ -1690,19 +1785,19 @@ fn card_precip(r: RectF, wy: &Wx, now: f64) {
 
 fn card_sensacao(r: RectF, wy: &Wx) {
     glass_card(r);
-    card_title(r, "feels", &tr("SENSAÇÃO"));
-    text(&graus(wy.feels), tf("bigval"), rf(r.left + 14.0, r.top + 22.0, r.right - 14.0, r.top + 54.0), rgb(255, 255, 255, 1.0));
-    text(&sensacao(wy), tf("desc"), rf(r.left + 14.0, r.top + 78.0, r.right - 14.0, r.bottom - 6.0), w_(0.9));
+    card_title(r, "feels", &heading("SENSAÇÃO"));
+    text(&graus(wy.feels), tf("bigval"), rf(r.left + 10.0, r.top + 22.0, r.right - 10.0, r.top + 54.0), rgb(255, 255, 255, 1.0));
+    text(&sensacao(wy), tf("desc"), rf(r.left + 10.0, r.top + 78.0, r.right - 10.0, r.bottom - 6.0), w_(0.9));
     hit(35, 0, r);
 }
 
 fn card_umidade(r: RectF, wy: &Wx, now: f64) {
     glass_card(r);
-    card_title(r, "hum", &tr("UMIDADE"));
-    text(&format!("{}%", wy.hum.round() as i32), tf("bigval"), rf(r.left + 14.0, r.top + 22.0, r.right - 14.0, r.top + 56.0), rgb(255, 255, 255, 1.0));
+    card_title(r, "hum", &heading("UMIDADE"));
+    text(&format!("{}%", wy.hum.round() as i32), tf("bigval"), rf(r.left + 10.0, r.top + 22.0, r.right - 10.0, r.top + 56.0), rgb(255, 255, 255, 1.0));
     let dew = hour_now(wy, now).map(|h| h.dew).unwrap_or_else(|| wy.temp - (100.0 - wy.hum) / 5.0);
     let desc = cf!(tr("O ponto de orvalho é de %d° agora."), tf_(dew).round() as i32);
-    text(&desc, tf("desc"), rf(r.left + 14.0, r.top + 80.0, r.right - 14.0, r.bottom - 6.0), w_(0.88));
+    text(&desc, tf("desc"), rf(r.left + 10.0, r.top + 80.0, r.right - 10.0, r.bottom - 6.0), w_(0.88));
     hit(36, 0, r);
 }
 #[allow(unused_unsafe)]
@@ -1710,11 +1805,11 @@ fn card_sol(r: RectF, wy: &Wx, now: f64) {
     glass_card(r);
     hit(37, 0, r);
     let Some(d0) = wy.days.first() else {
-        card_title(r, "sunrise", &tr("NASCER E PÔR DO SOL"));
+        card_title(r, "sunrise", &heading("NASCER E PÔR DO SOL"));
         return;
     };
-    let l = r.left + 14.0;
-    let rr = r.right - 14.0;
+    let l = r.left + 10.0;
+    let rr = r.right - 10.0;
     let subindo = if now < d0.rise { true } else if now < d0.set { false } else { wy.days.get(1).is_some() };
     let titulo_sol = if subindo { tr("Nascer do sol") } else { tr("Pôr do sol") };
     card_title(r, if subindo { "sunrise" } else { "sunset" }, &titulo_sol);
@@ -1765,7 +1860,7 @@ fn card_sol(r: RectF, wy: &Wx, now: f64) {
 #[allow(dead_code)]
 fn card_lua(r: RectF, _wy: &Wx, now: f64) {
     glass_card(r);
-    card_title(r, "moon", &tr("LUA"));
+    card_title(r, "moon", &heading("LUA"));
     let p = moon_phase(now);
     unsafe {
         moon_phase_glyph(r.left + 46.0, r.top + 88.0, 27.0, p);
@@ -1782,7 +1877,7 @@ fn card_lua(r: RectF, _wy: &Wx, now: f64) {
 
 fn card_pressao(r: RectF, wy: &Wx, now: f64) {
     glass_card(r);
-    card_title(r, "gauge", &tr("PRESSÃO"));
+    card_title(r, "gauge", &heading("PRESSÃO"));
     let p = wy.pressure;
     let cx = (r.left + r.right) * 0.5;
     let top_area = r.top + 28.0;
@@ -1834,16 +1929,16 @@ fn card_pressao(r: RectF, wy: &Wx, now: f64) {
 
 fn card_visibilidade(r: RectF, wy: &Wx, now: f64) {
     glass_card(r);
-    card_title(r, "eye", &tr("VISIBILIDADE"));
+    card_title(r, "eye", &heading("VISIBILIDADE"));
     hit(40, 0, r);
     let vis_m = hour_now(wy, now).map(|h| h.vis).unwrap_or(0.0);
     if vis_m <= 0.0 {
-        text("—", tf("bigval"), rf(r.left + 14.0, r.top + 22.0, r.right - 14.0, r.top + 54.0), w_(1.0));
+        text("—", tf("bigval"), rf(r.left + 10.0, r.top + 22.0, r.right - 10.0, r.top + 54.0), w_(1.0));
         return;
     }
     let km = vis_m / 1000.0;
     let s = if km >= 10.0 { format!("{:.0} km", km) } else { format!("{:.1} km", km) };
-    text(&s, tf("bigval"), rf(r.left + 14.0, r.top + 22.0, r.right - 14.0, r.top + 54.0), rgb(255, 255, 255, 1.0));
+    text(&s, tf("bigval"), rf(r.left + 10.0, r.top + 22.0, r.right - 10.0, r.top + 54.0), rgb(255, 255, 255, 1.0));
     let base = if km >= 10.0 {
         tr("Visibilidade perfeita.")
     } else if km >= 5.0 {
@@ -1852,7 +1947,7 @@ fn card_visibilidade(r: RectF, wy: &Wx, now: f64) {
         tr("Visibilidade reduzida.")
     };
     let desc = if is_ja_ui() && !base.starts_with("現在") { format!("現在、{base}") } else { base };
-    text(&desc, tf("desc"), rf(r.left + 14.0, r.top + 80.0, r.right - 14.0, r.bottom - 6.0), w_(0.86));
+    text(&desc, tf("desc"), rf(r.left + 10.0, r.top + 80.0, r.right - 10.0, r.bottom - 6.0), w_(0.86));
 }
 
 // ---------------------------------------------------------------- mapa
@@ -1996,7 +2091,7 @@ unsafe fn mapa_pin(cx: f32, cy: f32, temp: &str, nome: &str, dark_text: bool) {
 
 fn card_mapa(r: RectF, pl: &Place) {
     glass_card(r);
-    card_title(r, "map", &tr("MAPA"));
+    card_title(r, "map", &heading("MAPA"));
     let mr = rf(r.left + 10.0, r.top + 30.0, r.right - 10.0, r.bottom - 10.0);
     let loaded = a().mapa.as_ref().is_some_and(|m| !m.tiles.is_empty());
     unsafe {
@@ -3210,7 +3305,7 @@ fn pop_air(sz: D2D_SIZE_F, wy: &Wx, _now: f64, sel: usize) {
     let y_div3 = y_pol_b + pm_lines.len() as f32 * 19.0 + 10.0;
     let y_src = y_div3 + 12.0;
     let ph = y_src + 22.0 + 14.0;
-    let pi = pop_begin(sz, wy, ph, "air", &tr("QUALIDADE DO AR"), sel as i32, false);
+    let pi = pop_begin(sz, wy, ph, "air", &heading("QUALIDADE DO AR"), sel as i32, false);
     let r = pi.r;
     text(&aqi_cat(v), tf("pop_h2"), rf(r.left + 20.0, r.top + y_cat, r.right - 16.0, r.top + y_cat + 26.0), white);
     text(&tr("Nível: EUA (AQI)"), tf("pop_caption"), rf(r.left + 20.0, r.top + y_nivel, r.right - 16.0, r.top + y_nivel + 16.0), w_(0.66));
@@ -3287,7 +3382,7 @@ fn pop_precip(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let head_t = div_y + 10.0;
     let body_y = head_t + 28.0;
     let ph = body_y + lines.len() as f32 * 19.0 + 16.0;
-    let pi = pop_begin(sz, wy, ph, "drop", &tr("PRECIPITAÇÃO"), sel as i32, true);
+    let pi = pop_begin(sz, wy, ph, "drop", &heading("PRECIPITAÇÃO"), sel as i32, true);
     let r = pi.r;
     let white = rgb(255, 255, 255, 1.0);
     let hora = a().detalhe_hora;
@@ -3418,7 +3513,7 @@ fn pop_wind(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let expl_t = div_y + 10.0;
     let expl_b = expl_t + 28.0;
     let ph = expl_b + expl_lines.len() as f32 * 19.0 + 16.0;
-    let pi = pop_begin(sz, wy, ph, "wind", &tr("VENTO"), sel as i32, true);
+    let pi = pop_begin(sz, wy, ph, "wind", &heading("VENTO"), sel as i32, true);
     let r = pi.r;
     let white = rgb(255, 255, 255, 1.0);
     let hora = a().detalhe_hora;
@@ -3489,7 +3584,7 @@ fn pop_feels(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let lines = wrap_lines(tf("pop_body"), &body, POP_W - 40.0);
     let body_y = 448.0f32;
     let ph = body_y + lines.len() as f32 * 19.0 + 14.0;
-    let pi = pop_begin(sz, wy, ph, "feels", &tr("SENSAÇÃO"), sel as i32, true);
+    let pi = pop_begin(sz, wy, ph, "feels", &heading("SENSAÇÃO"), sel as i32, true);
     let r = pi.r;
     let white = rgb(255, 255, 255, 1.0);
     if let Some(hr) = hora {
@@ -3547,7 +3642,7 @@ fn pop_hum(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let lines = wrap_lines(tf("pop_body"), &body, POP_W - 40.0);
     let body_y = 448.0f32;
     let ph = body_y + lines.len() as f32 * 19.0 + 14.0;
-    let pi = pop_begin(sz, wy, ph, "hum", &tr("UMIDADE"), sel as i32, true);
+    let pi = pop_begin(sz, wy, ph, "hum", &heading("UMIDADE"), sel as i32, true);
     let r = pi.r;
     let white = rgb(255, 255, 255, 1.0);
     let now_h = now_hour_local(wy, now);
@@ -3645,7 +3740,7 @@ fn pop_sun(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let avg_t = div_y + 12.0;
     let avg_b = avg_t + 28.0;
     let ph = avg_b + 22.0 + 18.0;
-    let pi = pop_begin(sz, wy, ph, "sunrise", &tr("NASCER E PÔR DO SOL"), sel as i32, false);
+    let pi = pop_begin(sz, wy, ph, "sunrise", &heading("NASCER E PÔR DO SOL"), sel as i32, false);
     let r = pi.r;
     text(&hm_of(big_t, wy.off), tf("pop_bigleft"), rf(r.left + 20.0, r.top + 44.0, r.right - 16.0, r.top + 82.0), white);
     text(&cap, tf("pop_caption"), rf(r.left + 20.0, r.top + 80.0, r.right - 16.0, r.top + 96.0), w_(0.72));
@@ -3728,7 +3823,7 @@ fn pop_moon(sz: D2D_SIZE_F, wy: &Wx, _now: f64, sel: usize) {
     let lines = wrap_lines(tf("pop_body"), &body, POP_W - 40.0);
     let body_y = 320.0f32;
     let ph = body_y + lines.len() as f32 * 19.0 + 14.0;
-    let pi = pop_begin(sz, wy, ph, "moon", &tr("LUA"), sel as i32, true);
+    let pi = pop_begin(sz, wy, ph, "moon", &heading("LUA"), sel as i32, true);
     let r = pi.r;
     let cx = r.left + POP_W * 0.5;
     unsafe {
@@ -3772,7 +3867,7 @@ fn pop_press(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let lines = wrap_lines(tf("pop_body"), &body, POP_W - 40.0);
     let body_y = 448.0f32;
     let ph = body_y + lines.len() as f32 * 19.0 + 14.0;
-    let pi = pop_begin(sz, wy, ph, "gauge", &tr("PRESSÃO"), sel as i32, true);
+    let pi = pop_begin(sz, wy, ph, "gauge", &heading("PRESSÃO"), sel as i32, true);
     let r = pi.r;
     let white = rgb(255, 255, 255, 1.0);
     let now_h = now_hour_local(wy, now);
@@ -3830,7 +3925,7 @@ fn pop_vis(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let lines = wrap_lines(tf("pop_body"), &desc, POP_W - 40.0);
     let body_y = 448.0f32;
     let ph = body_y + lines.len() as f32 * 19.0 + 14.0;
-    let pi = pop_begin(sz, wy, ph, "eye", &tr("VISIBILIDADE"), sel as i32, true);
+    let pi = pop_begin(sz, wy, ph, "eye", &heading("VISIBILIDADE"), sel as i32, true);
     let r = pi.r;
     let white = rgb(255, 255, 255, 1.0);
     let now_h = now_hour_local(wy, now);
@@ -3984,19 +4079,22 @@ pub(super) fn paint_golden() {
             0.0
         };
         let painel = anim > 0.001;
-        let fora = (1.0 - anim) * (SB + 16.0);
-        let pr_painel = rf(8.0 - fora, 8.0, 8.0 + (SB - 12.0) - fora, sz.height - 8.0);
+        let sb = sb_w();
+        let fora = (1.0 - anim) * (sb + 16.0);
+        let pr_painel = rf(8.0 - fora, 8.0, 8.0 + (sb - 12.0) - fora, sz.height - 8.0);
         let sbg = if th {
             if painel { (pr_painel.right + 4.0 * anim).max(0.0) } else { 0.0 }
         } else if painel {
-            SB
+            sb
         } else {
             0.0
         };
         let sel = a().sel;
         let have = sel >= 0 && (sel as usize) < a().places.len();
         let pl = if have { a().places[sel as usize].clone() } else { Place::default() };
-        sky_fill(rf(sbg, 0.0, sz.width, sz.height), &pl.wx);
+        let area_ceu = rf(sbg, 0.0, sz.width, sz.height);
+        a().sky_area = Some(area_ceu);
+        sky_fill(area_ceu, &pl.wx);
 
         let text_c = if escuro { rgb(245, 245, 247, 1.0) } else { rgb(29, 29, 31, 1.0) };
         let gray = if escuro { rgb(152, 152, 157, 1.0) } else { rgb(134, 134, 139, 1.0) };
@@ -4032,12 +4130,12 @@ pub(super) fn paint_golden() {
                     );
                 }
             } else {
-                pr = side_backdrop(SB, sz.height, escuro);
+                pr = side_backdrop(sb, sz.height, escuro);
             }
             let sy = if th { 8.0 } else { 0.0 };
             let sx0 = if th { pr.left + 9.0 } else { 9.0 };
-            let sx1 = if th { pr.right - 8.0 } else { 262.0 };
-            let clip_p = if th { rf(pr.left + 2.0, 0.0, pr.right - 2.0, sz.height) } else { rf(0.0, 0.0, SB, sz.height) };
+            let sx1 = if th { pr.right - 8.0 } else { (sb - 8.0).max(sx0 + 60.0) };
+            let clip_p = if th { rf(pr.left + 2.0, 0.0, pr.right - 2.0, sz.height) } else { rf(0.0, 0.0, sb, sz.height) };
             push_clip(clip_p);
             // busca (texto desenhado pelo app, sem o EDIT nativo); o botão + fica FORA do painel, ao lado do
             // botão da barra lateral, e só aparece quando um resultado da busca está em prévia
@@ -4130,7 +4228,7 @@ pub(super) fn paint_golden() {
         // aberto fica no canto superior direito do painel e sem base de vidro (como no Safari)
         let fechado_cx = comum::semaforo::faixa_esq() + 5.0 + 18.0;
         let (tb_cx, sobre_painel) = if !th {
-            if painel { (244.0, true) } else { (fechado_cx, false) }
+            if painel { (sb - 26.0, true) } else { (fechado_cx, false) }
         } else if painel {
             let sobre = pr_painel.right >= fechado_cx;
             let cx = if sobre { fechado_cx.max(pr_painel.right - 26.0) } else { fechado_cx };
@@ -4150,7 +4248,7 @@ pub(super) fn paint_golden() {
         hit(3, 0, tb);
         // botão + fora do painel (ao lado do botão da barra lateral) quando um resultado da busca está em prévia
         if painel && a().previa.is_some() && !a().achados.is_empty() {
-            let px0 = if th { pr_painel.right + 8.0 } else { SB + 8.0 };
+            let px0 = if th { pr_painel.right + 8.0 } else { sb + 8.0 };
             let pb = rf(px0, 8.0, px0 + 36.0, 44.0);
             botao_vidro_liquido(pb, escuro);
             icon_plus(pt(px0 + 18.0, 26.0), if escuro { white1 } else { text_c }, 7.0);
@@ -4180,18 +4278,28 @@ pub(super) fn paint_golden() {
         let now = now_unix();
         let wy = &pl.wx;
         CARD_CLARO.store(wy.day || !wy.ok, std::sync::atomic::Ordering::Relaxed);
-        // grade de tiles do Tempo (modelo Ventura): base 1x1 = 146x146, vao 14.
-        // 4 colunas x 6 linhas (6x4) em janelas estreitas; 6 colunas x 4 linhas (4x6) quando cabe (>= 946)
-        let grid_top = 204.0f32;
-        let gap = 15.0f32;
-        let tile0 = 145.0f32;
+        // grade de tiles (guia): unidade 144x144, vao 16, raio 8 (Ventura) / 18 (Tahoe+).
+        // Colunas pelo conteudo: <=663 = 2, 664-983 = 4, >=984 = 6 (max 6), centralizado, margem min 20.
+        // Ventura mediu o 1o tile (horario) em y=252; Tahoe/Golden Gate mantem 204.
+        let grid_top = if pop_azul() { 204.0f32 } else { 252.0f32 };
+        let gap = 16.0f32;
+        let tile0 = 144.0f32;
         let main_x0 = sbg;
         let main_w = (sz.width - sbg).max(120.0);
-        let avail_g = (main_w - 28.0).max(100.0);
-        let full6 = 6.0 * tile0 + 5.0 * gap;
-        let four_cols = avail_g < full6;
-        let ncols = if four_cols { 4usize } else { 6usize };
-        let cell = if four_cols { ((avail_g - 3.0 * gap) / 4.0).clamp(84.0, tile0) } else { tile0 };
+        let ncols = if main_w <= 663.0 {
+            2usize
+        } else if main_w < 984.0 {
+            4usize
+        } else {
+            6usize
+        };
+        let need = ncols as f32 * tile0 + (ncols as f32 - 1.0) * gap;
+        let avail_g = (main_w - 40.0).max(80.0);
+        let cell = if need <= avail_g + 0.01 {
+            tile0
+        } else {
+            ((avail_g - (ncols as f32 - 1.0) * gap) / ncols as f32).max(40.0)
+        };
         let grid_w = ncols as f32 * cell + (ncols as f32 - 1.0) * gap;
         let gx0 = main_x0 + (main_w - grid_w) * 0.5;
         let gy0 = grid_top - a().g_scroll;
@@ -4204,7 +4312,40 @@ pub(super) fn paint_golden() {
         };
         push_clip(rf(sbg, grid_top - 8.0, sz.width, sz.height));
         let gg = tema_atual() == comum::tema::Tema::GoldenGate;
-        if four_cols && gg {
+        if ncols == 2 {
+            if gg {
+                // Golden Gate em 2 colunas: pilha de 2x1 / 1x1, diario e mapa em 2xN
+                card_condicoes(slot(0, 0, 2, 1), wy, now);
+                card_ar(slot(0, 1, 2, 1), wy);
+                card_diario(slot(0, 2, 2, 2), wy, now);
+                card_vento(slot(0, 4, 1, 1), wy);
+                card_lua_gg(slot(1, 4, 1, 1), now);
+                card_sol(slot(0, 5, 1, 1), wy, now);
+                card_uv(slot(1, 5, 1, 1), wy, now);
+                card_sensacao(slot(0, 6, 1, 1), wy);
+                card_umidade(slot(1, 6, 1, 1), wy, now);
+                card_visibilidade(slot(0, 7, 1, 1), wy, now);
+                card_pressao(slot(1, 7, 1, 1), wy, now);
+                card_precip(slot(0, 8, 2, 1), wy, now);
+                iniciar_mapa(&pl);
+                card_mapa(slot(0, 9, 2, 2), &pl);
+            } else {
+                // 2 colunas: horario 2x1; 10 dias 2x3 (=304x464); mapa 2x2; ar 2x1; 8 cartoes 1x1
+                hourly_card(slot(0, 0, 2, 1), wy, now);
+                card_diario(slot(0, 1, 2, 3), wy, now);
+                iniciar_mapa(&pl);
+                card_mapa(slot(0, 4, 2, 2), &pl);
+                card_ar(slot(0, 6, 2, 1), wy);
+                card_uv(slot(0, 7, 1, 1), wy, now);
+                card_sol(slot(1, 7, 1, 1), wy, now);
+                card_vento(slot(0, 8, 1, 1), wy);
+                card_precip(slot(1, 8, 1, 1), wy, now);
+                card_sensacao(slot(0, 9, 1, 1), wy);
+                card_umidade(slot(1, 9, 1, 1), wy, now);
+                card_visibilidade(slot(0, 10, 1, 1), wy, now);
+                card_pressao(slot(1, 10, 1, 1), wy, now);
+            }
+        } else if ncols == 4 && gg {
             // Golden Gate (guia): Ar 1x2 + Condicoes 1x2; Vento + Lua + 10 dias 2x2;
             // Nascer + UV; sensacao/umidade/visibilidade/pressao; chuva 1x2 + mapa 2x2
             card_ar(slot(0, 0, 2, 1), wy);
@@ -4221,7 +4362,7 @@ pub(super) fn paint_golden() {
             card_precip(slot(0, 4, 2, 1), wy, now);
             iniciar_mapa(&pl);
             card_mapa(slot(2, 4, 2, 2), &pl);
-        } else if four_cols {
+        } else if ncols == 4 {
             // 6x4: hourly 1x4; 10 dias 3x2; mapa 2x2; ar 1x2; 8 cartoes 1x1
             hourly_card(slot(0, 0, 4, 1), wy, now);
             card_diario(slot(0, 1, 2, 3), wy, now);
@@ -4253,7 +4394,11 @@ pub(super) fn paint_golden() {
             card_pressao(slot(5, 3, 1, 1), wy, now);
         }
         pop_clip();
-        let nrows = if four_cols { 6.0 } else { 4.0 };
+        let nrows = match ncols {
+            2 => 11.0,
+            4 => 6.0,
+            _ => 4.0,
+        };
         let grid_h = nrows * cell + (nrows - 1.0) * gap;
         // g_total mantem a convencao do on_wheel: max = g_total - (altura - CONTEUDO_Y)
         let total = grid_top + grid_h + 34.0 - CONTEUDO_Y;
