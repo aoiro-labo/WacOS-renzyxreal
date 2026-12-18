@@ -199,6 +199,41 @@ fn glass_card(r: RectF) {
         }
         stroke_rect(rf(r.left + 0.25, r.top + 0.25, r.right - 0.25, r.bottom - 0.25), w_(0.10), rad - 0.25, 0.6);
     }
+    card_droplets(r);
+}
+
+/// Gotas no topo do cartao (camada UI, so em condicoes de chuva):
+/// probabilidade 0.8 por cartao, raio lognormal mediana ~1.7px,
+/// realce superior + ponto especular + base escura refratante.
+fn card_droplets(r: RectF) {
+    let sel = a().sel;
+    let Some(pl) = (if sel >= 0 { a().places.get(sel as usize) } else { None }) else { return };
+    if !matches!(pl.wx.code, 51 | 53 | 55 | 56 | 57 | 61 | 63 | 65 | 66 | 67 | 80 | 81 | 82 | 95 | 96 | 99) {
+        return;
+    }
+    let seed = ((r.left * 7.0 + r.top * 13.0) as u32).wrapping_mul(0x9e37_79b1);
+    let h = |i: u32, salt: u32| -> f32 {
+        let mut x = seed ^ i.wrapping_mul(0x85eb_ca6b) ^ salt.wrapping_mul(0xc2b2_ae35);
+        x ^= x >> 13;
+        x = x.wrapping_mul(0x27d4_eb2f);
+        x ^= x >> 15;
+        (x >> 8) as f32 / 16_777_216.0
+    };
+    if h(0, 1) > 0.8 {
+        return;
+    }
+    let n = 6 + (h(0, 2) * 10.0) as u32;
+    for i in 0..n {
+        let cx = r.left + 8.0 + h(i, 3) * (r.right - r.left - 16.0).max(1.0);
+        let rad = (1.7 * (0.55 + h(i, 4) * 1.5)).clamp(0.8, 3.6);
+        let cy = r.top + rad * 0.55;
+        circle(pt(cx, cy + rad * 0.35), rad, rgb(0, 0, 0, 0.18), true, 0.0);
+        circle(pt(cx, cy), rad, rgb(210, 232, 248, 0.30), true, 0.0);
+        circle(pt(cx - rad * 0.32, cy - rad * 0.38), (rad * 0.34).max(0.5), rgb(255, 255, 255, 0.75), true, 0.0);
+        if h(i, 5) < 0.10 {
+            line(pt(cx, cy + rad), pt(cx, cy + rad + 5.0 + h(i, 6) * 9.0), rgb(210, 232, 248, 0.22), rad * 0.7);
+        }
+    }
 }
 
 fn grad_bar(r: RectF, rad: f32, stops: &[(f32, Cor)]) {
@@ -2148,7 +2183,10 @@ fn mapa_overlay(sz: D2D_SIZE_F, pl: &Place) {
 // o popover e posicionado ao lado do cartao (ou acima/abaixo quando nao cabe ao lado).
 
 const POP_W: f32 = 320.0;
-const POP_R: f32 = 12.0;
+/// Raio do balao: Tahoe/GG r=20 continuo (ipsw AppKit), Ventura/Sequoia r=10.
+fn pop_r() -> f32 {
+    if pop_azul() { 20.0 } else { 10.0 }
+}
 const POP_MAX_H: f32 = 638.0; // altura maxima medida na referencia (Ventura)
 
 #[derive(Clone, Copy, PartialEq)]
@@ -2460,7 +2498,7 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
     // sombra
     for i in (1..=8).rev() {
         let k = i as f32;
-        fill(rf(r.left - k, r.top - k + 1.2, r.right + k, r.bottom + k + 1.2), rgb(0, 0, 0, 0.06), POP_R + k);
+        fill(rf(r.left - k, r.top - k + 1.2, r.right + k, r.bottom + k + 1.2), rgb(0, 0, 0, 0.06), pop_r() + k);
     }
     // corpo de vidro escuro (a cor base cinza da referencia nao combina com o WacOS; manter a forma)
     unsafe {
@@ -2474,17 +2512,18 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
         };
         let lg = linear(rt(), &[(0.0, g0), (0.45, g1), (1.0, g2)], pt(r.left, r.top), pt(r.left, r.bottom));
         if let Some(lg) = lg {
-            rt().FillRoundedRectangle(&rr(r, POP_R, POP_R), &lg);
+            rt().FillRoundedRectangle(&rr(r, pop_r(), pop_r()), &lg);
         } else {
-            fill(r, g1, POP_R);
+            fill(r, g1, pop_r());
         }
         if let Some(gl) = linear(rt(), &[(0.0, col(1.0, 1.0, 1.0, gl_a)), (1.0, col(1.0, 1.0, 1.0, 0.0))], pt(r.left, r.top), pt(r.left, r.top + 84.0)) {
-            rt().FillRoundedRectangle(&rr(r, POP_R, POP_R), &gl);
+            rt().FillRoundedRectangle(&rr(r, pop_r(), pop_r()), &gl);
         }
     }
-    stroke_rect(rf(r.left + 0.3, r.top + 0.3, r.right - 0.3, r.bottom - 0.3), if pop_azul() { rgb(190, 220, 255, 0.26) } else { rgb(255, 255, 255, 0.16) }, POP_R - 0.3, 0.8);
-    // bico no MEIO da aresta
-    let ar = 10.0f32;
+    stroke_rect(rf(r.left + 0.3, r.top + 0.3, r.right - 0.3, r.bottom - 0.3), if pop_azul() { rgb(190, 220, 255, 0.26) } else { rgb(255, 255, 255, 0.16) }, pop_r() - 0.3, 0.8);
+    // bico no MEIO da aresta: protrusao 13pt, base 27.5pt, lados curvos
+    // (arcos tangentes CoreUI: ponta r5.46, filete da base r7.8, contato +-12.71)
+    let ar = 13.75f32;
     let al = 13.0f32;
     let (ax, ay) = match side {
         PopSide::Left => (r.left, r.top + ph * 0.5),
@@ -2492,12 +2531,19 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
         PopSide::Top => (r.left + pw * 0.5, r.top),
         PopSide::Bottom => (r.left + pw * 0.5, r.bottom),
     };
-    let tri = match side {
-        PopSide::Left => vec![pt(r.left + 1.0, ay - ar), pt(ax - al, ay), pt(r.left + 1.0, ay + ar)],
-        PopSide::Right => vec![pt(r.right - 1.0, ay - ar), pt(ax + al, ay), pt(r.right - 1.0, ay + ar)],
-        PopSide::Top => vec![pt(ax - ar, r.top + 1.0), pt(ax, ay - al), pt(ax + ar, r.top + 1.0)],
-        PopSide::Bottom => vec![pt(ax - ar, r.bottom - 1.0), pt(ax, ay + al), pt(ax + ar, r.bottom - 1.0)],
+    let (nx, ny, tx, ty) = match side {
+        PopSide::Left => (-1.0f32, 0.0f32, 0.0f32, 1.0f32),
+        PopSide::Right => (1.0, 0.0, 0.0, 1.0),
+        PopSide::Top => (0.0, -1.0, 1.0, 0.0),
+        PopSide::Bottom => (0.0, 1.0, 1.0, 0.0),
     };
+    let tri: Vec<Ponto> = (0..=20)
+        .map(|i| {
+            let u = -1.0 + i as f32 / 10.0;
+            let out = al * (1.0 - u.abs().powf(2.2)).max(0.0).powf(0.55) - 1.0;
+            pt(ax + nx * out + tx * u * ar, ay + ny * out + ty * u * ar)
+        })
+        .collect();
     // o bico usa exatamente os mesmos pincéis (gradiente base + brilho) do corpo: cor sempre igual
     unsafe {
         let ptop = pt(r.left, r.top);
@@ -2515,7 +2561,7 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
             fill_poly_b(&tri, &gl);
         }
     }
-    strokes(&[(tri[0], tri[1]), (tri[1], tri[2])], if pop_azul() { rgb(190, 220, 255, 0.26) } else { rgb(255, 255, 255, 0.16) }, 0.8);
+    strokes(&tri.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>(), if pop_azul() { rgb(190, 220, 255, 0.26) } else { rgb(255, 255, 255, 0.16) }, 0.8);
     a().g_pop_rect = Some(r);
 
     // cabecalho: icone + titulo centralizados
@@ -2589,7 +2635,7 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
     a().pop_clip = false;
     a().pop_layer = false;
     if a().pop_off.is_some() {
-        let lay = unsafe { push_rr_clip(r, POP_R) };
+        let lay = unsafe { push_rr_clip(r, pop_r()) };
         let clip_rect = rf(r.left, r.top + content_top, r.right, r.bottom);
         unsafe {
             let _ = rt().PushAxisAlignedClip(&clip_rect, D2D1_ANTIALIAS_MODE_ALIASED);
@@ -2740,16 +2786,16 @@ fn draw_pop_chart(
         };
         if !past_pts.is_empty() {
             let dp = col(0.62, 0.70, 0.82, 0.85);
-            stroke_pts(&past_pts, dp, 3.0);
+            stroke_pts(&past_pts, dp, 5.0);
         }
         if !fut_pts.is_empty() {
-            stroke_pts(&fut_pts, line_c, 3.2);
+            stroke_pts(&fut_pts, line_c, 5.0); // v30 line thickness 5pt
         }
         if let Some(ev) = extra_vals {
             let d2 = catmull_dense(ev);
             let vp: Vec<Ponto> = d2.iter().map(|&(h, val)| pt(xu(h), yv(val))).collect();
             br().SetColor(&extra_c);
-            common_polyline(rt(), br(), &vp, 2.0, st.as_ref());
+            common_polyline(rt(), br(), &vp, 5.0, st.as_ref());
         }
     }
     // marcas (maxima/minima) com bolinha branca e legenda
@@ -3477,8 +3523,8 @@ fn pop_wind(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         0.0,
         vmax,
         tick,
-        rgb(110, 200, 235, 1.0),
-        col(0.36, 0.60, 0.74, 0.42),
+        rgb(91, 187, 173, 1.0), // v30 wind line measured #5BBBAD
+        col(0.21, 0.41, 0.41, 0.49), // fill measured #356867 x0.7
         col(0.16, 0.24, 0.40, 0.40),
         ytop_off,
         past_hour,
@@ -3488,7 +3534,7 @@ fn pop_wind(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         &|v| format!("{}", v.round() as i32),
         true,
         Some(&gvals),
-        col(0.78, 0.89, 0.96, 0.85),
+        col(0.357, 0.733, 0.678, 0.5), // v30 gusts: same gradient, opacity 0.5
     );
     line(pt(r.left + 16.0, r.top + head_t - 10.0), pt(r.right - 16.0, r.top + head_t - 10.0), rgb(255, 255, 255, 0.12), 0.7);
     text(&tr("Resumo diário"), tf("pop_sect"), rf(r.left + 20.0, r.top + head_t, r.right - 16.0, r.top + head_t + 22.0), white);
@@ -3591,8 +3637,8 @@ fn pop_hum(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         0.0,
         100.0,
         25.0,
-        rgb(110, 200, 240, 1.0),
-        col(0.35, 0.58, 0.75, 0.48),
+        rgb(191, 90, 242, 1.0), // v30 humidity gradient end #BF5AF2
+        col(0.35, 0.58, 0.75, 0.49),
         col(0.16, 0.24, 0.42, 0.42),
         192.0,
         if sel == 0 { Some(now_h) } else { None },
@@ -3602,7 +3648,7 @@ fn pop_hum(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         &|v| format!("{}%", v.round() as i32),
         true,
         None,
-        rgb(110, 200, 240, 1.0),
+        rgb(191, 90, 242, 1.0),
     );
     pop_heading(r, body_y, &tr("Previsão"));
     pop_body_lines(r, body_y, &lines, 0.92);
@@ -3816,8 +3862,8 @@ fn pop_press(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         vmin,
         vmax,
         tick,
-        rgb(160, 190, 245, 1.0),
-        col(0.35, 0.48, 0.72, 0.45),
+        rgb(191, 90, 242, 1.0), // v30 pressure purple
+        col(0.749, 0.353, 0.949, 0.07),
         col(0.15, 0.22, 0.38, 0.42),
         192.0,
         if sel == 0 { Some(now_h) } else { None },
@@ -3827,7 +3873,7 @@ fn pop_press(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         &|v| format!("{}", v.round() as i32),
         true,
         None,
-        rgb(160, 190, 245, 1.0),
+        rgb(191, 90, 242, 1.0),
     );
     pop_heading(r, body_y, &tr("Previsão"));
     pop_body_lines(r, body_y, &lines, 0.92);
@@ -3875,8 +3921,8 @@ fn pop_vis(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         vmin,
         vmax,
         tick,
-        rgb(150, 215, 235, 1.0),
-        col(0.35, 0.58, 0.68, 0.45),
+        rgb(255, 255, 255, 1.0), // v30 visibility white
+        col(1.0, 1.0, 1.0, 0.525),
         col(0.15, 0.24, 0.38, 0.42),
         192.0,
         if sel == 0 { Some(now_h) } else { None },
@@ -3886,7 +3932,7 @@ fn pop_vis(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         &|v| format!("{:.0}", v),
         true,
         None,
-        rgb(150, 215, 235, 1.0),
+        rgb(255, 255, 255, 1.0),
     );
     pop_heading(r, body_y, &tr("Previsão"));
     pop_body_lines(r, body_y, &lines, 0.92);

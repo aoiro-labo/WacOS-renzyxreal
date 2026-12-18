@@ -3,6 +3,7 @@
 //! condicoes internas mapeadas pelos codigos WMO do app), gradientes de ceu com todos os
 //! locations, tabelas de elevacao solar por geracao, keyframes do sol, ceu calibrado do dia claro
 //! (base + nucleo branco + halo quente + arco/iris/reflexos com eixo rayAngle), lua com mares
+//! v30: calibracao de tom final (BASE/PATCH/thunder/cumulus noturno) + arco-iris _Bow.
 //! fixos/terminador/brilho terrestre e fase crescente ou minguante, estrelas VFX (8 frames,
 //! twinkle senoidal, StarClouds, extincao no horizonte e afastamento da lua), meteoro, nuvens
 //! procedurais (fBm com warp duplo/billow, lobulos, erosao fina, normalizacao soft-clip,
@@ -687,7 +688,9 @@ const T_FRINGE_BLUE: [f32; 3] = [0.828, 0.867, 0.902];
 const T_FRINGE_NEUTRAL: [f32; 3] = [0.745, 0.765, 0.780];
 const T_CUM_STORM: [f32; 3] = [0.518, 0.529, 0.541];
 const T_FRINGE_STORM: [f32; 3] = [0.608, 0.608, 0.624];
-const NIGHT_CELL: [f32; 3] = [0.27, 0.30, 0.35];
+const NIGHT_CELL: [f32; 3] = [0.24, 0.26, 0.29]; // v30 partlyCloudy night
+const NIGHT_CELL_SS: [f32; 3] = [0.20, 0.22, 0.26]; // v30 mostlyCloudy night
+const NIGHT_CELL_22: [f32; 3] = [0.24, 0.26, 0.30]; // v30 cloudy night
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
@@ -746,7 +749,7 @@ static SPRITES: [OnceLock<Rgba>; NSPR] = [const { OnceLock::new() }; NSPR];
 fn spr_spec(s: Spr) -> SprSpec {
     let cum = |field, tone, light, rim| SprSpec { field, tone, shade: 0.20, light, rim };
     let flat = |field, tone, shade, rim| SprSpec { field, tone, shade, light: LIGHT_DEFAULT, rim };
-    let neutral_night = |field, tone, rim| SprSpec { field, tone: muln(tone, NIGHT_CELL), shade: 0.20, light: LIGHT_DEFAULT, rim };
+    let neutral_night = |field, tone, rim, cell| SprSpec { field, tone: muln(tone, cell), shade: 0.20, light: LIGHT_DEFAULT, rim };
     match s {
         Spr::OneBlue => cum(FieldId::CumOne, T_ONE_BLUE, LIGHT_DEFAULT, 0.35),
         Spr::TwoBlue => cum(FieldId::CumTwo, T_TWO_BLUE, LIGHT_DEFAULT, 0.35),
@@ -754,18 +757,18 @@ fn spr_spec(s: Spr) -> SprSpec {
         Spr::OneBlue9608 => cum(FieldId::CumOne, clamp3(mul3(T_ONE_BLUE, 0.9608)), LIGHT_DEFAULT, 0.35),
         Spr::TwoBlue9608 => cum(FieldId::CumTwo, clamp3(mul3(T_TWO_BLUE, 0.9608)), LIGHT_DEFAULT, 0.35),
         Spr::ThreeBlue9608 => cum(FieldId::CumThree, clamp3(mul3(T_THREE_BLUE, 0.9608)), LIGHT_DEFAULT, 0.35),
-        Spr::OnePartlyNight => cum(FieldId::CumOne, muln(T_ONE, NIGHT_CELL), LIGHT_ABOVE_LEFT, 0.55),
-        Spr::TwoPartlyNight => cum(FieldId::CumTwo, muln(T_TWO, NIGHT_CELL), LIGHT_ABOVE_LEFT, 0.55),
-        Spr::ThreePartlyNight => cum(FieldId::CumThree, muln(T_THREE, NIGHT_CELL), LIGHT_ABOVE_LEFT, 0.55),
-        Spr::OneNightSS => neutral_night(FieldId::CumOne, T_ONE, 0.40),
-        Spr::TwoNightSS => neutral_night(FieldId::CumTwo, T_TWO, 0.40),
-        Spr::ThreeNightSS => neutral_night(FieldId::CumThree, T_THREE, 0.40),
-        Spr::OneNight22 => neutral_night(FieldId::CumOne, T_ONE, 0.22),
-        Spr::TwoNight22 => neutral_night(FieldId::CumTwo, T_TWO, 0.22),
-        Spr::ThreeNight22 => neutral_night(FieldId::CumThree, T_THREE, 0.22),
-        Spr::OneCloudyDay => cum(FieldId::CumOne, mul3(T_ONE, 0.88), LIGHT_DEFAULT, 0.22),
-        Spr::TwoCloudyDay => cum(FieldId::CumTwo, mul3(T_TWO, 0.88), LIGHT_DEFAULT, 0.22),
-        Spr::ThreeCloudyDay => cum(FieldId::CumThree, mul3(T_THREE, 0.88), LIGHT_DEFAULT, 0.22),
+        Spr::OnePartlyNight => cum(FieldId::CumOne, muln(T_ONE, NIGHT_CELL), LIGHT_ABOVE_LEFT, 0.35),
+        Spr::TwoPartlyNight => cum(FieldId::CumTwo, muln(T_TWO, NIGHT_CELL), LIGHT_ABOVE_LEFT, 0.35),
+        Spr::ThreePartlyNight => cum(FieldId::CumThree, muln(T_THREE, NIGHT_CELL), LIGHT_ABOVE_LEFT, 0.35),
+        Spr::OneNightSS => neutral_night(FieldId::CumOne, T_ONE, 0.40, NIGHT_CELL_SS),
+        Spr::TwoNightSS => neutral_night(FieldId::CumTwo, T_TWO, 0.40, NIGHT_CELL_SS),
+        Spr::ThreeNightSS => neutral_night(FieldId::CumThree, T_THREE, 0.40, NIGHT_CELL_SS),
+        Spr::OneNight22 => neutral_night(FieldId::CumOne, T_ONE, 0.22, NIGHT_CELL_22),
+        Spr::TwoNight22 => neutral_night(FieldId::CumTwo, T_TWO, 0.22, NIGHT_CELL_22),
+        Spr::ThreeNight22 => neutral_night(FieldId::CumThree, T_THREE, 0.22, NIGHT_CELL_22),
+        Spr::OneCloudyDay => cum(FieldId::CumOne, mul3(T_ONE, 0.76), LIGHT_DEFAULT, 0.22),
+        Spr::TwoCloudyDay => cum(FieldId::CumTwo, mul3(T_TWO, 0.76), LIGHT_DEFAULT, 0.22),
+        Spr::ThreeCloudyDay => cum(FieldId::CumThree, mul3(T_THREE, 0.76), LIGHT_DEFAULT, 0.22),
         Spr::OneStorm => cum(FieldId::CumOne, T_CUM_STORM, LIGHT_DEFAULT, 0.15),
         Spr::TwoStorm => cum(FieldId::CumTwo, T_CUM_STORM, LIGHT_DEFAULT, 0.15),
         Spr::FringeBlue => flat(FieldId::Fringe, T_FRINGE_BLUE, 0.16, 0.10),
@@ -773,24 +776,24 @@ fn spr_spec(s: Spr) -> SprSpec {
         Spr::FringeNeutralDim => flat(FieldId::Fringe, mul3(T_FRINGE_NEUTRAL, 0.40), 0.16, 0.04),
         Spr::FringeStorm => flat(FieldId::Fringe, T_FRINGE_STORM, 0.16, 0.10),
         Spr::CirrusDay => flat(FieldId::Cirrus, [1.0, 1.0, 1.0], 0.0, 0.0),
-        Spr::CirrusNight => flat(FieldId::Cirrus, [0.45, 0.45, 0.45], 0.0, 0.0),
+        Spr::CirrusNight => flat(FieldId::Cirrus, [0.38, 0.38, 0.38], 0.0, 0.0),
         Spr::CirrusClearA => flat(FieldId::CirrusA, [1.0, 1.0, 1.0], 0.0, 0.0),
         Spr::CirrusClearB => flat(FieldId::CirrusB, [1.0, 1.0, 1.0], 0.0, 0.0),
         Spr::Nebula => flat(FieldId::Nebula, [0.857, 0.728, 0.612], 0.0, 0.0),
-        Spr::PatchFogDay => flat(FieldId::Patch, [1.0, 1.0, 1.0], 0.06, 0.0),
-        Spr::PatchFogNight => flat(FieldId::Patch, [0.5177, 0.5793, 0.620], 0.06, 0.0),
-        Spr::PatchDustDay => flat(FieldId::Patch, [0.6, 0.519, 0.42], 0.06, 0.0),
-        Spr::PatchDustNight => flat(FieldId::Patch, [0.5, 0.4523, 0.435], 0.06, 0.0),
-        Spr::PatchSmokeDay => flat(FieldId::Patch, [0.7941, 0.7826, 0.7615], 0.06, 0.0),
-        Spr::PatchSmokeNight => flat(FieldId::Patch, [0.4998, 0.4648, 0.4587], 0.06, 0.0),
-        Spr::PatchHazeDay => flat(FieldId::Patch, [0.8941, 0.9243, 0.9249], 0.06, 0.0),
-        Spr::PatchHazeNight => flat(FieldId::Patch, [0.4525, 0.4529, 0.4416], 0.06, 0.0),
+        Spr::PatchFogDay => flat(FieldId::Patch, [0.36, 0.42, 0.48], 0.06, 0.0),
+        Spr::PatchFogNight => flat(FieldId::Patch, [0.5177 * 0.55, 0.5793 * 0.55, 0.620 * 0.55], 0.06, 0.0),
+        Spr::PatchDustDay => flat(FieldId::Patch, [0.6 * 0.95, 0.519 * 0.95, 0.42 * 0.95], 0.06, 0.0),
+        Spr::PatchDustNight => flat(FieldId::Patch, [0.5 * 0.55, 0.4523 * 0.55, 0.435 * 0.55], 0.06, 0.0),
+        Spr::PatchSmokeDay => flat(FieldId::Patch, [0.7941 * 0.92, 0.7826 * 0.92, 0.7615 * 0.92], 0.06, 0.0),
+        Spr::PatchSmokeNight => flat(FieldId::Patch, [0.4998 * 0.55, 0.4648 * 0.55, 0.4587 * 0.55], 0.06, 0.0),
+        Spr::PatchHazeDay => flat(FieldId::Patch, [0.8941 * 0.80, 0.9243 * 0.80, 0.9249 * 0.80], 0.06, 0.0),
+        Spr::PatchHazeNight => flat(FieldId::Patch, [0.4525 * 0.55, 0.4529 * 0.55, 0.4416 * 0.55], 0.06, 0.0),
         Spr::PatchBlack => flat(FieldId::Patch, [0.0, 0.0, 0.0], 0.0, 0.0),
-        Spr::CloudyBg88 => flat(FieldId::CloudyBg, clamp3(mul3(T_CB, 0.88)), 0.18, 0.05),
-        Spr::CloudyBg55 => flat(FieldId::CloudyBg, clamp3(mul3(T_CB, 0.55)), 0.18, 0.05),
+        Spr::CloudyBg88 => flat(FieldId::CloudyBg, clamp3(mul3(T_CB, 0.74)), 0.18, 0.05), // v30 cloudy/mostly day band
+        Spr::CloudyBg55 => flat(FieldId::CloudyBg, clamp3(mul3(T_CB, 0.42)), 0.18, 0.05), // v30 mostlyCloudy night band
         Spr::CloudyBg45 => flat(FieldId::CloudyBg, clamp3(mul3(T_CB, 0.45)), 0.18, 0.05),
         Spr::CloudyBg30 => flat(FieldId::CloudyBg, clamp3(mul3(T_CB, 0.30)), 0.18, 0.05),
-        Spr::Flicker => SprSpec { field: FieldId::Flicker, tone: [0.182, 0.210, 0.289], shade: 0.05, light: LIGHT_DEFAULT, rim: 0.35 },
+        Spr::Flicker => SprSpec { field: FieldId::Flicker, tone: [0.55, 0.58, 0.62], shade: 0.05, light: LIGHT_DEFAULT, rim: 0.35 },
         Spr::DrizzleDay => flat(FieldId::DrizzleBand, [0.533, 0.577, 0.604], 0.12, 0.04),
         Spr::DrizzleNight => flat(FieldId::DrizzleBand, mul3([0.533, 0.577, 0.604], 0.42), 0.12, 0.04),
         Spr::HurricaneBand => flat(FieldId::HurricaneBand, [0.247, 0.255, 0.275], 0.20, 0.04),
@@ -964,6 +967,19 @@ fn bake_gradient(g: &data::Grad) -> Rgba {
     rgba_from_rgb(&rgb)
 }
 
+/// v30 BASE_CALIBRATION: (top_scale, bottom_scale) lerped vertically,
+/// fitted to measured header bands; extracted gradients unchanged.
+fn base_calibration(base: &str, day: bool) -> Option<([f32; 3], [f32; 3])> {
+    match (base, day) {
+        ("clear" | "frigid" | "hot" | "mostlyClear", false) => Some(([1.06, 0.94, 0.90], [1.06, 0.94, 0.90])),
+        ("partlyCloudy", false) => Some(([0.98, 0.94, 0.88], [0.98, 0.94, 0.88])),
+        ("snow", true) => Some(([0.98, 0.86, 0.80], [1.00, 0.95, 0.92])),
+        ("heavyRain", true) => Some(([2.00, 1.60, 1.55], [1.15, 1.08, 1.05])),
+        ("cloudy", true) => Some(([0.84, 0.83, 0.82], [0.92, 0.90, 0.88])),
+        _ => None,
+    }
+}
+
 fn grad_base(cond: &str, day: bool) -> &'static Rgba {
     // condicoes internas com sufixo de altitude usam a base sem sufixo
     let base = cond
@@ -977,8 +993,24 @@ fn grad_base(cond: &str, day: bool) -> &'static Rgba {
         false => format!("{base}|False"),
     };
     let g = data::gradient(&key).or_else(|| data::gradient("default|None")).unwrap();
-    let ck = format!("grad:{base}:{day}");
-    cached_rgba(&ck, move || bake_gradient(&g))
+    let ck = format!("grad30:{base}:{day}");
+    let cal = base_calibration(base, day);
+    cached_rgba(&ck, move || match cal {
+        None => bake_gradient(&g),
+        Some((top, bot)) => {
+            let mut rgb = vec![[0f32; 3]; W * H];
+            for y in 0..H {
+                let t = lin_t(y, H);
+                let c = grad_color(&g, t);
+                let k = [top[0] * (1.0 - t) + bot[0] * t, top[1] * (1.0 - t) + bot[1] * t, top[2] * (1.0 - t) + bot[2] * t];
+                let row = &mut rgb[y * W..y * W + W];
+                for p in row.iter_mut() {
+                    *p = [c[0] * k[0], c[1] * k[1], c[2] * k[2]];
+                }
+            }
+            rgba_from_rgb(&rgb)
+        }
+    })
 }
 
 fn tint_base(cond: &str, day: bool, tint: [f32; 3]) -> &'static Rgba {
@@ -1036,13 +1068,16 @@ fn thunder_base(kind: &str, day: bool) -> &'static Rgba {
     let ck = format!("thunder_base:{kind}:{day}");
     cached_rgba(&ck, || {
         let strong = kind == "strongStorms";
-        let under: [f32; 3] = if strong {
-            if day { [0.248, 0.349, 0.400] } else { [0.079, 0.095, 0.141] }
-        } else if day {
-            [0.333, 0.405, 0.458]
-        } else {
-            [0.097, 0.117, 0.173]
+        // v30 THUNDER_UNDERLAY_CAL (fitted effective underlay)
+        let under: [f32; 3] = match (kind, day) {
+            ("strongStorms", true) => [0.22, 0.28, 0.30],
+            ("strongStorms", false) => [0.27, 0.31, 0.34],
+            ("isolatedThunderstorms", true) => [0.36, 0.42, 0.44],
+            ("isolatedThunderstorms", false) => [0.28, 0.31, 0.34],
+            (_, true) => [0.30, 0.33, 0.34],
+            (_, false) => [0.32, 0.35, 0.37],
         };
+        let _ = strong;
         let mut img = vec![under; W * H];
         let band_h = 664.0f32 / DH;
         for y in 0..H {
@@ -1050,9 +1085,10 @@ fn thunder_base(kind: &str, day: bool) -> &'static Rgba {
             let band = (((vv - (1.0 - band_h)) / band_h).clamp(0.0, 1.0)).powf(1.2) * 0.39;
             for x in 0..W {
                 let c = &mut img[y * W + x];
-                c[0] = c[0] * (1.0 - band) + 0.05 * band;
-                c[1] = c[1] * (1.0 - band) + 0.06 * band;
-                c[2] = c[2] * (1.0 - band) + 0.08 * band;
+                let bc: [f32; 3] = if day { [0.05, 0.06, 0.08] } else { [0.16, 0.18, 0.21] };
+                c[0] = c[0] * (1.0 - band) + bc[0] * band;
+                c[1] = c[1] * (1.0 - band) + bc[1] * band;
+                c[2] = c[2] * (1.0 - band) + bc[2] * band;
             }
         }
         let mut rng: u64 = if day { 0x7a11_0001_0000_0001 } else { 0x7a11_0002_0000_0001 };
@@ -1074,7 +1110,7 @@ fn thunder_base(kind: &str, day: bool) -> &'static Rgba {
         blur(&mut fb, W, H, 2.0);
         let (mut gx, mut gy) = (vec![0f32; W * H], vec![0f32; W * H]);
         grad_of(&fb, W, H, &mut gx, &mut gy);
-        let main_tone = if day { [0.051, 0.051, 0.063] } else { [0.030, 0.034, 0.045] };
+        let main_tone = if day { [0.40, 0.43, 0.44] } else { [0.34, 0.37, 0.38] }; // v30 calibrated
         for y in 0..H {
             let vv = lin_t(y, H);
             for x in 0..W {
@@ -1094,6 +1130,54 @@ fn thunder_base(kind: &str, day: bool) -> &'static Rgba {
             }
         }
         rgba_from_rgb(&img)
+    })
+}
+
+/// Rainbow_Bow (Mica _Bow): 8 slices tiling x=0..640, centreline circle
+/// centre (66,-318) r=1057 (design, y from bottom), parent opacity
+/// 0.084-0.15 animated -> effective alpha = texture alpha x ~0.13.
+/// Colour stops outer->inner measured: pink/pale pink/mint/sky/lavender.
+/// No secondary bow. Fixed orientation (apex left), behind clouds/rain.
+fn rainbow_bow_rgba() -> &'static Rgba {
+    cached_rgba("rainbow_bow", || {
+        let slices: [(f32, f32, f32); 8] = [
+            (96.0, 739.0, 138.0), (224.0, 729.0, 140.0), (288.0, 716.0, 146.0),
+            (352.0, 700.0, 152.0), (416.0, 680.0, 158.0), (480.0, 655.5, 165.0),
+            (544.0, 626.0, 174.0), (608.0, 590.5, 187.0),
+        ];
+        let stops_t = [0.12f32, 0.30, 0.50, 0.70, 0.88];
+        let stops: [[f32; 3]; 5] = [
+            [1.0, 0.616, 0.827], [0.973, 0.808, 0.827], [0.549, 0.925, 0.878],
+            [0.439, 0.780, 0.953], [0.690, 0.616, 0.961],
+        ];
+        let xs: Vec<f32> = slices.iter().map(|c| c.0).collect();
+        let cys: Vec<f32> = slices.iter().map(|c| c.1).collect();
+        let hs: Vec<f32> = slices.iter().map(|c| c.2).collect();
+        let mut px = vec![0u8; W * H * 4];
+        for y in 0..H {
+            let ypix = DH - y as f32 / S;
+            for x in 0..W {
+                let xpix = x as f32 / S;
+                let cy = interp1(xpix, &xs, &cys);
+                let hh = interp1(xpix, &xs, &hs);
+                let t = 1.0 - (ypix - (cy - hh / 2.0)) / hh;
+                let prof = smoothstep(0.05, 0.32, t) * (1.0 - smoothstep(0.68, 0.90, t));
+                let a = (0.13 * prof).clamp(0.0, 1.0);
+                if a <= 0.001 { continue; }
+                let tt = t.clamp(0.0, 1.0);
+                let mut c = [0f32; 3];
+                for k in 0..3 {
+                    let ys: Vec<f32> = stops.iter().map(|s| s[k]).collect();
+                    c[k] = interp1(tt, &stops_t, &ys);
+                }
+                let j = (y * W + x) * 4;
+                px[j] = (c[2] * a * 255.0 + 0.5) as u8;
+                px[j + 1] = (c[1] * a * 255.0 + 0.5) as u8;
+                px[j + 2] = (c[0] * a * 255.0 + 0.5) as u8;
+                px[j + 3] = (a * 255.0 + 0.5) as u8;
+            }
+        }
+        Rgba { w: W, h: H, px }
     })
 }
 
@@ -1182,6 +1266,7 @@ const KEY_EXTRA: u16 = 158;
 const KEY_SUN: u16 = 200;
 const KEY_THUNDER: u16 = 201; // 201..204
 const KEY_RAIN_TILE: u16 = 205;
+const KEY_RAINBOW: u16 = 206;
 const KEY_STARS: u16 = 210; // 210..241 (4 condicoes x 8 quadros)
 const KEY_MOON: u16 = 245;
 
@@ -1407,6 +1492,7 @@ impl SkyPhotos {
                 let base = grad_base("mostlyClear", day);
                 self.full(target, cv, Self::base_key(cond, day), base, 1.0);
                 if day {
+                    self.rainbow_bow(target, cv, secs);
                     self.sun(target, cv, 110.0, 1078.0, 32.8, 1.0, 1.0);
                     self.cirrus_layers(target, cv, 3, 0.8);
                 } else {
@@ -1430,7 +1516,7 @@ impl SkyPhotos {
                     }
                 } else if cond == "partlyCloudyLowAltitude" {
                     // cena calibrada partly_night (Ventura): base matizada, estrelas, cirros e cumulos noturnos
-                    let base = tint_base("partlyCloudy", false, [0.92, 0.97, 1.08]);
+                    let base = tint_base("partlyCloudy", false, [0.98, 0.94, 0.88]);
                     self.full(target, cv, Self::base_key(cond, day), base, 1.0);
                     self.stars_vfx(target, cv, 2, secs, false);
                     self.cirrus_layers(target, cv, 2, 0.25);
@@ -1484,7 +1570,7 @@ impl SkyPhotos {
                 if day {
                     if high {
                         self.cirrus_layers(target, cv, 6, 0.8);
-                        self.spr(target, cv, Spr::CloudyBg55, 838.0, 1140.0, 1.0);
+                        self.spr(target, cv, Spr::CloudyBg45, 838.0, 1140.0, 1.0);
                     } else {
                         self.spr(target, cv, Spr::CloudyBg88, 838.0, 1140.0, 1.0);
                         self.cumulus_stack(target, cv, [1200.0, 1200.0, 1400.0], StackKind::CloudyDay, 0.0);
@@ -1493,12 +1579,23 @@ impl SkyPhotos {
                     self.cirrus_layers(target, cv, 6, 0.25);
                     self.spr(target, cv, Spr::CloudyBg30, 838.0, 1140.0, 1.0);
                 } else {
-                    self.spr(target, cv, Spr::CloudyBg55, 838.0, 1140.0, 1.0);
+                    self.spr(target, cv, Spr::CloudyBg45, 838.0, 1140.0, 1.0);
                     self.cumulus_stack(target, cv, [1200.0, 1200.0, 1400.0], StackKind::Night22, 0.0);
                 }
             }
             "foggy" | "blowingDust" | "smoky" | "haze" => {
-                let base = grad_base(cond, day);
+                // v30 PATCH_CALIBRATION base_scale
+                let bs: [f32; 3] = match (cond, day) {
+                    ("foggy", true) => [0.52, 0.55, 0.58],
+                    ("foggy", false) => [0.62, 0.65, 0.70],
+                    ("haze", true) => [0.85, 0.88, 0.90],
+                    ("haze", false) => [0.70, 0.70, 0.72],
+                    ("smoky", true) => [1.04, 1.02, 1.00],
+                    ("smoky", false) => [0.72, 0.72, 0.74],
+                    ("blowingDust", true) => [0.88, 0.82, 0.74],
+                    _ => [0.80, 0.80, 0.82],
+                };
+                let base = tint_base(cond, day, bs);
                 self.full(target, cv, Self::base_key(cond, day), base, 1.0);
                 self.patch_scene(target, cv, cond, day);
             }
@@ -1545,7 +1642,10 @@ impl SkyPhotos {
                 self.snow(target, cv, secs, SNOW_HEAVY, ptone);
             }
             "sunShowers" => {
+                let base = grad_base("sunShowers", day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
                 if day {
+                    self.rainbow_bow(target, cv, secs);
                     self.sun(target, cv, 110.0, 1078.0, 32.8, 1.0, 1.0);
                     self.cirrus_layers(target, cv, 3, 0.8);
                     self.rain(target, cv, secs, RAIN_SCATTERED, 0.0, 1.0);
@@ -1554,6 +1654,8 @@ impl SkyPhotos {
                 }
             }
             "sunFlurries" => {
+                let base = grad_base("sunFlurries", day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
                 if day {
                     self.sun(target, cv, 110.0, 1078.0, 32.8, 1.0, 1.0);
                     self.cirrus_layers(target, cv, 3, 0.8);
@@ -1634,21 +1736,27 @@ impl SkyPhotos {
                 let fy = top - h_d * (0.30 + 0.42 * h2(id, 702));
                 let sc = 0.75 + 0.5 * h2(id, 703);
                 let fw = 256.0 * sc;
-                self.spr_sized(target, cv, fringe, fx, fy, fw, fw, 0.55);
+                let fop = match kind {
+                    StackKind::PartlyNight | StackKind::Night22 => 0.36,
+                    StackKind::NightSS => 0.32,
+                    StackKind::CloudyDay => 0.85,
+                    _ => 0.55,
+                };
+                self.spr_sized(target, cv, fringe, fx, fy, fw, fw, fop);
             }
         }
     }
 
     fn patch_scene(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, cond: &str, day: bool) {
         let (sp, color): (Spr, [f32; 3]) = match (cond, day) {
-            ("foggy", true) => (Spr::PatchFogDay, [1.0, 1.0, 1.0]),
-            ("foggy", false) => (Spr::PatchFogNight, [0.5177, 0.5793, 0.620]),
-            ("blowingDust", true) => (Spr::PatchDustDay, [0.6, 0.519, 0.42]),
-            ("blowingDust", false) => (Spr::PatchDustNight, [0.5, 0.4523, 0.435]),
-            ("smoky", true) => (Spr::PatchSmokeDay, [0.7941, 0.7826, 0.7615]),
-            ("smoky", false) => (Spr::PatchSmokeNight, [0.4998, 0.4648, 0.4587]),
-            ("haze", true) => (Spr::PatchHazeDay, [0.8941, 0.9243, 0.9249]),
-            _ => (Spr::PatchHazeNight, [0.4525, 0.4529, 0.4416]),
+            ("foggy", true) => (Spr::PatchFogDay, [0.36, 0.42, 0.48]),
+            ("foggy", false) => (Spr::PatchFogNight, [0.5177 * 0.55, 0.5793 * 0.55, 0.620 * 0.55]),
+            ("blowingDust", true) => (Spr::PatchDustDay, [0.6 * 0.95, 0.519 * 0.95, 0.42 * 0.95]),
+            ("blowingDust", false) => (Spr::PatchDustNight, [0.5 * 0.55, 0.4523 * 0.55, 0.435 * 0.55]),
+            ("smoky", true) => (Spr::PatchSmokeDay, [0.7941 * 0.92, 0.7826 * 0.92, 0.7615 * 0.92]),
+            ("smoky", false) => (Spr::PatchSmokeNight, [0.4998 * 0.55, 0.4648 * 0.55, 0.4587 * 0.55]),
+            ("haze", true) => (Spr::PatchHazeDay, [0.8941 * 0.80, 0.9243 * 0.80, 0.9249 * 0.80]),
+            _ => (Spr::PatchHazeNight, [0.4525 * 0.55, 0.4529 * 0.55, 0.4416 * 0.55]),
         };
         let salt = match cond {
             "foggy" => 801u32,
@@ -1668,13 +1776,22 @@ impl SkyPhotos {
         }
         // veu horizontal mais denso perto do chao (base da tela)
         unsafe {
-            let a_at = |vv: f32| smoothstep(0.35, 1.0, vv) * 0.16;
+            let a_at = |vv: f32| smoothstep(0.35, 1.0, vv) * 0.08; // v30 veil
             let vs = [0.0f32, 0.35, 0.5, 0.65, 0.8, 0.9, 1.0];
             let stops: Vec<(f32, Cor)> = vs.iter().map(|&v| (v, col(color[0], color[1], color[2], a_at(v)))).collect();
             if let Some(br) = lin_brush(target, &stops, pt(cv.area.left, cv.y(DH)), pt(cv.area.left, cv.y(0.0))) {
                 let _ = target.FillRectangle(&cv.area, &br);
             }
         }
+    }
+
+    fn rainbow_bow(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, secs: f32) {
+        // parent opacity keyframes 0.084-0.15, 37 s autoreverse (mean 0.13 baked)
+        let ph = (secs.rem_euclid(74.0) / 37.0).min(2.0);
+        let tri = if ph <= 1.0 { ph } else { 2.0 - ph };
+        let op = (0.084 + (0.15 - 0.084) * tri) / 0.13;
+        let r = rainbow_bow_rgba();
+        self.full(target, cv, KEY_RAINBOW, r, op.clamp(0.0, 1.0));
     }
 
     fn rain_tile(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, opacity: f32) {
