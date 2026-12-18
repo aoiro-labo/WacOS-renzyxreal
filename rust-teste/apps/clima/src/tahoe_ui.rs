@@ -204,106 +204,8 @@ fn marker(p: Ponto, c: Cor) {
 // ---------------------------------------------------------------- ícones de cabeçalho
 
 unsafe fn hdr_icon(kind: &str, cx: f32, cy: f32, c: Cor) {
-    let col_ = c;
-    match kind {
-        "clock" => {
-            circle(pt(cx, cy), 5.2, col_, false, 1.3);
-            strokes(&[(pt(cx, cy), pt(cx, cy - 3.0)), (pt(cx, cy), pt(cx + 2.2, cy + 1.0))], col_, 1.3);
-        }
-        "cal" => {
-            stroke_rect(rf(cx - 5.4, cy - 4.6, cx + 5.4, cy + 5.4), col_, 1.8, 1.2);
-            strokes(&[(pt(cx - 5.0, cy - 1.6), pt(cx + 5.0, cy - 1.6)), (pt(cx - 2.6, cy - 6.4), pt(cx - 2.6, cy - 3.8)), (pt(cx + 2.6, cy - 6.4), pt(cx + 2.6, cy - 3.8))], col_, 1.2);
-        }
-        "wind" => {
-            strokes(
-                &[
-                    (pt(cx - 6.0, cy - 2.6), pt(cx + 2.6, cy - 2.6)),
-                    (pt(cx - 6.0, cy + 0.2), pt(cx + 5.6, cy + 0.2)),
-                    (pt(cx - 6.0, cy + 3.0), pt(cx + 1.2, cy + 3.0)),
-                ],
-                col_,
-                1.3,
-            );
-            circle(pt(cx + 3.4, cy - 3.6), 1.5, col_, false, 1.2);
-            circle(pt(cx + 2.2, cy + 4.0), 1.4, col_, false, 1.2);
-        }
-        "uv" => {
-            circle(pt(cx, cy), 2.7, col_, true, 0.0);
-            let mut segs = Vec::new();
-            for k in 0..8 {
-                let an = k as f32 * PIF / 4.0;
-                let (s_, c_) = (an.sin(), an.cos());
-                segs.push((pt(cx + s_ * 4.4, cy + c_ * 4.4), pt(cx + s_ * 6.2, cy + c_ * 6.2)));
-            }
-            strokes(&segs, col_, 1.3);
-        }
-        "drop" => {
-            let pts = [
-                pt(cx, cy - 6.0), pt(cx - 4.0, cy + 0.4), pt(cx - 3.4, cy + 3.6), pt(cx, cy + 5.6),
-                pt(cx + 3.4, cy + 3.6), pt(cx + 4.0, cy + 0.4),
-            ];
-            fill_poly(&pts, col_);
-        }
-        "feels" | "temp" => {
-            stroke_rect(rf(cx - 1.9, cy - 6.2, cx + 1.9, cy + 1.8), col_, 1.9, 1.2);
-            circle(pt(cx, cy + 3.6), 2.9, col_, true, 0.0);
-            line(pt(cx, cy - 3.4), pt(cx, cy + 2.4), col_, 1.3);
-        }
-        "eye" => {
-            let mut segs = Vec::new();
-            for k in 0..=12 {
-                let u = k as f32 / 12.0;
-                let x = cx - 6.0 + 12.0 * u;
-                segs.push(pt(x, cy - (u * PIF).sin() * 3.6));
-            }
-            polyline(&segs, col_, 1.2, false);
-            let mut segs2 = Vec::new();
-            for k in 0..=12 {
-                let u = k as f32 / 12.0;
-                let x = cx - 6.0 + 12.0 * u;
-                segs2.push(pt(x, cy + (u * PIF).sin() * 3.6));
-            }
-            polyline(&segs2, col_, 1.2, false);
-            circle(pt(cx, cy), 1.9, col_, true, 0.0);
-        }
-        "gauge" => {
-            let mut pts = Vec::new();
-            for k in 0..=16 {
-                let a = PIF + PIF * k as f32 / 16.0;
-                pts.push(pt(cx + a.cos() * 5.6, cy + 2.6 + a.sin() * 5.6));
-            }
-            polyline(&pts, col_, 1.3, false);
-            line(pt(cx, cy + 2.6), pt(cx + 3.4, cy - 1.6), col_, 1.3);
-            circle(pt(cx, cy + 2.6), 1.2, col_, true, 0.0);
-        }
-        "sunrise" => {
-            let mut pts = Vec::new();
-            for k in 0..=12 {
-                let a = PIF + PIF * k as f32 / 12.0;
-                pts.push(pt(cx + a.cos() * 3.4, cy + 2.6 + a.sin() * 3.4));
-            }
-            fill_poly(&pts, col_);
-            line(pt(cx - 6.0, cy + 3.2), pt(cx + 6.0, cy + 3.2), col_, 1.3);
-            strokes(&[(pt(cx, cy - 5.8), pt(cx, cy - 4.0)), (pt(cx - 4.8, cy - 2.6), pt(cx - 3.4, cy - 1.2)), (pt(cx + 4.8, cy - 2.6), pt(cx + 3.4, cy - 1.2))], col_, 1.2);
-        }
-        "moon" => {
-            let pts = crescent(cx, cy, 6.0, 3.0, -1.2, 5.5);
-            fill_poly(&pts, col_);
-        }
-        "air" => {
-            let segs: Vec<(Ponto, Ponto)> = (0..3)
-                .map(|k| {
-                    let y = cy - 3.0 + k as f32 * 3.0;
-                    (pt(cx - 5.5 + (k % 2) as f32 * 1.5, y), pt(cx + 5.5 - (k % 2) as f32 * 1.2, y))
-                })
-                .collect();
-            strokes(&segs, col_, 1.3);
-        }
-        _ => {
-            stroke_rect(rf(cx - 5.5, cy - 4.4, cx + 5.5, cy + 4.4), col_, 2.0, 1.2);
-            strokes(&[(pt(cx - 3.4, cy), pt(cx + 3.4, cy)), (pt(cx, cy - 3.0), pt(cx, cy + 3.0))], col_, 1.2);
-        }
-    }
+    // icones SF Symbols (caminhos SVG do peso Regular, ver icons_sf.rs)
+    unsafe { crate::icons_sf::draw(kind, cx, cy, c) }
 }
 
 fn card_title(r: RectF, icon: &str, title: &str) {
@@ -1766,7 +1668,7 @@ fn uv_text(wy: &Wx, now: f64) -> String {
 
 fn card_precip(r: RectF, wy: &Wx, now: f64) {
     glass_card(r);
-    card_title(r, "drop", &heading("PRECIPITAÇÃO"));
+    card_title(r, "umbrella", &heading("PRECIPITAÇÃO"));
     let l = r.left + 10.0;
     let rr = r.right - 10.0;
     let p24 = chuva_24h(wy, now);
@@ -2594,11 +2496,12 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
     // cabecalho: icone + titulo centralizados
     let tw = text_w(tf("pop_header_l"), title);
     let cx = r.left + pw * 0.5;
-    let ix = cx - tw * 0.5 - 9.0;
+    let ix = cx - (tw + 3.0) * 0.5;
+    let tx = ix + 10.0;
     unsafe {
         hdr_icon(icon, ix, r.top + 18.0, rgb(255, 255, 255, 0.95));
     }
-    text(title, tf("pop_header_l"), rf(ix + 8.0, r.top + 8.0, ix + 14.0 + tw, r.top + 29.0), white);
+    text(title, tf("pop_header_l"), rf(tx, r.top + 8.0, tx + tw + 4.0, r.top + 29.0), white);
 
     if with_strip {
         // faixa de 7 dias (espacamento 45.6 px como na referencia)
@@ -3382,7 +3285,7 @@ fn pop_precip(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let head_t = div_y + 10.0;
     let body_y = head_t + 28.0;
     let ph = body_y + lines.len() as f32 * 19.0 + 16.0;
-    let pi = pop_begin(sz, wy, ph, "drop", &heading("PRECIPITAÇÃO"), sel as i32, true);
+    let pi = pop_begin(sz, wy, ph, "umbrella", &heading("PRECIPITAÇÃO"), sel as i32, true);
     let r = pi.r;
     let white = rgb(255, 255, 255, 1.0);
     let hora = a().detalhe_hora;
@@ -3740,7 +3643,7 @@ fn pop_sun(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let avg_t = div_y + 12.0;
     let avg_b = avg_t + 28.0;
     let ph = avg_b + 22.0 + 18.0;
-    let pi = pop_begin(sz, wy, ph, "sunrise", &heading("NASCER E PÔR DO SOL"), sel as i32, false);
+    let pi = pop_begin(sz, wy, ph, "sunset", &heading("NASCER E PÔR DO SOL"), sel as i32, false);
     let r = pi.r;
     text(&hm_of(big_t, wy.off), tf("pop_bigleft"), rf(r.left + 20.0, r.top + 44.0, r.right - 16.0, r.top + 82.0), white);
     text(&cap, tf("pop_caption"), rf(r.left + 20.0, r.top + 80.0, r.right - 16.0, r.top + 96.0), w_(0.72));

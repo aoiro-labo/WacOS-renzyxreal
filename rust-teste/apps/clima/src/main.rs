@@ -18,6 +18,7 @@ use comum::windows::Win32::UI::WindowsAndMessaging::*;
 use comum::*;
 use comum::weather_sky::{self, Sky, SkyPhotos};
 
+mod icons_sf;
 mod tahoe_ui;
 
 const SB_W: f32 = 230.0;
