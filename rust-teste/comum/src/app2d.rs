@@ -294,10 +294,36 @@ pub fn icon_family() -> String {
     f
 }
 
+// Cache de layouts de texto: DrawText recria o layout (shaping + fallback de fonte) a cada
+// chamada. Apps que redesenham o quadro inteiro a 30 fps (o ceu animado do Clima: ~128 textos
+// por quadro) saturavam um nucleo so com isso (~30 ms/quadro medidos). O layout depende do
+// formato, do texto e do tamanho da caixa; a cor vai no pincel na hora de desenhar.
+thread_local! {
+    // o valor guarda o formato junto: enquanto estiver no cache o endereco nao e reusado
+    // por outro formato, entao o ponteiro serve de identidade. Formato e tratado como
+    // imutavel depois do primeiro desenho (como nos caches de largura dos Ajustes)
+    static LAYOUTS: std::cell::RefCell<std::collections::HashMap<(usize, u32, u32, String), (IDWriteTextFormat, IDWriteTextLayout)>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+fn layout(f: &IDWriteTextFormat, t: &str, largura: f32, altura: f32) -> Option<IDWriteTextLayout> {
+    let chave = (f.as_raw() as usize, largura.to_bits(), altura.to_bits(), t.to_string());
+    LAYOUTS.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some((_, l)) = c.get(&chave) {
+            return Some(l.clone());
+        }
+        let l = unsafe { dw().CreateTextLayout(&w(t), f, largura, altura) }.ok()?;
+        if c.len() >= 4096 {
+            c.clear();
+        }
+        c.insert(chave, (f.clone(), l.clone()));
+        Some(l)
+    })
+}
+
 pub fn text_w(f: &IDWriteTextFormat, t: &str) -> f32 {
+    let Some(l) = layout(f, t, 10000.0, 100.0) else { return 0.0 };
     unsafe {
-        let v = w(t);
-        let Ok(l) = dw().CreateTextLayout(&v, f, 10000.0, 100.0) else { return 0.0 };
         let mut m = DWRITE_TEXT_METRICS::default();
         if l.GetMetrics(&mut m).is_ok() {
             m.widthIncludingTrailingWhitespace
@@ -313,8 +339,17 @@ pub fn text(t: &str, f: &IDWriteTextFormat, r: RectF, c: Cor) {
     }
     unsafe {
         br().SetColor(&c);
-        // CLIP | ENABLE_COLOR_FONT (emojis em cor)
-        rt().DrawText(&w(t), f, &r, br(), D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
+        match layout(f, t, r.right - r.left, r.bottom - r.top) {
+            Some(l) => {
+                // o CLIP do DrawText vira o recorte explicito da caixa
+                rt().PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_ALIASED);
+                rt().DrawTextLayout(pt(r.left, r.top), &l, br(), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                rt().PopAxisAlignedClip();
+            }
+            None => {
+                rt().DrawText(&w(t), f, &r, br(), D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, DWRITE_MEASURING_MODE_NATURAL);
+            }
+        }
     }
 }
 pub fn fill(r: RectF, c: Cor, rad: f32) {
