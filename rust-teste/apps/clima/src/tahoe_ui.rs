@@ -513,6 +513,91 @@ fn moon_phase(unix: f64) -> f32 {
     ((unix - REF) / (SYN * 86400.0)).rem_euclid(1.0) as f32
 }
 
+/// altitude geocentrica da lua em graus (Meeus, termos principais da tabela 47;
+/// precisao de poucos minutos de arco, suficiente para o horario do por da lua)
+fn moon_altitude(unix: f64, lat: f64, lon: f64) -> f64 {
+    const L_TERMS: [(f64, f64, f64, f64, f64); 59] = [
+        (0.,0.,1.,0.,6288774.),(2.,0.,-1.,0.,1274027.),(2.,0.,0.,0.,658314.),(0.,0.,2.,0.,213618.),
+        (0.,1.,0.,0.,-185116.),(0.,0.,0.,2.,-114332.),(2.,0.,-2.,0.,58793.),(2.,-1.,-1.,0.,57066.),
+        (2.,0.,1.,0.,53322.),(2.,-1.,0.,0.,45758.),(0.,1.,-1.,0.,-40923.),(1.,0.,0.,0.,-34720.),
+        (0.,1.,1.,0.,-30383.),(2.,0.,0.,-2.,15327.),(0.,0.,1.,2.,-12528.),(0.,0.,1.,-2.,10980.),
+        (4.,0.,-1.,0.,10675.),(0.,0.,3.,0.,10034.),(4.,0.,-2.,0.,8548.),(2.,1.,-1.,0.,-7888.),
+        (2.,1.,0.,0.,-6766.),(1.,0.,-1.,0.,-5163.),(1.,1.,0.,0.,4987.),(2.,-1.,1.,0.,4036.),
+        (2.,0.,2.,0.,3994.),(4.,0.,0.,0.,3861.),(2.,0.,-3.,0.,3665.),(0.,1.,-2.,0.,-2689.),
+        (2.,0.,-1.,2.,-2602.),(2.,-1.,-2.,0.,2390.),(1.,0.,1.,0.,-2348.),(2.,-2.,0.,0.,2236.),
+        (0.,1.,2.,0.,-2120.),(0.,2.,0.,0.,-2069.),(2.,-2.,-1.,0.,2048.),(2.,0.,1.,-2.,-1773.),
+        (2.,0.,0.,2.,-1595.),(4.,-1.,-1.,0.,1215.),(0.,0.,2.,2.,-1110.),(3.,0.,-1.,0.,-892.),
+        (2.,1.,1.,0.,-810.),(4.,-1.,-2.,0.,759.),(0.,2.,-1.,0.,-713.),(2.,2.,-1.,0.,-700.),
+        (2.,1.,-2.,0.,691.),(2.,-1.,0.,-2.,596.),(4.,0.,1.,0.,549.),(0.,0.,4.,0.,537.),
+        (4.,-1.,0.,0.,520.),(1.,0.,-2.,0.,-487.),(2.,1.,0.,-2.,-399.),(0.,0.,2.,-2.,-381.),
+        (1.,1.,1.,0.,351.),(3.,-2.,-1.,0.,-340.),(4.,0.,-3.,0.,330.),(2.,-1.,2.,0.,327.),
+        (0.,2.,1.,0.,-323.),(1.,1.,-1.,0.,299.),(2.,0.,3.,0.,294.),
+    ];
+    const B_TERMS: [(f64, f64, f64, f64, f64); 58] = [
+        (0.,0.,0.,1.,5128122.),(0.,0.,1.,1.,280602.),(0.,0.,1.,-1.,277693.),(2.,0.,0.,-1.,173237.),
+        (2.,0.,-1.,1.,55413.),(2.,0.,-1.,-1.,46271.),(2.,0.,0.,1.,32573.),(0.,0.,2.,1.,17198.),
+        (2.,0.,1.,-1.,9266.),(0.,0.,2.,-1.,8822.),(2.,-1.,0.,-1.,8216.),(2.,0.,-2.,-1.,4324.),
+        (2.,0.,-2.,1.,4200.),(2.,1.,-1.,-1.,-3359.),(2.,-1.,-1.,1.,2463.),(2.,-1.,0.,1.,2211.),
+        (2.,-1.,-1.,-1.,2065.),(0.,1.,-1.,-1.,-1870.),(4.,0.,-1.,-1.,1828.),(0.,1.,0.,1.,-1794.),
+        (0.,0.,0.,3.,-1749.),(0.,1.,-1.,1.,-1491.),(1.,0.,0.,1.,-1410.),(0.,1.,1.,1.,-1344.),
+        (0.,1.,1.,-1.,-1335.),(1.,0.,0.,-1.,1107.),(4.,0.,0.,-1.,1021.),(0.,0.,3.,-1.,833.),
+        (4.,0.,-1.,1.,777.),(4.,0.,1.,-1.,671.),(2.,0.,-3.,1.,-607.),(2.,0.,2.,1.,596.),
+        (2.,-1.,1.,-1.,491.),(2.,0.,1.,1.,-451.),(0.,0.,3.,1.,439.),(2.,0.,2.,-1.,422.),
+        (2.,0.,-3.,-1.,421.),(2.,1.,-1.,1.,-366.),(2.,1.,0.,-1.,-351.),(4.,0.,0.,1.,331.),
+        (2.,-1.,1.,1.,315.),(2.,-2.,0.,-1.,302.),(0.,0.,1.,3.,-283.),(2.,1.,1.,-1.,-229.),
+        (1.,1.,0.,-1.,223.),(1.,1.,0.,1.,223.),(0.,1.,-2.,-1.,-220.),(2.,1.,-1.,1.,-220.),
+        (1.,0.,1.,1.,-185.),(2.,-1.,-2.,-1.,181.),(0.,1.,2.,1.,-177.),(4.,0.,-2.,-1.,176.),
+        (4.,-1.,-1.,-1.,166.),(1.,0.,1.,-1.,-164.),(4.,0.,1.,1.,132.),(1.,0.,-1.,-1.,-119.),
+        (4.,-1.,0.,-1.,115.),(2.,-2.,0.,1.,107.),
+    ];
+    let jd = unix / 86400.0 + 2440587.5;
+    let t = (jd - 2451545.0) / 36525.0;
+    let lp = 218.3164477 + 481267.88123421 * t;
+    let d = 297.8501921 + 445267.1114034 * t;
+    let m = 357.5291092 + 35999.0502909 * t;
+    let mp = 134.9633964 + 477198.8675055 * t;
+    let f = 93.2720950 + 483202.0175233 * t;
+    let soma = |terms: &[(f64, f64, f64, f64, f64)]| -> f64 {
+        terms.iter().map(|&(a, b, c, e, k)| k * (a * d + b * m + c * mp + e * f).to_radians().sin()).sum::<f64>() / 1e6
+    };
+    let lam = (lp + soma(&L_TERMS)).to_radians();
+    let beta = soma(&B_TERMS).to_radians();
+    let eps = (23.4392911 - 0.0130042 * t).to_radians();
+    let ra = (lam.sin() * eps.cos() - beta.tan() * eps.sin()).atan2(lam.cos());
+    let dec = (beta.sin() * eps.cos() + beta.cos() * eps.sin() * lam.sin()).asin();
+    let gmst = 280.46061837 + 360.98564736629 * (jd - 2451545.0);
+    let ha = (gmst + lon).to_radians() - ra;
+    let lat_r = lat.to_radians();
+    (lat_r.sin() * dec.sin() + lat_r.cos() * dec.cos() * ha.cos()).asin().to_degrees()
+}
+
+/// por da lua do dia local (como no app: pode ja ter passado); sem por no dia,
+/// o proximo, marcado para o rotulo virar "proximo por da lua"
+fn moonset(now: f64, off: i64, lat: f64, lon: f64) -> Option<(f64, bool)> {
+    const H0: f64 = 0.125; // limbo superior + refracao (Meeus)
+    let dia0 = (((now as i64 + off).div_euclid(86400)) * 86400 - off) as f64;
+    for (base, proximo) in [(dia0, false), (dia0 + 86400.0, true)] {
+        let mut t0 = base;
+        let mut v0 = moon_altitude(t0, lat, lon) - H0;
+        let mut t = base + 600.0;
+        while t <= base + 86400.0 {
+            let v = moon_altitude(t, lat, lon) - H0;
+            if v0 > 0.0 && v <= 0.0 {
+                let (mut lo, mut hi) = (t0, t);
+                for _ in 0..40 {
+                    let mid = (lo + hi) / 2.0;
+                    if moon_altitude(mid, lat, lon) - H0 > 0.0 { lo = mid; } else { hi = mid; }
+                }
+                return Some(((lo + hi) / 2.0, proximo));
+            }
+            t0 = t;
+            v0 = v;
+            t += 600.0;
+        }
+    }
+    None
+}
+
 fn moon_name(p: f32) -> String {
     let names = [
         "Lua nova",
@@ -1309,21 +1394,47 @@ fn card_sol(r: RectF, wy: &Wx, now: f64) {
     text(&format!("{}{}", rodape_rot, rodape_hora), tf("small"), rf(l, r.bottom - 27.0 * s, rr, r.bottom - 7.0 * s), w_(0.84));
 }
 
-#[allow(dead_code)]
-fn card_lua(r: RectF, _wy: &Wx, now: f64) {
+/// cartao da lua 2x1 como no app (Ventura/Tahoe): nome da fase no cabecalho,
+/// tres linhas rotulo/valor a esquerda (iluminacao, por da lua, proxima lua
+/// cheia) e o disco da lua a direita
+fn card_lua(r: RectF, wy: &Wx, now: f64, lat: f64, lon: f64) {
     glass_card(r);
-    card_title(r, "moon", &heading("LUA"));
     let p = moon_phase(now);
+    let nome = moon_name(p);
+    let titulo = if is_ja_ui() { nome.clone() } else { nome.to_uppercase() };
     unsafe {
-        moon_phase_glyph(r.left + 46.0, r.top + 88.0, 27.0, p);
+        hdr_icon("moon", r.left + 16.0, r.top + 18.0, w_(0.72));
+    }
+    text(&titulo, tf("hdrg"), rf(r.left + 26.0, r.top + 8.0, r.right - 10.0, r.top + 26.0), w_(0.78));
+    let h = r.bottom - r.top;
+    let rr = (h * 0.31).min(52.0);
+    let cx = r.right - rr - 14.0;
+    let cy = r.top + h * 0.58;
+    unsafe {
+        moon_phase_glyph(cx, cy, rr, p);
     }
     let illum = (1.0 - (std::f32::consts::TAU * p).cos()) / 2.0;
-    let tx = r.left + 88.0;
-    text(&moon_name(p), tf("sub"), rf(tx, r.top + 40.0, r.right - 12.0, r.top + 60.0), rgb(255, 255, 255, 1.0));
-    text(&cf!(tr("Iluminada: %d%%"), (illum * 100.0).round() as i32), tf("metric"), rf(tx, r.top + 60.0, r.right - 12.0, r.top + 78.0), w_(0.74));
     let dias = (((0.5 - p).rem_euclid(1.0)) * 29.530588853).round() as i32;
-    let frase = if dias <= 0 { tr("A lua está cheia hoje.") } else { cf!(tr("Próxima lua cheia em %d dias."), dias) };
-    text(&frase, tf("desc"), rf(tx, r.top + 78.0, r.right - 12.0, r.top + 116.0), w_(0.8));
+    let (por_rot, por_val) = match moonset(now, wy.off, lat, lon) {
+        Some((t, false)) => (tr("Pôr da lua"), hm_of(t, wy.off)),
+        Some((t, true)) => (tr("Próximo pôr da lua"), hm_of(t, wy.off)),
+        None => (tr("Pôr da lua"), "-".to_string()),
+    };
+    let linhas: [(String, String); 3] = [
+        (tr("Iluminação"), format!("{}%", (illum * 100.0).round() as i32)),
+        (por_rot, por_val),
+        (tr("Próxima lua cheia"), cf!(tr("em %d dias"), dias)),
+    ];
+    let lx = r.left + 16.0;
+    let rx = (cx - rr - 14.0).max(lx + 80.0);
+    for (i, (rot, val)) in linhas.iter().enumerate() {
+        let y = r.top + 50.0 + i as f32 * 28.0;
+        text(rot, tf("metric"), rf(lx, y, rx, y + 18.0), rgb(255, 255, 255, 1.0));
+        text(val, tf("metricr"), rf(lx, y, rx, y + 18.0), w_(0.72));
+        if i < 2 {
+            line(pt(lx, y + 23.0), pt(rx, y + 23.0), rgb(255, 255, 255, 0.14), 0.7);
+        }
+    }
     hit(38, 0, r);
 }
 
@@ -4096,10 +4207,21 @@ pub(super) fn paint_golden() {
         if !wy.alerta.is_empty() {
             card_alerta(slot(0, alerta_row, ncols, 1), wy);
         }
-        card_medias(slot(0, alerta_row + if wy.alerta.is_empty() { 0 } else { 1 }, 1, 1), wy);
+        let base_row = alerta_row + if wy.alerta.is_empty() { 0 } else { 1 };
+        card_medias(slot(0, base_row, 1, 1), wy);
+        if !gg {
+            // lua 2x1 ao lado das medias (2 colunas: linha seguinte, largura toda);
+            // no Golden Gate a lua ja e o cartao 1x1 da grade
+            let (la, lo) = (pl.lat.parse::<f64>().unwrap_or(0.0), pl.lon.parse::<f64>().unwrap_or(0.0));
+            if ncols == 2 {
+                card_lua(slot(0, base_row + 1, 2, 1), wy, now, la, lo);
+            } else {
+                card_lua(slot(1, base_row, 2, 1), wy, now, la, lo);
+            }
+        }
         pop_clip();
         let nrows = (if wy.alerta.is_empty() { 1.0 } else { 2.0 }) + match ncols {
-            2 => 11.0,
+            2 => if gg { 11.0 } else { 12.0 },
             4 => 6.0,
             _ => 4.0,
         };
