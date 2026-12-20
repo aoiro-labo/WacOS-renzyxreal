@@ -304,9 +304,9 @@ fn card_droplets(r: RectF) {
         let mut cy = r.top + 3.0 + u.powf(1.15) * (hh - 8.0).max(1.0);
         let rad = (1.50 * (0.50 * gauss(i)).exp()).clamp(0.5, 4.2);
         // 垂れる粒: 大きい粒の一部が周期的にゆっくり垂れ、跡を残す
-        let drip = rad > 2.4 && h(i, 5) < 0.10; // video: droplet field static 60s; keep rare
+        let drip = rad > 2.8 && h(i, 5) < 0.05; // video 76s: 0 moving droplets (7x10s pairs); keep very rare
         if drip && secs > 0.0 && !a().reduce_motion {
-            let ciclo = 18.0 + h(i, 6) * 18.0;
+            let ciclo = 24.0 + h(i, 6) * 24.0;
             let fase = ((secs / ciclo) + h(i, 8) * 11.0).fract();
             // 前半は静止して膨らみ、後半で加速して垂れる
             let run = if fase < 0.55 { 0.0 } else { ((fase - 0.55) / 0.45).powf(1.7) };
@@ -2024,20 +2024,47 @@ fn mapa_overlay(sz: D2D_SIZE_F, pl: &Place) {
                 hit(50, i as i32, br);
             }
             if camada > 0 {
-                let trr = rf(r.left + 190.0, r.bottom - 44.0, r.right - 190.0, r.bottom - 16.0);
+                // MapScrubberOverlayBar (SEQ factory): hourly labelOffsets = range/16
+                // (24h -> 90min steps, 17 ticks), barHeight 4, tickWidth 2, baseline 6.
+                // Labels are clock times (template j / jj:mm), Now at 0, Today at
+                // midnight; overlap removal keeps every 3h label here.
+                let trr = rf(r.left + 252.0, r.bottom - 58.0, r.right - 150.0, r.bottom - 16.0);
                 fill(trr, rgb(250, 250, 252, 0.94), 14.0);
-                let menos = rf(trr.left + 4.0, trr.top + 2.0, trr.left + 40.0, trr.bottom - 2.0);
-                let mais = rf(trr.right - 40.0, trr.top + 2.0, trr.right - 4.0, trr.bottom - 2.0);
-                text("-", tf("legend"), menos, rgb(28, 28, 32, 1.0));
-                text("+", tf("legend"), mais, rgb(28, 28, 32, 1.0));
-                hit(51, -1, menos);
-                hit(51, 1, mais);
-                let hl = if hora == 0 {
-                    if is_ja_ui() { "現在".to_string() } else { tr("Agora") }
-                } else {
-                    format!("+{}h", hora)
-                };
-                text(&hl, tf("legend"), trr, rgb(28, 28, 32, 1.0));
+                let bx0 = trr.left + 18.0;
+                let bx1 = trr.right - 18.0;
+                let by = trr.top + 16.0;
+                let xh = |h: f32| bx0 + (bx1 - bx0) * h / 24.0;
+                line(pt(bx0, by), pt(bx1, by), rgb(28, 28, 32, 0.25), 4.0);
+                line(pt(bx0, by), pt(xh(hora as f32), by), rgb(28, 28, 32, 0.85), 4.0);
+                for k in 0..=16 {
+                    let x = xh(k as f32 * 1.5);
+                    line(pt(x, by - 4.0), pt(x, by + 4.0), rgb(28, 28, 32, 0.55), 2.0);
+                }
+                circle(pt(xh(hora as f32), by), 7.0, rgb(250, 250, 252, 1.0), true, 0.0);
+                circle(pt(xh(hora as f32), by), 7.0, rgb(28, 28, 32, 0.35), false, 1.0);
+                let now = now_unix();
+                for k in 0..=8 {
+                    let h = k * 3;
+                    let x = xh(h as f32);
+                    let lab = if h == 0 {
+                        if is_ja_ui() { "現在".to_string() } else { tr("Agora") }
+                    } else {
+                        hour_of(now + h as f64 * 3600.0, pl.wx.off)
+                    };
+                    text(&lab, tf("tiny"), rf(x - 26.0, by + 6.0, x + 26.0, by + 22.0), rgb(28, 28, 32, 0.82));
+                }
+                // Today marker at the next local midnight inside the range
+                let local = now + pl.wx.off as f64;
+                let to_mid = 86400.0 - local.rem_euclid(86400.0);
+                if to_mid < 23.0 * 3600.0 {
+                    let x = xh((to_mid / 3600.0) as f32);
+                    // day-boundary tick only: todayLabel placement in a now..+24h
+                    // range is unverified, so no text is drawn here.
+                    line(pt(x, by - 7.0), pt(x, by + 7.0), rgb(10, 132, 255, 0.9), 2.0);
+                }
+                for h in 0..24 {
+                    hit(52, h, rf(xh(h as f32) - (bx1 - bx0) / 48.0, trr.top, xh(h as f32) + (bx1 - bx0) / 48.0, trr.bottom));
+                }
             }
         }
         // legenda

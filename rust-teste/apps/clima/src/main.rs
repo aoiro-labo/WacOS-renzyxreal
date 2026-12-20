@@ -753,13 +753,113 @@ fn municipio_candidatos(lat: f64, lon: f64) -> Vec<String> {
     todos.iter().take_while(|(_, d)| *d <= d1 * 1.44 + 0.0004).take(4).map(|(c, _)| c.to_string()).collect()
 }
 
+
+fn json_str(j: &str, key: &str) -> String {
+    let pat = format!("\"{key}\":\"");
+    let Some(i) = j.find(&pat) else { return String::new() };
+    let rest = &j[i + pat.len()..];
+    let mut out = String::new();
+    let mut ch = rest.chars();
+    while let Some(c) = ch.next() {
+        match c {
+            '"' => break,
+            '\\' => match ch.next() {
+                Some('n') => out.push(' '),
+                Some('u') => {
+                    let hex: String = ch.by_ref().take(4).collect();
+                    if let Some(c) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
+                        out.push(c);
+                    }
+                }
+                Some(c) => out.push(c),
+                None => break,
+            },
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// 海外警報 (Vigie): 58か国の公式警報を地点で返すAPI。日本は未カバーのため
+/// 国内はJMA、国外はこちら。level GREEN相当は返らない前提で全件表示する。
+fn alerta_vigie(lat_s: &str, lon_s: &str) -> (String, String) {
+    let path = format!("/v1/vigilances?lat={lat_s}&lon={lon_s}");
+    let Some(b) = rede::get("vigie.auxfilsdesidees.fr", &path, "WacOSWeather/1.0", 512 * 1024) else {
+        return (String::new(), String::new());
+    };
+    let j = String::from_utf8_lossy(&b);
+    let mut titulo = String::new();
+    let mut partes: Vec<String> = Vec::new();
+    for chunk in j.split("\"id\":\"").skip(1) {
+        let event = json_str(chunk, "event");
+        if event.is_empty() {
+            continue;
+        }
+        let level = json_str(chunk, "level");
+        if level == "GREEN" {
+            continue;
+        }
+        let area = chunk
+            .find("\"area\":{")
+            .map(|i| json_str(&chunk[i..], "description"))
+            .unwrap_or_default();
+        if titulo.is_empty() {
+            titulo = event.clone();
+        }
+        let item = if area.is_empty() { event } else { format!("{area}: {event}") };
+        if !partes.contains(&item) {
+            partes.push(item);
+        }
+        if partes.len() >= 4 {
+            break;
+        }
+    }
+    if partes.is_empty() {
+        return (String::new(), String::new());
+    }
+    (titulo, partes.join(" / "))
+}
+
+/// 市区町村コードの重心座標と、政令市の区重心の中央値（南北・東西細分の判定用）
+fn municipio_coord(cod: &str) -> Option<(f64, f64)> {
+    for e in MUNICIPIOS.split(';') {
+        let mut it = e.split(',');
+        let (Some(c), Some(la), Some(lo)) = (it.next(), it.next(), it.next()) else { continue };
+        if c == cod {
+            return Some((la.parse::<f64>().ok()? / 1000.0, lo.parse::<f64>().ok()? / 1000.0));
+        }
+    }
+    None
+}
+
+fn cidade_mediana(cidade: &str) -> Option<(f64, f64)> {
+    let mut las: Vec<f64> = Vec::new();
+    let mut los: Vec<f64> = Vec::new();
+    for e in MUNICIPIOS.split(';') {
+        let mut it = e.split(',');
+        let (Some(c), Some(la), Some(lo)) = (it.next(), it.next(), it.next()) else { continue };
+        if c.len() == 5 && &c[..3] == cidade && !c.ends_with("00") {
+            if let (Ok(la), Ok(lo)) = (la.parse::<f64>(), lo.parse::<f64>()) {
+                las.push(la / 1000.0);
+                los.push(lo / 1000.0);
+            }
+        }
+    }
+    if las.len() < 3 {
+        return None;
+    }
+    las.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    los.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    Some((las[las.len() / 2], los[los.len() / 2]))
+}
+
 /// 警報・注意報 (JMA): 日本国内のみ。市区町村は重心への最近傍で決め、VPWW53の
 /// 「気象警報・注意報（市町村等）」でその市区町村コードに該当する警報だけを返す。
 /// 北海道・鹿児島・沖縄は府県予報区が細分されるため中心座標への最近傍で決める
 fn alerta_jma(lat_s: &str, lon_s: &str) -> (String, String) {
     let (Ok(lat), Ok(lon)) = (lat_s.parse::<f64>(), lon_s.parse::<f64>()) else { return (String::new(), String::new()) };
     if !(24.0..=46.0).contains(&lat) || !(122.0..=146.0).contains(&lon) {
-        return (String::new(), String::new());
+        return alerta_vigie(lat_s, lon_s);
     }
     // (code, lat, lon) 都道府県中心
     const PREF: [(&str, f64, f64); 47] = [
@@ -847,6 +947,9 @@ fn alerta_jma(lat_s: &str, lon_s: &str) -> (String, String) {
                         let sec = &sec[..sec.find("</Information>").unwrap_or(sec.len())];
                         filtrado = true;
                         let cidades: Vec<String> = munis.iter().map(|m| format!("{}00", &m[..3.min(m.len())])).collect();
+                        // 政令市の南北・東西細分（横浜市北部/南部等）を両方拾わない:
+                        // 候補区の重心と区重心中央値の比較で該当側だけ残す。
+                        let mut itens: Vec<(String, String, Vec<String>)> = Vec::new();
                         for item in sec.split("<Item>").skip(1) {
                             let Some(a0) = item.find("<Area>") else { continue };
                             let area = &item[a0..];
@@ -854,15 +957,42 @@ fn alerta_jma(lat_s: &str, lon_s: &str) -> (String, String) {
                             if cod.len() < 5 || (!munis.iter().any(|m| &cod[..5] == m.as_str()) && !cidades.iter().any(|c| &cod[..5] == c.as_str())) {
                                 continue;
                             }
-                            if area_nome.is_empty() {
-                                area_nome = area.split("<Name>").nth(1).and_then(|s| s.split("</Name>").next()).unwrap_or("").to_string();
-                            }
+                            let nome_area = area.split("<Name>").nth(1).and_then(|s| s.split("</Name>").next()).unwrap_or("").to_string();
+                            let mut nomes_item: Vec<String> = Vec::new();
                             for part in item.split("<Name>").skip(1) {
                                 if let Some(e) = part.find("</Name>") {
                                     let nome = &part[..e];
-                                    if (nome.ends_with("警報") || nome.ends_with("注意報")) && !nomes.iter().any(|n| n == nome) {
-                                        nomes.push(nome.to_string());
+                                    if (nome.ends_with("警報") || nome.ends_with("注意報")) && !nomes_item.iter().any(|n| n == nome) {
+                                        nomes_item.push(nome.to_string());
                                     }
+                                }
+                            }
+                            itens.push((nome_area, cod.to_string(), nomes_item));
+                        }
+                        for (nome_area, cod, nomes_item) in &itens {
+                            let cidade = &cod[..3.min(cod.len())];
+                            let irmaos: Vec<&String> = itens.iter().filter(|(_, c, _)| &c[..3.min(c.len())] == cidade).map(|(n, _, _)| n).collect();
+                            let mut manter = true;
+                            if let Some(cand) = munis.iter().find(|m| &m[..3.min(m.len())] == cidade) {
+                                if let (Some((cla, clo)), Some((mla, mlo))) = (municipio_coord(cand), cidade_mediana(cidade)) {
+                                    for (a, b, norte_ou_leste) in [("北部", "南部", cla >= mla), ("東部", "西部", clo >= mlo)] {
+                                        if irmaos.iter().any(|n| n.contains(a)) && irmaos.iter().any(|n| n.contains(b)) {
+                                            if (nome_area.contains(a) && !norte_ou_leste) || (nome_area.contains(b) && norte_ou_leste) {
+                                                manter = false;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if !manter {
+                                continue;
+                            }
+                            if area_nome.is_empty() {
+                                area_nome = nome_area.clone();
+                            }
+                            for nome in nomes_item {
+                                if !nomes.contains(nome) {
+                                    nomes.push(nome.clone());
                                 }
                             }
                         }
@@ -2594,9 +2724,11 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 if a().mapa_aberto {
                     if m == WM_LBUTTONDOWN {
-                        if let Some(ht) = a().hits.iter().find(|ht| (50..=51).contains(&ht.kind) && in_rect(&ht.r, x, y)).cloned() {
+                        if let Some(ht) = a().hits.iter().find(|ht| (50..=52).contains(&ht.kind) && in_rect(&ht.r, x, y)).cloned() {
                             if ht.kind == 50 {
                                 a().mapa_camada = ht.arg;
+                            } else if ht.kind == 52 {
+                                a().mapa_hora = ht.arg.clamp(0, 23);
                             } else {
                                 a().mapa_hora = (a().mapa_hora + ht.arg).clamp(0, 23);
                             }
@@ -3232,6 +3364,13 @@ fn main() {
         a().detalhe = Some((kind, dia));
         a().pop_teste = true;
         a().g_pop_tile = Some(rf(316.0, 224.0, 620.0, 368.0));
+    }
+    if let Some(v) = arg_valor("--map") {
+        // teste sem clique sintetico: --map 1:6 abre o mapa (camada:hora)
+        let mut it = v.split(':');
+        a().mapa_camada = it.next().and_then(|x| x.parse().ok()).unwrap_or(1);
+        a().mapa_hora = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+        a().mapa_aberto = true;
     }
     // cria a janela e dispara a busca do tempo antes de montar os formatos de texto: o DirectWrite leva alguns
     // segundos para carregar as milhares de fontes do sistema, e a rede corre em paralelo com isso
