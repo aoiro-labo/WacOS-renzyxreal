@@ -393,10 +393,17 @@ fn card_title(r: RectF, icon: &str, title: &str) {
     } else {
         (w_(ha - 0.02), w_(ha))
     };
+    let (icx, tx) = if is_seq() {
+        (16.5, 28.5)
+    } else if is_leopard() {
+        (16.0, 26.0)
+    } else {
+        (18.0, 30.5) // Tahoe measured; GG estimated same
+    };
     unsafe {
-        hdr_icon(icon, r.left + 16.0, r.top + 18.0, ic);
+        hdr_icon(icon, r.left + icx, r.top + 18.0, ic);
     }
-    text(title, tf("hdrg"), rf(r.left + 26.0, r.top + 8.0, r.right - 10.0, r.top + 26.0), tc);
+    text(title, tf("hdrg"), rf(r.left + tx, r.top + 8.0, r.right - 10.0, r.top + 26.0), tc);
 }
 
 // ---------------------------------------------------------------- glifos do tempo (simbolos multicor)
@@ -2030,12 +2037,53 @@ unsafe fn mapa_decodificar() {
     let target = rt().clone();
     let mut v = Vec::new();
     for t in &m.tiles {
-        if let Some(bmp) = load_bitmap_bytes(&target, &t.png) {
+        if let Some(bmp) = base_bitmap(&target, &t.png) {
             let radar = m.radar.iter().find(|r| r.tx == t.tx >> 1 && r.ty == t.ty >> 1).and_then(|r| radar_bitmap(&target, &r.png));
             v.push(BmpTile { tx: t.tx, ty: t.ty, bmp, radar });
         }
     }
     a().mapa_bmps = v;
+}
+
+/// Base Esri dark gray remapeada para o mapa da referencia: mar/terra
+/// quase uniformes em ~(74,75,79), fronteiras e rotulos preservados.
+unsafe fn base_bitmap(target: &ID2D1RenderTarget, bytes: &[u8]) -> Option<ID2D1Bitmap> {
+    use comum::windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+    use comum::windows::Win32::Graphics::Imaging::*;
+    use comum::windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+    use comum::windows::Win32::UI::Shell::SHCreateMemStream;
+    let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+    let stream = SHCreateMemStream(Some(bytes))?;
+    let dec = wic.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
+    let fr = dec.GetFrame(0).ok()?;
+    let (mut w, mut h) = (0u32, 0u32);
+    fr.GetSize(&mut w, &mut h).ok()?;
+    let cv = wic.CreateFormatConverter().ok()?;
+    cv.Initialize(&fr, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom).ok()?;
+    let stride = w * 4;
+    let mut px = vec![0u8; (stride * h) as usize];
+    cv.CopyPixels(std::ptr::null(), stride, &mut px).ok()?;
+    for p in px.chunks_exact_mut(4) {
+        for c in 0..3 {
+            let v = p[c] as f32;
+            let out = if v < 34.0 {
+                74.0 - (34.0 - v) * 0.5
+            } else if v <= 90.0 {
+                74.0 + (v - 34.0) * 0.08
+            } else {
+                78.5 + (v - 90.0) * 0.85
+            };
+            let off = [0.0, 1.0, 5.0][c];
+            p[c] = (out + off).clamp(0.0, 255.0) as u8;
+        }
+        p[3] = 255;
+    }
+    let props = D2D1_BITMAP_PROPERTIES {
+        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+        dpiX: 96.0,
+        dpiY: 96.0,
+    };
+    target.CreateBitmap(D2D_SIZE_U { width: w, height: h }, Some(px.as_ptr() as *const _), stride, &props).ok()
 }
 
 /// Radar RainViewer (escala azul) recolorido para a escala da referencia
@@ -2120,7 +2168,7 @@ unsafe fn mapa_tiles(dest: RectF, _cx: i32, _cy: i32, fx: f32, fy: f32, bmps: &[
     }
     // a base Esri dark gray e mais escura que o mapa da referencia
     // (terra/mar ~#4a4b4f): vela cinza por cima da base, sob o radar
-    fill(dest, rgb(74, 75, 79, 0.62), 0.0);
+    // base ja remapeada em base_bitmap para o cinza da referencia
     for t in bmps {
         let ox = (t.tx as f32 - fx) * 256.0;
         let oy = (t.ty as f32 - fy) * 256.0;
@@ -2350,6 +2398,97 @@ fn card_medias(r: RectF, wy: &Wx) {
     text(&l1, tf("desc"), rf(r.left + 10.0, r.bottom - 40.0, r.right - 10.0, r.bottom - 22.0), w_(0.8));
     text(&l2, tf("desc"), rf(r.left + 10.0, r.bottom - 22.0, r.right - 10.0, r.bottom - 4.0), w_(0.8));
     hit(41, 0, r);
+}
+
+/// Next-Hour Precipitation (2x1): condition sentence title, no heading icon,
+/// minute bars (Tahoe measured: title ink 12.5pt left 10.5 top 18, bars
+/// x11..292.5 y88.5..116 in 304-wide tile, labels now/10/20/30/40/50).
+fn card_nhp(r: RectF, wy: &Wx, now: f64) {
+    glass_card(r);
+    let white = rgb(255, 255, 255, 1.0);
+    let raining = wy.precip > 0.0 || wy.mins.iter().any(|m| m.t >= now - 900.0 && m.t < now + 3600.0 && m.precip > 0.0);
+    let title = if is_ja_ui() {
+        if raining { "雨の予想です" } else { "今後1時間、雨の予想はありません" }
+    } else if comum::idioma::en() {
+        if raining { "Rain forecasted" } else { "No rain in the next hour" }
+    } else if raining { "Previsao de chuva" } else { "Sem chuva na proxima hora" };
+    text(title, tf("bigval"), rf(r.left + 10.5, r.top + 10.0, r.right - 10.0, r.top + 40.0), white);
+    let sub = if is_ja_ui() {
+        if raining { "今後1時間、雨が続くでしょう。" } else { "今後1時間、降水の予想はありません。" }
+    } else if comum::idioma::en() {
+        if raining { "Rain is expected to continue for the next hour." } else { "No precipitation expected in the next hour." }
+    } else { "" };
+    text(sub, tf("desc"), rf(r.left + 10.5, r.top + 40.0, r.right - 10.0, r.top + 58.0), w_(0.9));
+    // bars: 60 minutes interpolated from minutely_15 (mm per 15min -> mm/h)
+    let bx0 = r.left + 11.0;
+    let bx1 = r.right - 11.0;
+    let by1 = r.bottom - 28.0;
+    let by0 = by1 - 27.5;
+    let mut vals = [0.0f32; 60];
+    for (i, v) in vals.iter_mut().enumerate() {
+        let t = now + i as f64 * 60.0;
+        let mut best: Option<(f64, f32)> = None;
+        for m in &wy.mins {
+            let d = (m.t - t).abs();
+            if best.map_or(true, |(bd, _)| d < bd) {
+                best = Some((d, m.precip));
+            }
+        }
+        *v = best.map_or(0.0, |(_, p)| p * 4.0);
+    }
+    let vmax = vals.iter().cloned().fold(2.5f32, f32::max);
+    let bw = (bx1 - bx0) / 60.0;
+    for (i, v) in vals.iter().enumerate() {
+        let h = (v / vmax * (by1 - by0)).max(if *v > 0.0 { 2.0 } else { 0.0 });
+        if h > 0.0 {
+            fill(rf(bx0 + i as f32 * bw, by1 - h, bx0 + (i + 1) as f32 * bw - 0.5, by1), rgb(69, 210, 255, 0.95), 0.0);
+        }
+    }
+    fill(rf(bx0, by1, bx1, by1 + 1.0), w_(0.35), 0.0);
+    let labels: [&str; 6] = if is_ja_ui() { ["現在", "10分", "20分", "30分", "40分", "50分"] } else { ["Now", "10m", "20m", "30m", "40m", "50m"] };
+    for (i, l) in labels.iter().enumerate() {
+        let cx = bx0 + (bx1 - bx0) * i as f32 / 6.0;
+        text(l, tf("pop_axisc"), rf(cx - 14.0, by1 + 4.0, cx + 14.0, by1 + 20.0), w_(0.75));
+    }
+    hit(42, 0, r);
+}
+
+/// Report an Issue tip (2x1, before footer): image frame 33pt, HStack spacing
+/// 18, padding h13 v11, title headline medium, subtitle subheadline.
+fn card_report(r: RectF) {
+    glass_card(r);
+    let white = rgb(255, 255, 255, 1.0);
+    unsafe {
+        hdr_icon("alert", r.left + 13.0 + 16.5, r.top + 11.0 + 16.5, w_(0.9));
+    }
+    let tx = r.left + 13.0 + 33.0 + 18.0;
+    let title = if is_ja_ui() { "問題を報告" } else if comum::idioma::en() { "Report an Issue" } else { "Reportar um problema" };
+    text(title, tf("bigval"), rf(tx, r.top + 14.0, r.right - 13.0, r.top + 44.0), white);
+    let sub = if is_ja_ui() {
+        "現在の天気と予報が合わない場合は、\nこちらからお知らせください。"
+    } else if comum::idioma::en() {
+        "Let us know if the current conditions\ndon't match the forecast."
+    } else {
+        ""
+    };
+    text(sub, tf("desc"), rf(tx, r.top + 48.0, r.right - 13.0, r.bottom - 11.0), w_(0.8));
+    hit(43, 0, r);
+}
+
+/// Highlights (GG only, US English only per public material): 2x1,
+/// heading without icon in prominent form, statement from next 5 days.
+fn card_highlights(r: RectF, wy: &Wx) {
+    glass_card(r);
+    let white = rgb(255, 255, 255, 1.0);
+    text("Highlights", tf("bigval"), rf(r.left + 10.0, r.top + 10.0, r.right - 10.0, r.top + 40.0), white);
+    let mut stmt = String::from("Based on the next 5 days");
+    if let Some(d) = wy.days.iter().take(5).max_by(|a, b| a.precip.partial_cmp(&b.precip).unwrap_or(std::cmp::Ordering::Equal)) {
+        if d.precip >= 5.0 {
+            stmt = format!("Rain expected, up to {:.0} mm in a day over the next 5 days.", d.precip);
+        }
+    }
+    text(&stmt, tf("desc"), rf(r.left + 10.0, r.top + 46.0, r.right - 10.0, r.bottom - 10.0), w_(0.9));
+    hit(44, 0, r);
 }
 
 fn card_mapa(r: RectF, pl: &Place) {
@@ -3223,6 +3362,20 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
         let (f, _b) = comum::popover::material(dark(), clear);
         br().SetColor(&col(f.0, f.1, f.2, f.3));
         fill_poly_b(&contour, br());
+        if clear {
+            // bico fora do vidro do Shell: material regular so no bico,
+            // para nao ficar transparente sem backdrop (blur segue pendente)
+            let beak: Vec<Ponto> = contour
+                .iter()
+                .cloned()
+                .filter(|q| q.x < r.left - 0.5 || q.x > r.right + 0.5 || q.y < r.top - 0.5 || q.y > r.bottom + 0.5)
+                .collect();
+            if beak.len() >= 3 {
+                let (bf, _bb) = comum::popover::material(dark(), false);
+                br().SetColor(&col(bf.0, bf.1, bf.2, bf.3));
+                fill_poly_b(&beak, br());
+            }
+        }
     }
     // contorno unico (corpo + bico) com filete claro
     let mut segs: Vec<(Ponto, Ponto)> = contour.windows(2).map(|w| (w[0], w[1])).collect();
@@ -6026,8 +6179,35 @@ pub(super) fn paint_golden() {
                 card_lua(slot(1, base_row, 2, 1), wy, now, la, lo);
             }
         }
+        // next-hour precipitation + report tip (+ highlights on GG/en)
+        let extra_row = base_row + if ncols == 2 && !gg { 2 } else { 1 };
+        let show_hl = gg && comum::idioma::en();
+        if ncols == 2 {
+            card_nhp(slot(0, extra_row, 2, 1), wy, now);
+            card_report(slot(0, extra_row + 1, 2, 1));
+            if show_hl {
+                card_highlights(slot(0, extra_row + 2, 2, 1), wy);
+            }
+        } else if ncols == 4 {
+            card_nhp(slot(0, extra_row, 2, 1), wy, now);
+            card_report(slot(2, extra_row, 2, 1));
+            if show_hl {
+                card_highlights(slot(0, extra_row + 1, 2, 1), wy);
+            }
+        } else {
+            card_nhp(slot(0, extra_row, 2, 1), wy, now);
+            card_report(slot(2, extra_row, 2, 1));
+            if show_hl {
+                card_highlights(slot(4, extra_row, 2, 1), wy);
+            }
+        }
+        let extra_rows = match ncols {
+            2 => if show_hl { 3.0 } else { 2.0 },
+            4 => if show_hl { 2.0 } else { 1.0 },
+            _ => 1.0,
+        } + if ncols == 2 && !gg { 1.0 } else { 0.0 };
         pop_clip();
-        let nrows = (if wy.alerta.is_empty() { 1.0 } else { 2.0 }) + match ncols {
+        let nrows = extra_rows + (if wy.alerta.is_empty() { 1.0 } else { 2.0 }) + match ncols {
             2 => if gg { 12.0 } else { 12.0 },
             4 => 6.0,
             _ => 4.0,

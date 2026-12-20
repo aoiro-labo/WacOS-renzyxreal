@@ -202,7 +202,7 @@ pub(super) unsafe fn draw(kind: &str, cx: f32, cy: f32, c: Cor) {
         "temp" | "feels" => 0.98, // thermometer.medium 7x11
         "hum" => 0.98,      // humidity 11x9
         "eye" => 0.92,      // eye.fill 13x9
-        "gauge" => 0.95,    // gauge 10x10
+        "gauge" => 0.95,    // gauge.medium 10x10 (corr 0.977)
         _ => 1.00,
     };
     let k = 0.135f32 * sf;
