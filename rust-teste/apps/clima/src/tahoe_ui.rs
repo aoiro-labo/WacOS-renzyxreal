@@ -219,19 +219,49 @@ fn card_droplets(r: RectF) {
         x ^= x >> 15;
         (x >> 8) as f32 / 16_777_216.0
     };
-    if h(0, 1) > 0.8 {
+    if h(0, 1) > 0.9 {
         return;
     }
-    let n = 6 + (h(0, 2) * 10.0) as u32;
+    let w = (r.right - r.left).max(1.0);
+    let hh = (r.bottom - r.top).max(1.0);
+    // gotas na face inteira (Tahoe medido): lente pequena, densa perto do topo (y ~ u^2.2)
+    let n = ((w * hh) / 900.0).clamp(10.0, 90.0) as u32;
     for i in 0..n {
-        let cx = r.left + 8.0 + h(i, 3) * (r.right - r.left - 16.0).max(1.0);
-        let rad = (1.7 * (0.55 + h(i, 4) * 1.5)).clamp(0.8, 3.6);
-        let cy = r.top + rad * 0.55;
-        circle(pt(cx, cy + rad * 0.35), rad, rgb(0, 0, 0, 0.18), true, 0.0);
-        circle(pt(cx, cy), rad, rgb(210, 232, 248, 0.30), true, 0.0);
-        circle(pt(cx - rad * 0.32, cy - rad * 0.38), (rad * 0.34).max(0.5), rgb(255, 255, 255, 0.75), true, 0.0);
-        if h(i, 5) < 0.10 {
-            line(pt(cx, cy + rad), pt(cx, cy + rad + 5.0 + h(i, 6) * 9.0), rgb(210, 232, 248, 0.22), rad * 0.7);
+        let cx = r.left + 6.0 + h(i, 3) * (w - 12.0).max(1.0);
+        let u = h(i, 7);
+        let cy = r.top + 4.0 + u.powf(2.2) * (hh - 10.0).max(1.0);
+        let rad = (1.5 * (0.5 + h(i, 4) * 1.3)).clamp(0.7, 3.0);
+        circle(pt(cx, cy + rad * 0.35), rad, rgb(0, 0, 0, 0.16), true, 0.0);
+        circle(pt(cx, cy), rad, rgb(210, 232, 248, 0.26), true, 0.0);
+        circle(pt(cx - rad * 0.32, cy - rad * 0.38), (rad * 0.34).max(0.45), rgb(255, 255, 255, 0.7), true, 0.0);
+        if h(i, 5) < 0.06 {
+            line(pt(cx, cy + rad), pt(cx, cy + rad + 5.0 + h(i, 6) * 9.0), rgb(210, 232, 248, 0.2), rad * 0.7);
+        }
+    }
+    // respingo no topo (video gongoz): gotas caem na borda superior e abrem coroa; fase pelo relogio do ceu
+    let secs = a().sky_started.map_or(0.0, |st| st.elapsed().as_secs_f32());
+    if secs > 0.0 && !a().reduce_motion {
+        let m = (w / 90.0).clamp(2.0, 8.0) as u32;
+        for i in 0..m {
+            let cx = r.left + 10.0 + h(i, 11) * (w - 20.0).max(1.0);
+            let ciclo = 0.55 + h(i, 12) * 0.5;
+            let fase = ((secs / ciclo) + h(i, 13) * 7.0).fract();
+            if fase < 0.45 {
+                // queda ate a borda
+                let fy = r.top - 14.0 + (fase / 0.45) * 14.0;
+                line(pt(cx, fy - 5.0), pt(cx, fy), rgb(215, 235, 250, 0.55), 1.1);
+            } else if fase < 0.75 {
+                // coroa: arco achatado + dois respingos laterais subindo e caindo
+                let k = (fase - 0.45) / 0.30;
+                let rw = 2.0 + k * 5.0;
+                let alpha = 0.55 * (1.0 - k);
+                for a in 0..5 {
+                    let ang = std::f32::consts::PI * (0.15 + 0.175 * a as f32);
+                    let px = cx + ang.cos() * rw;
+                    let py = r.top - ang.sin() * (2.0 + k * 3.5) + k * k * 2.5;
+                    circle(pt(px, py), 0.9, rgb(225, 240, 252, alpha), true, 0.0);
+                }
+            }
         }
     }
 }
@@ -2312,11 +2342,12 @@ fn mapa_overlay(sz: D2D_SIZE_F, pl: &Place) {
             }
         }
         // legenda
-        let lg = rf(r.left + 16.0, r.bottom - 16.0 - 62.0, r.left + 16.0 + 156.0, r.bottom - 16.0);
+        let lg = rf(r.left + 16.0, r.bottom - 16.0 - 62.0, r.left + 16.0 + if is_ja_ui() { 224.0 } else { 156.0 }, r.bottom - 16.0);
         fill(rf(lg.left, lg.top + 1.0, lg.right, lg.bottom + 1.5), rgb(0, 0, 0, 0.16), 12.0);
         fill(lg, rgb(250, 250, 252, 0.94), 12.0);
         hdr_icon("drop", lg.left + 17.0, lg.top + 18.0, rgb(40, 40, 46, 0.82));
-        text(&tr("Precipitação"), tf("legend"), rf(lg.left + 28.0, lg.top + 8.0, lg.right - 8.0, lg.top + 28.0), rgb(28, 28, 32, 1.0));
+        let titulo_leg = if is_ja_ui() { "降水量".to_string() } else { tr("Precipitação") };
+        text(&titulo_leg, tf("legend"), rf(lg.left + 28.0, lg.top + 8.0, lg.right - 8.0, lg.top + 28.0), rgb(28, 28, 32, 1.0));
         let bar = rf(lg.left + 14.0, lg.top + 32.0, lg.right - 14.0, lg.top + 40.0);
         grad_bar(
             bar,
@@ -2328,8 +2359,16 @@ fn mapa_overlay(sz: D2D_SIZE_F, pl: &Place) {
                 (1.0, rgb(255, 120, 190, 0.95)),
             ],
         );
-        text(&tr("Fraco"), tf("tiny_l"), rf(lg.left + 14.0, lg.top + 42.0, lg.left + 70.0, lg.bottom - 2.0), rgb(40, 40, 44, 0.82));
-        text(&tr("Forte"), tf("tiny_r"), rf(lg.right - 70.0, lg.top + 42.0, lg.right - 14.0, lg.bottom - 2.0), rgb(40, 40, 44, 0.82));
+        if is_ja_ui() {
+            // Ventura medido (waon_me 3840x2400): 降水量 / 少ない・中程度・多い・極端に多い
+            for (i, nome) in ["少ない", "中程度", "多い", "極端に多い"].iter().enumerate() {
+                let cx = lg.left + 14.0 + (lg.right - lg.left - 28.0) * (i as f32 + 0.5) / 4.0;
+                text(nome, tf("tiny"), rf(cx - 28.0, lg.top + 42.0, cx + 28.0, lg.bottom - 2.0), rgb(40, 40, 44, 0.82));
+            }
+        } else {
+            text(&tr("Fraco"), tf("tiny_l"), rf(lg.left + 14.0, lg.top + 42.0, lg.left + 70.0, lg.bottom - 2.0), rgb(40, 40, 44, 0.82));
+            text(&tr("Forte"), tf("tiny_r"), rf(lg.right - 70.0, lg.top + 42.0, lg.right - 14.0, lg.bottom - 2.0), rgb(40, 40, 44, 0.82));
+        }
     }
     if ok {
         unsafe {
