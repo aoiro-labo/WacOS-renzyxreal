@@ -259,9 +259,9 @@ unsafe fn hdr_icon(kind: &str, cx: f32, cy: f32, c: Cor) {
 
 fn card_title(r: RectF, icon: &str, title: &str) {
     unsafe {
-        hdr_icon(icon, r.left + 17.0, r.top + 17.0, w_(0.72));
+        hdr_icon(icon, r.left + 16.0, r.top + 18.0, w_(0.72));
     }
-    text(title, tf("hdrg"), rf(r.left + 29.0, r.top + 8.0, r.right - 10.0, r.top + 26.0), w_(0.78));
+    text(title, tf("hdrg"), rf(r.left + 26.0, r.top + 8.0, r.right - 10.0, r.top + 26.0), w_(0.78));
 }
 
 // ---------------------------------------------------------------- glifos do tempo (simbolos multicor)
