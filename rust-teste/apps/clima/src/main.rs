@@ -224,6 +224,8 @@ struct App {
     pop_layer: bool,
     pop_dy: f32,
     pop_w: f32,
+    pop_forcar_w: f32, // teste: --pop-w 260 forca a largura do balao (0 = automatico)
+    pop_teste: bool,   // teste: --pop mantem o balao aberto sem foco (captura)
     pop_temp_feels: bool,
     pop_avg_kind: i32,      // medias: 0 temperatura, 1 precipitacao
     pop_moon_off_h: i32,    // lua: horas a partir de agora (scrubber)
@@ -2271,7 +2273,12 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             }
             WM_ACTIVATE => {
                 a().reduce_motion = reduced_motion();
-                if (w_.0 & 0xFFFF) == 0 && a().detalhe.is_some() {
+                // ativar o proprio balao (clique dentro dele) nao fecha o detalhe:
+                // sem isto o WM_ACTIVATE apagava detalhe antes do WM_LBUTTONDOWN
+                // repassado pelo balao chegar, e o clique caia no cartao de baixo
+                // (troca de balao / scrubber sem arrasto, medido 2026-12-20)
+                let para_o_balao = a().pop_hwnd.is_some_and(|ph| ph.0 as isize == l.0);
+                if (w_.0 & 0xFFFF) == 0 && a().detalhe.is_some() && !a().pop_teste && !para_o_balao {
                     a().detalhe = None;
                     a().detalhe_hora = None;
                     a().pop_arrastando = false;
@@ -3133,6 +3140,12 @@ unsafe extern "system" fn proc_popup(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                 None => LRESULT(HTCLIENT as isize),
             }
         }
+        WM_MOUSEACTIVATE => {
+            // MA_NOACTIVATE: o clique dentro do balao nao ativa o balao nem
+            // desativa a janela principal (o DefWindowProc ativava, apesar do
+            // WS_EX_NOACTIVATE, e o detalhe fechava antes do clique chegar)
+            LRESULT(3)
+        }
         WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_RBUTTONUP => {
             let pt = pop_client_to_main(lp);
             let main_h = app2d::wnd();
@@ -3204,6 +3217,22 @@ fn main() {
         ..Default::default()
     });
     load();
+    // teste sem clique sintetico: --pop 31:0 abre o detalhe (tipo:dia), --pop-w 260 forca a
+    // largura estreita, --scroll 0 fixa a rolagem da grade (como --estilo/--tema do app2d)
+    if let Some(v) = arg_valor("--scroll") {
+        a().g_scroll = v.parse().unwrap_or(0.0);
+    }
+    if let Some(v) = arg_valor("--pop-w") {
+        a().pop_forcar_w = v.parse().unwrap_or(0.0);
+    }
+    if let Some(v) = arg_valor("--pop") {
+        let mut it = v.split(':');
+        let kind: i32 = it.next().and_then(|x| x.parse().ok()).unwrap_or(31);
+        let dia: i32 = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+        a().detalhe = Some((kind, dia));
+        a().pop_teste = true;
+        a().g_pop_tile = Some(rf(316.0, 224.0, 620.0, 368.0));
+    }
     // cria a janela e dispara a busca do tempo antes de montar os formatos de texto: o DirectWrite leva alguns
     // segundos para carregar as milhares de fontes do sistema, e a rede corre em paralelo com isso
     set_bar_wanted(52.0);

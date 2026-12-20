@@ -2303,6 +2303,16 @@ fn wrap_lines(fmt: &IDWriteTextFormat, txt: &str, max_w: f32) -> Vec<String> {
         for ch in para.chars() {
             let mut test = cur.clone();
             test.push(ch);
+            // kinsoku: pontuacao de fecho nao comeca linha (leva o caractere anterior junto)
+            if !cur.is_empty() && text_w(fmt, &test) > max_w && "。、！？：；）」』】".contains(ch) {
+                let last = cur.chars().last().unwrap();
+                let cut = cur.len() - last.len_utf8();
+                if cut > 0 {
+                    lines.push(cur[..cut].to_string());
+                    cur = format!("{last}{ch}");
+                    continue;
+                }
+            }
             if !cur.is_empty() && text_w(fmt, &test) > max_w {
                 if let Some(pos) = cur.rfind(' ') {
                     if pos > 0 && (ch.is_ascii_alphanumeric() || ch == '.' || ch == ',' || ch == '(') {
@@ -2474,6 +2484,9 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
         if (side_max < POP_W + 14.0 && side_max >= 260.0 + 14.0) || (work.right - work.left) < 360.0 {
             pw = 260.0;
         }
+    }
+    if a().pop_forcar_w > 0.0 {
+        pw = a().pop_forcar_w; // teste: --pop-w (ver main)
     }
     a().pop_w = pw;
     let (tcx, tcy) = ((tile.left + tile.right) * 0.5, (tile.top + tile.bottom) * 0.5);
@@ -2760,14 +2773,14 @@ fn draw_pop_chart(
     let ybot = ytop + POP_PLOT_H;
     if azul {
         // placa do grafico: raio 8, margem horizontal 10, topo = rotulo superior 26 + margem 3
-        fill(rf(r.left + 10.0, ytop - 29.0, r.right - 10.0, ybot + 23.0), rgb(255, 255, 255, 0.07), 8.0);
+        fill(rf(r.left + 10.0, ytop - 29.0, r.right - 10.0, ybot + 23.0), pop_ink(0.07), 8.0);
     }
     let xu = |h: f32| -> f32 { x0 + (h / 24.0).clamp(0.0, 1.0) * (x1 - x0) };
     let yv = |v: f32| -> f32 { ybot - ((v - vmin) / (vmax - vmin).max(1e-4)).clamp(0.0, 1.0) * (ybot - ytop) };
     // grade: linhas de eixo 1pt tracejadas [2,2]; rotulos Y a direita, margem 6, alinhados a esquerda
     unsafe {
         if let Some(ds) = dash_style(2.0, 2.0, 1.0) {
-            br().SetColor(&rgb(255, 255, 255, 0.14));
+            br().SetColor(&pop_ink(0.14));
             let mut v = vmax;
             let mut guard = 0;
             while v >= vmin - tick * 0.01 && guard < 30 {
@@ -2890,7 +2903,7 @@ fn draw_pop_chart(
     if let Some(sh) = sel_hour {
         let px = xu(sh.clamp(0.0, 24.0));
         let py = yv(val_at_hour(vals, sh));
-        line(pt(px, ytop - 28.0), pt(px, ybot + 1.0), rgb(255, 255, 255, 0.88), 1.0);
+        line(pt(px, ytop - 28.0), pt(px, ybot + 1.0), pop_ink(0.88), 1.0);
         circle(pt(px, py), 6.0, rgb(255, 255, 255, 0.98), true, 0.0);
         circle(pt(px, py), 2.6, col(0.72, 0.80, 0.90, 0.95), true, 0.0);
     }
@@ -3137,10 +3150,10 @@ fn pop_temp(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         };
         let ty = r.top + 434.0;
         let track = rf(r.left + pop_in(), ty, r.right - pop_in(), ty + 28.0);
-        fill(track, rgb(255, 255, 255, 0.10), 8.0);
+        fill(track, pop_ink(0.10), 8.0);
         let half = (track.right - track.left) * 0.5;
         let selr = if feels_sel { rf(track.left + half, ty, track.right, ty + 28.0) } else { rf(track.left, ty, track.left + half, ty + 28.0) };
-        fill(inflate(selr, -2.0), rgb(255, 255, 255, 0.22), 6.0);
+        fill(inflate(selr, -2.0), pop_ink(0.22), 6.0);
         text(l0, tf("pop_captionc"), rf(track.left, ty + 6.0, track.left + half, ty + 22.0), pop_ink(if feels_sel { 0.62 } else { 0.96 }));
         text(l1, tf("pop_captionc"), rf(track.left + half, ty + 6.0, track.right, ty + 22.0), pop_ink(if feels_sel { 0.96 } else { 0.62 }));
         let (dyv, scv) = (a().pop_dy, a().pop_scroll);
