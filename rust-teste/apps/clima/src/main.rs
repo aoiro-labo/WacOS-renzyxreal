@@ -101,6 +101,20 @@ struct Wx {
     alerta: String,
     alerta_titulo: String,
     avg_hi: f32,
+    // climatologia (arquivo Open-Meteo 2016-2025, mesmo dia do ano +-7d; ver media_clima)
+    avg_lo: f32,
+    mon_avg_hi: f32,
+    mon_avg_lo: f32,
+    mon_precip: f32,
+    precip30: f32,
+    precip30_avg: f32,
+    precip_daily30: Vec<f32>,
+    norm_band: Vec<(f32, f32)>, // 24h: (p10, p90) da temperatura horaria normal
+    pm10: f32,
+    o3: f32,
+    no2: f32,
+    so2: f32,
+    co: f32,
 }
 #[derive(Clone, Default)]
 struct MapaTile {
@@ -211,6 +225,13 @@ struct App {
     pop_dy: f32,
     pop_w: f32,
     pop_temp_feels: bool,
+    pop_avg_kind: i32,      // medias: 0 temperatura, 1 precipitacao
+    pop_moon_off_h: i32,    // lua: horas a partir de agora (scrubber)
+    pop_moon_cal: i32,      // lua: meses do calendario a partir do mes selecionado
+    g_pop_scrub: Option<RectF>,
+    pop_drag_kind: i32,     // 0 nenhum, 1 grafico (hora), 2 scrubber da lua
+    pop_drag_x0: f32,
+    pop_drag_v0: i32,
     sky_started: Option<Instant>,
     sky_area: Option<RectF>,
     sky_photos: SkyPhotos,
@@ -226,6 +247,16 @@ fn tf(n: &str) -> &'static IDWriteTextFormat {
 }
 fn hit(kind: i32, arg: i32, r: RectF) {
     a().hits.push(Hit { kind, arg, r });
+}
+/// estado interno do balao ao abrir/trocar de detalhe
+fn pop_reset_state() {
+    a().detalhe_hora = None;
+    a().pop_scroll = 0.0;
+    a().pop_avg_kind = 0;
+    a().pop_moon_off_h = 0;
+    a().pop_moon_cal = 0;
+    a().pop_drag_kind = 0;
+    a().g_pop_scrub = None;
 }
 
 // ---- JSON simples (como o C++)
@@ -702,18 +733,22 @@ const MUNICIPIOS: &str = concat!(
     "15;47382,24455,122989;"
 );
 
-fn municipio_codigo(lat: f64, lon: f64) -> String {
-    let mut melhor = ("", f64::INFINITY);
+fn municipio_candidatos(lat: f64, lon: f64) -> Vec<String> {
+    // centroid nearest-neighbour misassigns near municipal borders: keep every
+    // municipality whose centroid distance is within 1.2x of the nearest
+    // (squared ratio 1.44, plus ~2km slack), up to 4, and union their alerts.
+    // Area name is shown with the alert, so a neighbour hit stays labelled.
+    let mut todos: Vec<(&str, f64)> = Vec::new();
     for e in MUNICIPIOS.split(';') {
         let mut it = e.split(',');
         let (Some(cod), Some(la), Some(lo)) = (it.next(), it.next(), it.next()) else { continue };
         let (Ok(la), Ok(lo)) = (la.parse::<f64>(), lo.parse::<f64>()) else { continue };
         let dist = (lat - la / 1000.0).powi(2) + ((lon - lo / 1000.0) * 0.82).powi(2);
-        if dist < melhor.1 {
-            melhor = (cod, dist);
-        }
+        todos.push((cod, dist));
     }
-    melhor.0.to_string()
+    todos.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+    let Some(&(_, d1)) = todos.first() else { return Vec::new() };
+    todos.iter().take_while(|(_, d)| *d <= d1 * 1.44 + 0.0004).take(4).map(|(c, _)| c.to_string()).collect()
 }
 
 /// 警報・注意報 (JMA): 日本国内のみ。市区町村は重心への最近傍で決め、VPWW53の
@@ -739,24 +774,40 @@ fn alerta_jma(lat_s: &str, lon_s: &str) -> (String, String) {
         ("410000",33.25,130.30),("420000",32.74,129.87),("430000",32.79,130.74),("440000",33.24,131.61),
         ("450000",31.91,131.42),("460100",31.56,130.56),("471000",26.21,127.68),
     ];
-    let muni = municipio_codigo(lat, lon);
+    let munis = municipio_candidatos(lat, lon);
     let centro = PREF.iter().min_by(|a, b| {
         let d = |p: &(&str, f64, f64)| (lat - p.1).powi(2) + ((lon - p.2) * 0.82).powi(2);
         d(a).partial_cmp(&d(b)).unwrap_or(std::cmp::Ordering::Equal)
     }).map(|p| p.0).unwrap_or("");
     // a prefeitura do municipio manda (fronteira); Hokkaido/Kagoshima/Okinawa
     // tem subdivisao de area de previsao, entao fica o centro mais proximo
-    let code = match &muni[..2.min(muni.len())] {
-        "01" | "46" | "47" | "" => centro.to_string(),
-        pref => format!("{pref}0000"),
-    };
+    let mut codes: Vec<String> = Vec::new();
+    for m in &munis {
+        let c = match &m[..2.min(m.len())] {
+            "01" | "46" | "47" | "" => centro.to_string(),
+            pref => format!("{pref}0000"),
+        };
+        if !codes.contains(&c) {
+            codes.push(c);
+        }
+    }
+    if codes.is_empty() {
+        codes.push(centro.to_string());
+    }
     let Some(b) = rede::get("www.data.jma.go.jp", "/developer/xml/feed/extra.xml", "WacOSWeather/1.0", 4 * 1024 * 1024) else { return (String::new(), String::new()) };
     let feed = String::from_utf8_lossy(&b);
-    let needle = format!("VPWW53_{code}.xml");
+    let mut nomes_all: Vec<String> = Vec::new();
+    let mut area_all = String::new();
+    let mut txt_all = String::new();
+    let mut filtrado_all = false;
+    let mut codes_done: Vec<String> = Vec::new();
     for entry in feed.split("<entry>") {
-        if !entry.contains(&needle) {
+        // feed holds history: process only the first (newest) entry per code
+        let Some(code_hit) = codes.iter().find(|c| entry.contains(&format!("VPWW53_{c}.xml"))) else { continue };
+        if codes_done.contains(code_hit) {
             continue;
         }
+        codes_done.push(code_hit.clone());
         // <content>【愛知県気象警報・注意報】本文</content> (CDATAの場合あり)
         let Some(cs) = entry.find("<content") else { continue };
         let Some(gt) = entry[cs..].find('>') else { continue };
@@ -769,7 +820,10 @@ fn alerta_jma(lat_s: &str, lon_s: &str) -> (String, String) {
         }
         let txt = txt.trim().to_string();
         if txt.contains("解除") && txt.chars().count() < 40 {
-            return (String::new(), String::new());
+            continue;
+        }
+        if txt_all.is_empty() {
+            txt_all = txt.clone();
         }
         // titulo como no app (ex.: 雷注意報), filtrado pelo municipio do lugar:
         // secao "市町村等" do XML detalhado, Item por municipio com alerta.
@@ -790,12 +844,12 @@ fn alerta_jma(lat_s: &str, lon_s: &str) -> (String, String) {
                         let sec = &x[s0..];
                         let sec = &sec[..sec.find("</Information>").unwrap_or(sec.len())];
                         filtrado = true;
-                        let cidade = format!("{}00", &muni[..3.min(muni.len())]);
+                        let cidades: Vec<String> = munis.iter().map(|m| format!("{}00", &m[..3.min(m.len())])).collect();
                         for item in sec.split("<Item>").skip(1) {
                             let Some(a0) = item.find("<Area>") else { continue };
                             let area = &item[a0..];
                             let cod = area.split("<Code>").nth(1).and_then(|s| s.split("</Code>").next()).unwrap_or("");
-                            if cod.len() < 5 || (&cod[..5] != muni.as_str() && &cod[..5] != cidade.as_str()) {
+                            if cod.len() < 5 || (!munis.iter().any(|m| &cod[..5] == m.as_str()) && !cidades.iter().any(|c| &cod[..5] == c.as_str())) {
                                 continue;
                             }
                             if area_nome.is_empty() {
@@ -824,38 +878,145 @@ fn alerta_jma(lat_s: &str, lon_s: &str) -> (String, String) {
                 }
             }
         }
-        if filtrado && nomes.is_empty() {
-            // ha alerta na prefeitura, mas nao neste municipio
-            return (String::new(), String::new());
+        filtrado_all = filtrado_all || filtrado;
+        if area_all.is_empty() {
+            area_all = area_nome;
         }
-        if filtrado && !area_nome.is_empty() {
-            return (nomes.join("・"), format!("{}: {}", area_nome, nomes.join("・")));
+        for n in nomes {
+            if !nomes_all.contains(&n) {
+                nomes_all.push(n);
+            }
         }
-        return (nomes.join("・"), txt);
     }
-    (String::new(), String::new())
+    if filtrado_all && nomes_all.is_empty() {
+        return (String::new(), String::new());
+    }
+    if filtrado_all && !area_all.is_empty() {
+        return (nomes_all.join("・"), format!("{}: {}", area_all, nomes_all.join("・")));
+    }
+    if nomes_all.is_empty() {
+        return (String::new(), String::new());
+    }
+    (nomes_all.join("・"), txt_all)
 }
 
-/// media climatologica da maxima de hoje: arquivo Open-Meteo 2016-2025, mesmo dia do ano +-7 dias
-fn media_maxima(lat: &str, lon: &str, hoje_t: f64, off: i64) -> f32 {
-    let path = format!("/v1/archive?latitude={lat}&longitude={lon}&start_date=2016-01-01&end_date=2025-12-31&daily=temperature_2m_max&timezone=auto&timeformat=unixtime");
-    let Some(b) = rede::get("archive-api.open-meteo.com", &path, "SequoiaClima/1.0", 1024 * 1024) else { return 0.0 };
-    let j = String::from_utf8_lossy(&b);
-    let daily = section(&j, "daily");
-    let times = array(&daily, "time");
-    let maxs = array(&daily, "temperature_2m_max");
-    let doy = |t: f64| -> i64 { (((t as i64 + off).div_euclid(86400) as f64) % 365.2425) as i64 };
-    let alvo = doy(hoje_t);
-    let mut soma = 0.0f64;
-    let mut n = 0usize;
-    for (t, v) in times.iter().zip(maxs.iter()) {
-        let d = (doy(*t) - alvo).abs();
-        if (d <= 7 || d >= 358) && v.is_finite() {
-            soma += v;
-            n += 1;
+#[derive(Default)]
+struct Clima {
+    avg_hi: f32,
+    avg_lo: f32,
+    mon_hi: f32,
+    mon_lo: f32,
+    mon_precip: f32,
+    precip30: f32,
+    precip30_avg: f32,
+    precip_daily30: Vec<f32>,
+    norm_band: Vec<(f32, f32)>,
+}
+
+/// Climatologia do detalhe de medias: arquivo Open-Meteo (ERA5) 2016-2025.
+/// - maxima/minima medias de hoje: mesmo dia do ano +-7 dias (150 amostras)
+/// - faixa normal horaria: p10/p90 da temperatura de cada hora, mesmo dia +-7d
+/// - medias mensais: mes corrente, 10 anos (maxima/minima medias, total de chuva medio)
+/// - chuva de 30 dias: total medio do periodo encerrado no mesmo dia (10 anos) e
+///   total/diario recentes (previsao com past_days=30, hoje incluido)
+/// O fuso vem da resposta (utc_offset_seconds), nao de constante.
+fn media_clima(lat: &str, lon: &str, hoje_t: f64) -> Clima {
+    let mut c = Clima::default();
+    let path = format!("/v1/archive?latitude={lat}&longitude={lon}&start_date=2016-01-01&end_date=2025-12-31&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&hourly=temperature_2m&timezone=auto&timeformat=unixtime");
+    if let Some(b) = rede::get("archive-api.open-meteo.com", &path, "SequoiaClima/1.0", 4 * 1024 * 1024) {
+        let j = String::from_utf8_lossy(&b);
+        let off = number(&j, "utc_offset_seconds") as i64;
+        let doy = |t: f64| -> i64 { (((t as i64 + off).div_euclid(86400) as f64) % 365.2425) as i64 };
+        let alvo = doy(hoje_t);
+        let perto = |t: f64| -> bool { let d = (doy(t) - alvo).abs(); d <= 7 || d >= 358 };
+        // mes local de hoje (civil a partir dos dias desde a epoca)
+        let dias_hoje = (hoje_t as i64 + off).div_euclid(86400);
+        let mes_de = |dias: i64| -> i64 {
+            let z = dias + 719468;
+            let era = if z >= 0 { z } else { z - 146096 } / 146097;
+            let doe = z - era * 146097;
+            let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+            let doy_ = doe - (365 * yoe + yoe / 4 - yoe / 100);
+            let mp = (5 * doy_ + 2) / 153;
+            if mp < 10 { mp + 3 } else { mp - 9 }
+        };
+        let mes_hoje = mes_de(dias_hoje);
+        let daily = section(&j, "daily");
+        let times = array(&daily, "time");
+        let maxs = array(&daily, "temperature_2m_max");
+        let mins = array(&daily, "temperature_2m_min");
+        let precs = array(&daily, "precipitation_sum");
+        let media = |vals: &Vec<f64>, sel: &dyn Fn(f64) -> bool| -> f32 {
+            let (mut soma, mut n) = (0.0f64, 0usize);
+            for (t, v) in times.iter().zip(vals.iter()) {
+                if sel(*t) && v.is_finite() { soma += v; n += 1; }
+            }
+            if n >= 30 { (soma / n as f64) as f32 } else { 0.0 }
+        };
+        c.avg_hi = media(&maxs, &perto);
+        c.avg_lo = media(&mins, &perto);
+        let no_mes = |t: f64| mes_de((t as i64 + off).div_euclid(86400)) == mes_hoje;
+        c.mon_hi = media(&maxs, &no_mes);
+        c.mon_lo = media(&mins, &no_mes);
+        // total mensal medio: soma do mes por ano / anos com dados
+        {
+            let mut por_ano: std::collections::HashMap<i64, f64> = Default::default();
+            for (t, v) in times.iter().zip(precs.iter()) {
+                if no_mes(*t) && v.is_finite() {
+                    let ano = ((*t as i64 + off).div_euclid(86400) as f64 / 365.2425) as i64;
+                    *por_ano.entry(ano).or_default() += v;
+                }
+            }
+            if por_ano.len() >= 5 {
+                c.mon_precip = (por_ano.values().sum::<f64>() / por_ano.len() as f64) as f32;
+            }
+        }
+        // chuva media de 30 dias encerrados no mesmo dia do ano
+        {
+            let (mut soma, mut anos) = (0.0f64, 0usize);
+            let mut i = 0usize;
+            while i < times.len() {
+                if doy(times[i]) == alvo && i >= 29 {
+                    let s: f64 = precs[i - 29..=i].iter().filter(|v| v.is_finite()).sum();
+                    soma += s;
+                    anos += 1;
+                }
+                i += 1;
+            }
+            if anos >= 5 { c.precip30_avg = (soma / anos as f64) as f32; }
+        }
+        // faixa normal horaria p10/p90
+        let hourly = section(&j, "hourly");
+        let htimes = array(&hourly, "time");
+        let htemps = array(&hourly, "temperature_2m");
+        let mut por_hora: Vec<Vec<f64>> = vec![Vec::new(); 24];
+        for (t, v) in htimes.iter().zip(htemps.iter()) {
+            if perto(*t) && v.is_finite() {
+                let h = (((*t as i64 + off).rem_euclid(86400)) / 3600) as usize;
+                if h < 24 { por_hora[h].push(*v); }
+            }
+        }
+        if por_hora.iter().all(|v| v.len() >= 30) {
+            c.norm_band = por_hora.iter_mut().map(|v| {
+                v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                let q = |p: f64| v[((v.len() - 1) as f64 * p).round() as usize] as f32;
+                (q(0.10), q(0.90))
+            }).collect();
         }
     }
-    if n >= 30 { (soma / n as f64) as f32 } else { 0.0 }
+    // chuva recente: 29 dias passados + hoje (previsao)
+    let rp = format!("/v1/forecast?latitude={lat}&longitude={lon}&daily=precipitation_sum&past_days=30&forecast_days=1&timezone=auto&timeformat=unixtime");
+    if let Some(b) = rede::get("api.open-meteo.com", &rp, "SequoiaClima/1.0", 128 * 1024) {
+        let j = String::from_utf8_lossy(&b);
+        let daily = section(&j, "daily");
+        let precs = array(&daily, "precipitation_sum");
+        if precs.len() >= 30 {
+            let ult = &precs[precs.len() - 30..];
+            c.precip_daily30 = ult.iter().map(|v| if v.is_finite() { *v as f32 } else { 0.0 }).collect();
+            c.precip30 = c.precip_daily30.iter().sum();
+        }
+    }
+    c
 }
 
 fn fetch(i: usize) {
@@ -871,15 +1032,15 @@ fn fetch(i: usize) {
     std::thread::spawn(move || {
         // qualidade do ar em paralelo com a previsao (antes era sequencial e dobrava a espera)
         let (aq_lat, aq_lon) = (lat.clone(), lon.clone());
-        let aq = std::thread::spawn(move || -> Option<(f64, f64)> {
-            let ap = format!("/v1/air-quality?latitude={aq_lat}&longitude={aq_lon}&current=us_aqi,pm2_5&timezone=auto");
+        let aq = std::thread::spawn(move || -> Option<[f64; 7]> {
+            let ap = format!("/v1/air-quality?latitude={aq_lat}&longitude={aq_lon}&current=us_aqi,pm2_5,pm10,ozone,nitrogen_dioxide,sulphur_dioxide,carbon_monoxide&timezone=auto");
             let b = rede::get("air-quality-api.open-meteo.com", &ap, "SequoiaClima/1.0", 128 * 1024)?;
             let j = String::from_utf8_lossy(&b);
             let ac = section(&j, "current");
-            Some((number(&ac, "us_aqi"), number(&ac, "pm2_5")))
+            Some([number(&ac, "us_aqi"), number(&ac, "pm2_5"), number(&ac, "pm10"), number(&ac, "ozone"), number(&ac, "nitrogen_dioxide"), number(&ac, "sulphur_dioxide"), number(&ac, "carbon_monoxide")])
         });
         let (av_lat, av_lon) = (lat.clone(), lon.clone());
-        let av = std::thread::spawn(move || -> f32 { media_maxima(&av_lat, &av_lon, now_unix(), 9 * 3600) });
+        let av = std::thread::spawn(move || -> Clima { media_clima(&av_lat, &av_lon, now_unix()) });
         let (jm_lat, jm_lon) = (lat.clone(), lon.clone());
         let jm = std::thread::spawn(move || -> (String, String) { alerta_jma(&jm_lat, &jm_lon) });
         let path = format!(
@@ -916,20 +1077,33 @@ fn fetch(i: usize) {
             }
             // conteudo aparece assim que a previsao chega; o AQ completa no segundo envio
             postar_wx(w.clone());
-            if let Ok(avg) = av.join() {
-                if avg != 0.0 {
-                    w.avg_hi = avg;
+            if let Ok(cl) = av.join() {
+                if cl.avg_hi != 0.0 || !cl.norm_band.is_empty() || cl.precip30_avg != 0.0 {
+                    w.avg_hi = cl.avg_hi;
+                    w.avg_lo = cl.avg_lo;
+                    w.mon_avg_hi = cl.mon_hi;
+                    w.mon_avg_lo = cl.mon_lo;
+                    w.mon_precip = cl.mon_precip;
+                    w.precip30 = cl.precip30;
+                    w.precip30_avg = cl.precip30_avg;
+                    w.precip_daily30 = cl.precip_daily30;
+                    w.norm_band = cl.norm_band;
                     postar_wx(w.clone());
                 }
             }
-            if let Ok(Some((v, pm))) = aq.join() {
+            if let Ok(Some(aqv)) = aq.join() {
+                let [v, pm, pm10, o3, no2, so2, co] = aqv;
                 if v.is_finite() {
                     w.aqi = v as f32;
                     w.aqi_ok = true;
                 }
-                if pm.is_finite() {
-                    w.pm25 = pm as f32;
-                }
+                let set = |dst: &mut f32, val: f64| { if val.is_finite() { *dst = val as f32; } };
+                set(&mut w.pm25, pm);
+                set(&mut w.pm10, pm10);
+                set(&mut w.o3, o3);
+                set(&mut w.no2, no2);
+                set(&mut w.so2, so2);
+                set(&mut w.co, co);
                 if w.aqi_ok || w.pm25 > 0.0 {
                     postar_wx(w);
                 }
@@ -2304,18 +2478,37 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             }
             WM_MOUSEMOVE => {
                 if a().detalhe.is_some() {
+                    let s_ = sc();
+                    let x = get_x_lparam(l) as f32 / s_;
+                    let y = get_y_lparam(l) as f32 / s_;
+                    if a().pop_drag_kind == 2 {
+                        // scrubber da lua: 67pt = 1 dia (rotulos medidos), 2.79pt/hora
+                        let dh = ((x - a().pop_drag_x0) / 67.0 * 24.0).round() as i32;
+                        let novo = (a().pop_drag_v0 + dh).clamp(-24 * 62, 24 * 62);
+                        if novo != a().pop_moon_off_h {
+                            a().pop_moon_off_h = novo;
+                            a().pop_moon_cal = 0;
+                            invalidate();
+                        }
+                        return LRESULT(0);
+                    }
                     if let Some(pr) = a().g_pop_plot {
-                        let s_ = sc();
-                        let x = get_x_lparam(l) as f32 / s_;
-                        let y = get_y_lparam(l) as f32 / s_;
-                        if in_rect(&pr, x, y) {
+                        if a().pop_arrastando {
+                            // arrasto com captura: x limitado ao plot, hora 0.25h
                             let hr = ((x - pr.left) / (pr.right - pr.left).max(1.0) * 24.0).clamp(0.0, 23.75);
-                            let hq = (hr * 2.0).round() / 2.0;
+                            let hq = (hr * 4.0).round() / 4.0;
                             if a().detalhe_hora != Some(hq) {
                                 a().detalhe_hora = Some(hq);
                                 invalidate();
                             }
-                        } else if !a().pop_arrastando && a().detalhe_hora.is_some() {
+                        } else if in_rect(&pr, x, y) {
+                            let hr = ((x - pr.left) / (pr.right - pr.left).max(1.0) * 24.0).clamp(0.0, 23.75);
+                            let hq = (hr * 4.0).round() / 4.0;
+                            if a().detalhe_hora != Some(hq) {
+                                a().detalhe_hora = Some(hq);
+                                invalidate();
+                            }
+                        } else if a().detalhe_hora.is_some() {
                             a().detalhe_hora = None;
                             invalidate();
                         }
@@ -2340,6 +2533,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_LBUTTONUP => {
                 if a().pop_arrastando {
                     a().pop_arrastando = false;
+                    a().pop_drag_kind = 0;
                     let _ = ReleaseCapture();
                     return LRESULT(0);
                 }
@@ -2372,6 +2566,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             }
             WM_CAPTURECHANGED => {
                 a().pop_arrastando = false;
+                a().pop_drag_kind = 0;
                 if let Some((idx, _, _)) = a().swipe_arrasto.take() {
                     if a().swipe_dx <= -tahoe_ui::SWIPE_W * 0.45 && a().places.len() > 1 {
                         a().swipe_aberto = Some(idx);
@@ -2415,10 +2610,30 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     if m == WM_LBUTTONDOWN {
                         let pk = a().detalhe.map(|d| d.0).unwrap_or(0);
                         let n = a().places.get(a().sel.max(0) as usize).map(|p| p.wx.days.len().max(1) as i32).unwrap_or(1);
-                        let pop_hit = a().hits.iter().find(|ht| (20..=24).contains(&ht.kind) && in_rect(&ht.r, x, y)).cloned();
+                        let pop_hit = a().hits.iter().find(|ht| (20..=29).contains(&ht.kind) && in_rect(&ht.r, x, y)).cloned();
                         if let Some(ht) = pop_hit {
-                            if ht.kind >= 23 {
+                            if (23..=24).contains(&ht.kind) {
                                 a().pop_temp_feels = ht.kind == 24;
+                                invalidate();
+                                return LRESULT(0);
+                            }
+                            if (25..=26).contains(&ht.kind) {
+                                // medias: segmento temperatura/precipitacao
+                                a().pop_avg_kind = ht.kind - 25;
+                                a().pop_scroll = 0.0;
+                                invalidate();
+                                return LRESULT(0);
+                            }
+                            if (27..=28).contains(&ht.kind) {
+                                // lua: mes anterior/seguinte do calendario
+                                a().pop_moon_cal = (a().pop_moon_cal + if ht.kind == 27 { -1 } else { 1 }).clamp(-24, 24);
+                                invalidate();
+                                return LRESULT(0);
+                            }
+                            if ht.kind == 29 {
+                                // lua: dia do calendario (arg = dias a partir de hoje, meio-dia)
+                                a().pop_moon_off_h = ht.arg * 24;
+                                a().pop_moon_cal = 0;
                                 invalidate();
                                 return LRESULT(0);
                             }
@@ -2435,10 +2650,21 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                             invalidate();
                             return LRESULT(0);
                         }
+                        if let Some(sr) = a().g_pop_scrub {
+                            if in_rect(&sr, x, y) {
+                                a().pop_drag_kind = 2;
+                                a().pop_drag_x0 = x;
+                                a().pop_drag_v0 = a().pop_moon_off_h;
+                                a().pop_arrastando = true;
+                                let _ = SetCapture(h);
+                                return LRESULT(0);
+                            }
+                        }
                         if let Some(pr) = a().g_pop_plot {
                             if in_rect(&pr, x, y) {
                                 let hr = ((x - pr.left) / (pr.right - pr.left).max(1.0) * 24.0).clamp(0.0, 23.75);
                                 a().detalhe_hora = Some((hr * 4.0).round() / 4.0);
+                                a().pop_drag_kind = 1;
                                 a().pop_arrastando = true;
                                 let _ = SetCapture(h);
                                 invalidate();
@@ -2461,6 +2687,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                             let nd = if ht.kind == 5 { ht.arg } else { 0 };
                             if atual != Some((nk, nd)) {
                                 a().detalhe = Some((nk, nd));
+                                pop_reset_state();
                                 a().g_pop_tile = Some(ht.r);
                             }
                         }
@@ -2589,8 +2816,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                             if m == WM_LBUTTONDOWN {
                                 a().dia_aberto = None;
                                 a().detalhe = Some((31, ht.arg));
-                                a().detalhe_hora = None;
-                                a().pop_scroll = 0.0;
+                                pop_reset_state();
                                 a().g_pop_tile = Some(ht.r);
                                 invalidate();
                             }
@@ -2604,8 +2830,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                         k @ 30..=41 => {
                             if m == WM_LBUTTONDOWN {
                                 a().detalhe = Some((k, 0));
-                                a().detalhe_hora = None;
-                                a().pop_scroll = 0.0;
+                                pop_reset_state();
                                 a().g_pop_tile = Some(ht.r);
                                 invalidate();
                             }
@@ -2745,6 +2970,12 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 if a().detalhe.is_some() && (w_.0 == VK_LEFT.0 as usize || w_.0 == VK_RIGHT.0 as usize) {
                     let (pk, cur) = a().detalhe.unwrap();
+                    if pk == 38 {
+                        a().pop_moon_off_h = (a().pop_moon_off_h + if w_.0 == VK_RIGHT.0 as usize { 24 } else { -24 }).clamp(-24 * 62, 24 * 62);
+                        a().pop_moon_cal = 0;
+                        invalidate();
+                        return LRESULT(0);
+                    }
                     let n = a().places.get(a().sel.max(0) as usize).map(|p| p.wx.days.len().max(1) as i32).unwrap_or(1);
                     let novo = (cur + if w_.0 == VK_RIGHT.0 as usize { 1 } else { -1 }).clamp(0, n - 1);
                     a().detalhe = Some((pk, novo));
@@ -2878,12 +3109,33 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
 
 /// janela propria (em camadas) do balao de detalhe: pode sair da janela do Tempo como um NSPopover
 unsafe extern "system" fn proc_popup(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // coordenadas do proprio evento (lp, cliente do balao) -> tela -> cliente da janela
+    // principal. Usar GetCursorPos quebrava a entrada sintetica (PostMessage/SendInput
+    // sem mover o cursor) e o clique caia onde o cursor estava, nao onde foi enviado.
+    let pop_client_to_main = |lp: LPARAM| -> POINT {
+        let mut pt = POINT { x: get_x_lparam(lp), y: get_y_lparam(lp) };
+        let _ = ClientToScreen(hwnd, &mut pt);
+        let _ = ScreenToClient(app2d::wnd(), &mut pt);
+        pt
+    };
     match msg {
+        WM_NCHITTEST => {
+            // margem transparente (22pt de sombra) nao absorve clique: fora do corpo
+            // do balao (+14pt do bico) o clique atravessa para a janela de baixo,
+            // como as janelas de sombra do shell (WS_EX_TRANSPARENT/HTTRANSPARENT).
+            let mut pt = POINT { x: get_x_lparam(lp), y: get_y_lparam(lp) };
+            let _ = ScreenToClient(app2d::wnd(), &mut pt);
+            let s_ = sc().max(0.5);
+            let (x, y) = (pt.x as f32 / s_, pt.y as f32 / s_);
+            match a().g_pop_rect {
+                Some(r) if x >= r.left - 14.0 && x <= r.right + 14.0 && y >= r.top - 14.0 && y <= r.bottom + 14.0 => LRESULT(HTCLIENT as isize),
+                Some(_) => LRESULT(HTTRANSPARENT as isize),
+                None => LRESULT(HTCLIENT as isize),
+            }
+        }
         WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSEMOVE | WM_RBUTTONUP => {
-            let mut pt = POINT::default();
-            let _ = GetCursorPos(&mut pt);
+            let pt = pop_client_to_main(lp);
             let main_h = app2d::wnd();
-            let _ = ScreenToClient(main_h, &mut pt);
             if msg == WM_MOUSEMOVE {
                 let mut tme = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                 let _ = TrackMouseEvent(&mut tme);
@@ -2902,7 +3154,6 @@ unsafe extern "system" fn proc_popup(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             let _ = PostMessageW(app2d::wnd(), WM_POP_LEAVE, WPARAM(0), LPARAM(0));
             LRESULT(0)
         }
-        WM_NCHITTEST => LRESULT(HTCLIENT as isize),
         WM_ERASEBKGND => LRESULT(1),
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }

@@ -103,7 +103,7 @@ impl Sky {
             Self::Snow(1) => ("flurries", Some(day)),
             Self::Snow(_) => ("snow", Some(day)),
             Self::Storm => ("thunderstorms", Some(day)),
-            Self::Hail => ("strongStorms", Some(day)),
+            Self::Hail => ("hail", Some(day)),
             Self::Unknown => ("default", None),
         }
     }
@@ -176,7 +176,7 @@ fn cond_of(sky: Sky) -> &'static str {
         Sky::Snow(1) => "flurries",
         Sky::Snow(2) => "snow",
         Sky::Storm => "thunderstorms",
-        Sky::Hail => "strongStorms",
+        Sky::Hail => "hail",
         _ => "unknown",
     }
 }
@@ -1699,6 +1699,47 @@ impl SkyPhotos {
             "thunderstorms" | "isolatedThunderstorms" | "strongStorms" => {
                 self.thunderstorm(target, cv, cond, day, secs);
             }
+            // approximate conditions (coverage.md: no real-device truth; cell tables only)
+            "hail" => {
+                self.thunderstorm(target, cv, "strongStorms", day, secs);
+                self.rain(target, cv, secs, RAIN_HAIL, 0.0, 1.0);
+            }
+            "sleet" => {
+                let base = grad_base("wintryMix", day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                self.rain(target, cv, secs, RAIN_WINTRY, 0.0, 1.0);
+                self.snow(target, cv, secs, SNOW_WINTRY, 1.0);
+            }
+            "blizzard" => {
+                let base = grad_base("heavySnow", day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                self.snow(target, cv, secs, SNOW_HEAVY, ptone);
+                self.rain(target, cv, secs, RAIN_BLOWING_SNOW, -0.85, 1.0);
+            }
+            "blowingSnow" => {
+                let base = grad_base("snow", day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                self.snow(target, cv, secs, SNOW_SNOW, ptone);
+                self.rain(target, cv, secs, RAIN_BLOWING_SNOW, -0.85, 1.0);
+            }
+            "tornado" => {
+                // WeatherCondition外・内部写像なし (coverage.md); hurricane近似+斜めcluster
+                let base = grad_base("hurricane", day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                self.spr(target, cv, Spr::HurricaneBand, 320.0, 1160.0, 1.0);
+                self.cluster_rain(target, cv, secs, 200.0, 40.0, -0.85, 0.3, 0.3234);
+            }
+            "frigid" | "hot" => {
+                let base = grad_base(cond, day);
+                self.full(target, cv, Self::base_key(cond, day), base, 1.0);
+                if day {
+                    self.sun(target, cv, 110.0, 1078.0, 32.8, 1.0, 1.0);
+                    self.cirrus_layers(target, cv, 3, 0.8);
+                } else {
+                    self.stars_vfx(target, cv, 0, secs, true);
+                    self.moon(target, cv, 535.0, 1015.0, 215.0, 0.92, true);
+                }
+            }
             _ => {
                 let base = grad_base("default", false);
                 self.full(target, cv, Self::base_key("unknown", day), base, 1.0);
@@ -2284,6 +2325,8 @@ const RAIN_DRIZZLE: &[(f32, f32, f32, f32)] = &[(1500.0, 0.25, 0.25, 0.35), (20.
 const RAIN_HEAVY: &[(f32, f32, f32, f32)] = &[(2400.0, 0.25, 0.5, 0.1604), (200.0, 1.2, 0.4, 0.0947), (24.0, 1.8, 0.3, 0.0295)];
 const RAIN_SHOWERS: &[(f32, f32, f32, f32)] = &[(1200.0, 0.25, 0.5, 0.2085), (120.0, 1.2, 0.4, 0.0947)];
 const RAIN_SCATTERED: &[(f32, f32, f32, f32)] = &[(2400.0, 0.25, 0.5, 0.1604), (60.0, 1.2, 0.4, 0.0947)];
+const RAIN_HAIL: &[(f32, f32, f32, f32)] = &[(300.0, 0.5, 0.2, 0.5), (80.0, 1.0, 0.3, 0.4)];
+const RAIN_BLOWING_SNOW: &[(f32, f32, f32, f32)] = &[(500.0, 0.4, 0.3, 0.35), (120.0, 0.9, 0.4, 0.3)];
 const RAIN_WINTRY: &[(f32, f32, f32, f32)] = &[(227.0, 0.5, 0.3, 0.4), (45.0, 1.2, 0.4, 0.2), (8.0, 1.8, 0.3, 0.1)];
 const SNOW_SNOW: &[(f32, f32, f32, f32)] = &[(2400.0, 0.5, 0.45, 0.5), (240.0, 1.1, 0.6, 0.6637), (64.0, 1.4, 0.6, 0.6637), (48.0, 2.0, 0.8, 0.4488)];
 const SNOW_FLURRIES: &[(f32, f32, f32, f32)] = &[(3600.0, 0.5, 0.45, 0.6637), (240.0, 1.1, 0.6, 0.6637), (2800.0, 0.3, 0.3, 0.6637)];
@@ -2295,7 +2338,7 @@ impl SkyPhotos {
     fn rain(&mut self, target: &ID2D1RenderTarget, cv: &Canvas, secs: f32, cells: &[(f32, f32, f32, f32)], tilt: f32, tone: f32) {
         let kx = cv.kx();
         let Some(br) = solid(target, col(tone.clamp(0.0, 1.0), tone.clamp(0.0, 1.0), tone.clamp(0.0, 1.0), 1.0)) else { return };
-        let speeds = [1000.0f32, 2000.0, 2400.0];
+        let speeds = [950.0f32, 1600.0, 3200.0]; // measured clusters 675/1125/2325pt/s (aoiro rain video), design=pt/0.72
         let segs: [(f32, f32, f32); 3] = [(0.0, 0.45, 0.35), (0.45, 0.8, 0.7), (0.8, 1.0, 1.0)];
         unsafe {
             for (ci, &(count, sc0, scr, op)) in cells.iter().enumerate() {
