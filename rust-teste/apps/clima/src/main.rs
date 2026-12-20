@@ -200,8 +200,29 @@ struct App {
     mapa: Option<Mapa>,
     mapa_bmps: Vec<BmpTile>,
     mapa_aberto: bool,
+    mapa_fechando: bool,
+    mapa_anim: f32, // 0 = tile, 1 = expandido (spring mass1/stiffness200/damping23)
+    mapa_tile: Option<RectF>,
+    mapa_zoom: f32, // multiplicador sobre a vista Ventura (zoom 4, 0 = 1.0); faixa 0.5..32 = zoom 3..9
+    mapa_zoom_alvo: f32, // destino animado do zoom (botoes/roda/pinca)
+    mapa_pan_x: f32,
+    mapa_pan_y: f32,
+    mapa_vel_x: f32, // inercia do pan, px por passo de 15 ms
+    mapa_vel_y: f32,
+    mapa_drag: Option<(f32, f32, f32, f32)>,
+    mapa_drag_t: Option<Instant>,
+    mapa_drag_last: (f32, f32),
+    mapa_scrub_drag: bool,
+    mapa_menu: bool, // menu de camadas aberto (botao de camadas 28x28)
+    mapa_play: bool, // reproducao do scrubber de 12 h
+    mapa_pinch: f32, // distancia anterior do gesto de pinca (0 = sem gesto)
+    mapa_last_click: Option<(Instant, f32, f32)>,
+    mapa_tip_off: bool,
+    g_map_tile: Option<RectF>,
+    g_map_scrub: Option<RectF>, // trilho do scrubber (arrasto continuo)
     mapa_camada: i32,
-    mapa_hora: i32,
+    mapa_hora: i32, // deslocamento em horas a partir de agora, -2..=10 (janela de 12 h)
+    mapa_hora_f: f32,
     g_overlay_rect: Option<RectF>,
     g_overlay_close: Option<RectF>,
     reduce_motion: bool,
@@ -225,6 +246,9 @@ struct App {
     pop_dy: f32,
     pop_w: f32,
     pop_forcar_w: f32, // teste: --pop-w 260 forca a largura do balao (0 = automatico)
+    pop_forcar_side: i32, // teste: --pop-side top|bottom forca o lado do bico (0 auto, 1 topo, 2 baixo)
+    pop_ext: bool,     // vidro do Shell atras do balao confirmado (ask_shell_glass do clima)
+    pop_ext_rect: Option<(i32, i32, u32, u32)>, // retangulo (px) do ultimo pedido ao Shell
     pop_teste: bool,   // teste: --pop mantem o balao aberto sem foco (captura)
     pop_drawing: bool, // desenhando o balao (icones claros no modo claro)
     pop_temp_feels: bool,
@@ -266,6 +290,7 @@ fn pop_reset_state() {
 /// completo da janela principal (medido 2026-12-20: clique fora -> sumir 32,6ms,
 /// dos quais a pintura inteira do ceu/chuva vinha antes do pop_hide do paint)
 fn pop_close_now() {
+    tahoe_ui::pop_tell_close(); // vidro do Shell sai junto (code 0)
     a().detalhe = None;
     a().detalhe_hora = None;
     a().pop_arrastando = false;
@@ -2277,6 +2302,12 @@ fn paint() {
     if let Some(d0) = w.days.first() {
         quad(3, &tr("NASCER DO SOL"), &hm_of(d0.rise, w.off), &format!("{}{}", tr("Pôr do sol: "), hm_of(d0.set, w.off)));
     }
+    // Leopard (barra unificada desligada): o mapa expandido pinned tambem
+    // aparece sobre esta vista; sem isto o --map/clique nao desenhava nada
+    if a().mapa_aberto {
+        tahoe_ui::iniciar_mapa(&pl);
+        tahoe_ui::mapa_overlay(sz, &pl);
+    }
     end_paint();
 }
 
@@ -2419,6 +2450,76 @@ fn open_search() {
     });
 }
 
+/// Zoom do mapa expandido: multiplicador 1 = zoom 4 (Ventura medido, Harbin..Taiwan/Guam
+/// em 427x566). Passos de botao x1.4142 (meio nivel); faixa 0.5..32 = zoom 3..9.
+fn mapa_zoom_atual() -> f32 {
+    if a().mapa_zoom <= 0.0 { 1.0 } else { a().mapa_zoom }
+}
+fn mapa_zoom_alvo_atual() -> f32 {
+    if a().mapa_zoom_alvo <= 0.0 { mapa_zoom_atual() } else { a().mapa_zoom_alvo }
+}
+/// Limite do pan: as telas z=6 buscadas cobrem +-6,5 telas do centro
+/// (1664 px z=6); a vista consome metade da largura/altura em px z=6.
+fn mapa_pan_clamp() {
+    let (ow, oh) = a().g_overlay_rect.map(|r| (r.right - r.left, r.bottom - r.top)).unwrap_or((427.0, 566.0));
+    let s = 0.25 * mapa_zoom_atual(); // px de tela por px z=6
+    let mx = (1664.0 * s - ow * 0.5).max(0.0);
+    let my = (1664.0 * s - oh * 0.5).max(0.0);
+    a().mapa_pan_x = a().mapa_pan_x.clamp(-mx, mx);
+    a().mapa_pan_y = a().mapa_pan_y.clamp(-my, my);
+}
+/// Zoom ancorado num ponto da tela (roda/pinca/duplo clique): o ponto geografico
+/// sob o cursor fica sob o cursor. O pan e ajustado ja pelo destino; o zoom
+/// anima ate ele no TIMER_ANIM.
+fn mapa_zoom_para(novo_alvo: f32, cx: f32, cy: f32) {
+    let velho = mapa_zoom_alvo_atual();
+    let novo = novo_alvo.clamp(0.5, 32.0);
+    if (novo - velho).abs() < 0.0001 {
+        return;
+    }
+    if let Some(r) = a().g_overlay_rect {
+        let (mx, my) = ((r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5);
+        let k = novo / velho;
+        a().mapa_pan_x = cx - mx - (cx - mx - a().mapa_pan_x) * k;
+        a().mapa_pan_y = cy - my - (cy - my - a().mapa_pan_y) * k;
+    }
+    a().mapa_zoom_alvo = novo;
+    a().mapa_vel_x = 0.0;
+    a().mapa_vel_y = 0.0;
+    if a().reduce_motion {
+        a().mapa_zoom = novo;
+    }
+    mapa_pan_clamp();
+}
+fn mapa_reset_vista() {
+    a().mapa_zoom = 1.0;
+    a().mapa_zoom_alvo = 1.0;
+    a().mapa_pan_x = 0.0;
+    a().mapa_pan_y = 0.0;
+    a().mapa_vel_x = 0.0;
+    a().mapa_vel_y = 0.0;
+}
+// WM_GESTURE (pinca de dois dedos): estrutura e funcoes do user32 sem depender
+// dos tipos de gesto do crate windows.
+#[repr(C)]
+struct GestureInfo {
+    cb_size: u32,
+    dw_flags: u32,
+    dw_id: u32,
+    hwnd_target: isize,
+    pts_x: i16,
+    pts_y: i16,
+    dw_instance_id: u32,
+    dw_sequence_id: u32,
+    ull_arguments: u64,
+    cb_extra_args: u32,
+}
+#[link(name = "user32")]
+extern "system" {
+    fn GetGestureInfo(h: isize, info: *mut GestureInfo) -> i32;
+    fn CloseGestureInfoHandle(h: isize) -> i32;
+}
+
 extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match m {
@@ -2558,18 +2659,79 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             WM_TIMER if w_.0 == TIMER_ANIM => {
                 let alvo = if a().side { 1.0 } else { 0.0 };
                 let d = alvo - a().side_anim;
+                let mut ativo = false;
                 if d.abs() <= 0.012 {
-                    a().side_anim = alvo;
-                    a().side_animando = false;
-                    let _ = KillTimer(h, TIMER_ANIM);
-                    if !a().side {
-                        a().g_search = None;
-                        if a().search_foco {
-                            fechar_busca();
+                    if a().side_anim != alvo {
+                        a().side_anim = alvo;
+                        if !a().side {
+                            a().g_search = None;
+                            if a().search_foco {
+                                fechar_busca();
+                            }
                         }
                     }
+                    a().side_animando = false;
                 } else {
                     a().side_anim += d * 0.24;
+                    ativo = true;
+                }
+                // mapa: spring UISpringTimingParameters(mass 1, stiffness 200,
+                // damping 23) -> zeta 0.81, settling ~0.35 s; passo exponencial
+                // equivalente a 15 ms (fator 0.20)
+                if a().mapa_aberto {
+                    let malvo = if a().mapa_fechando { 0.0 } else { 1.0 };
+                    let md = malvo - a().mapa_anim;
+                    if md.abs() <= 0.012 {
+                        a().mapa_anim = malvo;
+                        if a().mapa_fechando {
+                            a().mapa_aberto = false;
+                            a().mapa_fechando = false;
+                            a().mapa_drag = None;
+                            a().mapa_play = false;
+                            a().mapa_menu = false;
+                        }
+                    } else {
+                        a().mapa_anim += md * 0.20;
+                        ativo = true;
+                    }
+                    // zoom animado ate o destino (passo de 15 ms, ~0,25 s por meio nivel)
+                    let (z, za) = (mapa_zoom_atual(), mapa_zoom_alvo_atual());
+                    if (za - z).abs() > 0.001 {
+                        a().mapa_zoom = z * (za / z).powf(0.22);
+                        if (za - a().mapa_zoom).abs() <= 0.001 {
+                            a().mapa_zoom = za;
+                        }
+                        mapa_pan_clamp();
+                        ativo = true;
+                    }
+                    // inercia do pan: velocidade decai x0,92 por passo (15 ms)
+                    if a().mapa_drag.is_none() && (a().mapa_vel_x.abs() > 0.05 || a().mapa_vel_y.abs() > 0.05) {
+                        a().mapa_pan_x += a().mapa_vel_x;
+                        a().mapa_pan_y += a().mapa_vel_y;
+                        a().mapa_vel_x *= 0.92;
+                        a().mapa_vel_y *= 0.92;
+                        let (px, py) = (a().mapa_pan_x, a().mapa_pan_y);
+                        mapa_pan_clamp();
+                        if a().mapa_pan_x != px {
+                            a().mapa_vel_x = 0.0;
+                        }
+                        if a().mapa_pan_y != py {
+                            a().mapa_vel_y = 0.0;
+                        }
+                        ativo = true;
+                    }
+                    // reproducao do scrubber: 1 h a cada 0,7 s, janela -2..+10 h em loop
+                    if a().mapa_play && !a().mapa_fechando {
+                        a().mapa_hora_f += 15.0 / 700.0;
+                        if a().mapa_hora_f > 10.0 {
+                            a().mapa_hora_f = -2.0;
+                        }
+                        a().mapa_hora = a().mapa_hora_f.round() as i32;
+                        ativo = true;
+                    }
+                }
+                if !ativo {
+                    let _ = KillTimer(h, TIMER_ANIM);
                 }
                 invalidate();
                 return LRESULT(0);
@@ -2606,11 +2768,65 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return LRESULT(0);
             }
             WM_MOUSEWHEEL => {
+                if a().mapa_aberto {
+                    // roda sobre o mapa = zoom ancorado no cursor; Ctrl+roda e a
+                    // pinca do touchpad de precisao (mesma via, passo mais fino)
+                    let p = screen_to_client(h, l);
+                    let (x, y) = (p.x as f32 / sc(), p.y as f32 / sc());
+                    if a().g_overlay_rect.as_ref().is_some_and(|r| in_rect(r, x, y)) {
+                        let delta = wheel_delta(w_);
+                        let ctrl = key_down(VK_CONTROL.0);
+                        let passo = if ctrl { 0.16 } else { 0.34 };
+                        let novo = mapa_zoom_alvo_atual() * (delta / 120.0 * passo).exp();
+                        mapa_zoom_para(novo, x, y);
+                        let _ = SetTimer(h, TIMER_ANIM, 15, None);
+                        invalidate();
+                    }
+                    return LRESULT(0);
+                }
                 if bar() > 0.0 {
                     tahoe_ui::on_wheel(h, l, w_);
                     invalidate();
                 }
                 return LRESULT(0);
+            }
+            0x0119 => {
+                // WM_GESTURE: pinca (GID_ZOOM=3) com a razao de distancias em ullArguments
+                if a().mapa_aberto {
+                    let mut gi = GestureInfo {
+                        cb_size: std::mem::size_of::<GestureInfo>() as u32,
+                        dw_flags: 0,
+                        dw_id: 0,
+                        hwnd_target: 0,
+                        pts_x: 0,
+                        pts_y: 0,
+                        dw_instance_id: 0,
+                        dw_sequence_id: 0,
+                        ull_arguments: 0,
+                        cb_extra_args: 0,
+                    };
+                    let ok = GetGestureInfo(l.0, &mut gi) != 0;
+                    if ok && gi.dw_id == 3 {
+                        let dist = (gi.ull_arguments & 0xFFFF_FFFF) as f32;
+                        if gi.dw_flags & 0x1 != 0 || a().mapa_pinch <= 0.0 {
+                            a().mapa_pinch = dist; // GF_BEGIN
+                        } else if dist > 0.0 && a().mapa_pinch > 0.0 {
+                            let p = screen_to_client(h, l);
+                            let (x, y) = (p.x as f32 / sc(), p.y as f32 / sc());
+                            let novo = mapa_zoom_alvo_atual() * dist / a().mapa_pinch;
+                            mapa_zoom_para(novo, x, y);
+                            a().mapa_pinch = dist;
+                            let _ = SetTimer(h, TIMER_ANIM, 15, None);
+                            invalidate();
+                        }
+                        if gi.dw_flags & 0x4 != 0 {
+                            a().mapa_pinch = 0.0; // GF_END
+                        }
+                    }
+                    CloseGestureInfoHandle(l.0);
+                    return LRESULT(0);
+                }
+                return DefWindowProcW(h, m, w_, l);
             }
             0x020E => {
                 // gesto horizontal (dois dedos no trackpad / inclinacao do mouse): revela ou fecha o botao de apagar
@@ -2655,6 +2871,40 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return LRESULT(0);
             }
             WM_MOUSEMOVE => {
+                if a().mapa_aberto {
+                    let s_ = sc();
+                    let x = get_x_lparam(l) as f32 / s_;
+                    let y = get_y_lparam(l) as f32 / s_;
+                    if a().mapa_scrub_drag {
+                        if let Some(sr) = a().g_map_scrub {
+                            // trilho: -2..+10 h sobre a largura util (rotulos a 47 px das pontas)
+                            let t = ((x - sr.left - 47.0) / (sr.right - sr.left - 94.0).max(1.0)).clamp(0.0, 1.0);
+                            a().mapa_hora_f = -2.0 + t * 12.0;
+                            a().mapa_hora = a().mapa_hora_f.round() as i32;
+                            invalidate();
+                        }
+                        return LRESULT(0);
+                    }
+                    if let Some((x0, y0, px0, py0)) = a().mapa_drag {
+                        a().mapa_pan_x = px0 + x - x0;
+                        a().mapa_pan_y = py0 + y - y0;
+                        mapa_pan_clamp();
+                        // velocidade para a inercia (px por passo de 15 ms)
+                        let agora = Instant::now();
+                        if let Some(t0) = a().mapa_drag_t {
+                            let dt = agora.duration_since(t0).as_secs_f32().max(0.001);
+                            let (lx, ly) = a().mapa_drag_last;
+                            let vx = (x - lx) / dt * 0.015;
+                            let vy = (y - ly) / dt * 0.015;
+                            a().mapa_vel_x = a().mapa_vel_x * 0.5 + vx * 0.5;
+                            a().mapa_vel_y = a().mapa_vel_y * 0.5 + vy * 0.5;
+                        }
+                        a().mapa_drag_t = Some(agora);
+                        a().mapa_drag_last = (x, y);
+                        invalidate();
+                    }
+                    return LRESULT(0);
+                }
                 if a().detalhe.is_some() {
                     let s_ = sc();
                     let x = get_x_lparam(l) as f32 / s_;
@@ -2709,6 +2959,24 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return DefWindowProcW(h, m, w_, l);
             }
             WM_LBUTTONUP => {
+                if a().mapa_scrub_drag {
+                    a().mapa_scrub_drag = false;
+                    return LRESULT(0);
+                }
+                if a().mapa_drag.take().is_some() {
+                    // solta com velocidade = pan com inercia (decai no TIMER_ANIM)
+                    if a().reduce_motion {
+                        a().mapa_vel_x = 0.0;
+                        a().mapa_vel_y = 0.0;
+                    } else if a().mapa_vel_x.abs() > 0.4 || a().mapa_vel_y.abs() > 0.4 {
+                        let _ = SetTimer(h, TIMER_ANIM, 15, None);
+                    } else {
+                        a().mapa_vel_x = 0.0;
+                        a().mapa_vel_y = 0.0;
+                    }
+                    a().mapa_drag_t = None;
+                    return LRESULT(0);
+                }
                 if a().pop_arrastando {
                     a().pop_arrastando = false;
                     a().pop_drag_kind = 0;
@@ -2765,25 +3033,86 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 if a().mapa_aberto {
                     if m == WM_LBUTTONDOWN {
-                        if let Some(ht) = a().hits.iter().find(|ht| (50..=52).contains(&ht.kind) && in_rect(&ht.r, x, y)).cloned() {
-                            if ht.kind == 50 {
-                                a().mapa_camada = ht.arg;
-                            } else if ht.kind == 52 {
-                                a().mapa_hora = ht.arg.clamp(0, 23);
-                            } else {
-                                a().mapa_hora = (a().mapa_hora + ht.arg).clamp(0, 23);
+                        if let Some(ht) = a().hits.iter().rev().find(|ht| (50..=58).contains(&ht.kind) && in_rect(&ht.r, x, y)).cloned() {
+                            match ht.kind {
+                                50 => {
+                                    a().mapa_camada = ht.arg;
+                                    a().mapa_menu = false;
+                                }
+                                52 => {
+                                    // scrubber: arg = deslocamento -2..=+10 h; arrasto continuo segue
+                                    a().mapa_hora = ht.arg.clamp(-2, 10);
+                                    a().mapa_hora_f = a().mapa_hora as f32;
+                                    a().mapa_play = false;
+                                    a().mapa_scrub_drag = true;
+                                }
+                                53 => {
+                                    // botoes +/-: meio nivel (x1.4142), ancorado no centro do mapa
+                                    let (cx, cy) = a().g_overlay_rect.map(|r| ((r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5)).unwrap_or((x, y));
+                                    let novo = mapa_zoom_alvo_atual() * if ht.arg > 0 { 1.4142 } else { 0.7071 };
+                                    mapa_zoom_para(novo, cx, cy);
+                                    let _ = SetTimer(h, TIMER_ANIM, 15, None);
+                                }
+                                54 => mapa_reset_vista(),
+                                57 => {
+                                    a().mapa_play = !a().mapa_play;
+                                    if a().mapa_play {
+                                        let _ = SetTimer(h, TIMER_ANIM, 15, None);
+                                    }
+                                }
+                                58 => a().mapa_menu = !a().mapa_menu,
+                                _ => {}
                             }
+                            invalidate();
+                            return LRESULT(0);
+                        }
+                        if a().mapa_menu {
+                            a().mapa_menu = false;
                             invalidate();
                             return LRESULT(0);
                         }
                         let fechar = a().g_overlay_close.as_ref().is_some_and(|r| in_rect(r, x, y));
                         let fora = a().g_overlay_rect.as_ref().is_none_or(|r| !in_rect(r, x, y));
-                        if fechar || fora {
-                            a().mapa_aberto = false;
+                        // Ventura pinned: clicar fora do mapa (coluna do meio/busca)
+                        // nao fecha; segue para o tratamento normal dos hits
+                        if fora && !fechar && !semaforo::liquid() {
+                            // cai para o tratamento abaixo
+                        } else if fechar || fora {
+                            if a().reduce_motion {
+                                a().mapa_aberto = false;
+                                a().mapa_play = false;
+                            } else {
+                                a().mapa_fechando = true;
+                                let _ = SetTimer(h, TIMER_ANIM, 15, None);
+                            }
+                            invalidate();
+                        } else {
+                            // duplo clique = zoom de meio nivel no ponto (Shift afasta)
+                            let agora = Instant::now();
+                            let duplo = a().mapa_last_click.is_some_and(|(t0, lx, ly)| {
+                                agora.duration_since(t0).as_millis() < 350 && (x - lx).abs() < 6.0 && (y - ly).abs() < 6.0
+                            });
+                            if duplo {
+                                a().mapa_last_click = None;
+                                let novo = mapa_zoom_alvo_atual() * if key_down(VK_SHIFT.0) { 0.7071 } else { 1.4142 };
+                                mapa_zoom_para(novo, x, y);
+                                let _ = SetTimer(h, TIMER_ANIM, 15, None);
+                            } else {
+                                a().mapa_last_click = Some((agora, x, y));
+                                a().mapa_vel_x = 0.0;
+                                a().mapa_vel_y = 0.0;
+                                a().mapa_drag = Some((x, y, a().mapa_pan_x, a().mapa_pan_y));
+                                a().mapa_drag_t = Some(agora);
+                                a().mapa_drag_last = (x, y);
+                            }
                             invalidate();
                         }
+                        if !(fora && !fechar && !semaforo::liquid()) {
+                            return LRESULT(0);
+                        }
+                    } else {
+                        return LRESULT(0);
                     }
-                    return LRESULT(0);
                 }
                 // popover de detalhe: setas/dias, arrasto no grafico (hora), clique dentro consome, clique fora fecha
                 if a().detalhe.is_some() {
@@ -2998,9 +3327,25 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                                 invalidate();
                             }
                         }
-                        8 => {
+                        8 | 56 => {
                             if m == WM_LBUTTONDOWN {
                                 a().mapa_aberto = true;
+                                a().mapa_fechando = false;
+                                a().mapa_tile = Some(ht.r);
+                                a().mapa_anim = if a().reduce_motion { 1.0 } else { 0.0 };
+                                mapa_reset_vista();
+                                a().mapa_hora = 0;
+                                a().mapa_hora_f = 0.0;
+                                a().mapa_play = true;
+                                a().mapa_menu = false;
+                                let _ = SetTimer(h, TIMER_ANIM, 15, None);
+                                invalidate();
+                            }
+                        }
+                        55 => {
+                            if m == WM_LBUTTONDOWN {
+                                a().mapa_tip_off = true;
+                                set_app_setting("clima_map_tip", "0");
                                 invalidate();
                             }
                         }
@@ -3159,9 +3504,63 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     return LRESULT(0);
                 }
                 if w_.0 == VK_ESCAPE.0 as usize && a().mapa_aberto {
-                    a().mapa_aberto = false;
+                    if a().reduce_motion {
+                        a().mapa_aberto = false;
+                        a().mapa_play = false;
+                    } else {
+                        a().mapa_fechando = true;
+                        let _ = SetTimer(h, TIMER_ANIM, 15, None);
+                    }
                     invalidate();
                     return LRESULT(0);
+                }
+                if a().mapa_aberto && !a().search_foco {
+                    // +/- zoom de meio nivel, 0 volta a vista Ventura, setas pan, espaco reproduz/pausa
+                    let (cx, cy) = a().g_overlay_rect.map(|r| ((r.left + r.right) * 0.5, (r.top + r.bottom) * 0.5)).unwrap_or((0.0, 0.0));
+                    let tratado = match VIRTUAL_KEY(w_.0 as u16) {
+                        VK_OEM_PLUS | VK_ADD => {
+                            mapa_zoom_para(mapa_zoom_alvo_atual() * 1.4142, cx, cy);
+                            true
+                        }
+                        VK_OEM_MINUS | VK_SUBTRACT => {
+                            mapa_zoom_para(mapa_zoom_alvo_atual() * 0.7071, cx, cy);
+                            true
+                        }
+                        VK_0 | VK_NUMPAD0 => {
+                            mapa_reset_vista();
+                            true
+                        }
+                        VK_LEFT => {
+                            a().mapa_pan_x += 48.0;
+                            mapa_pan_clamp();
+                            true
+                        }
+                        VK_RIGHT => {
+                            a().mapa_pan_x -= 48.0;
+                            mapa_pan_clamp();
+                            true
+                        }
+                        VK_UP => {
+                            a().mapa_pan_y += 48.0;
+                            mapa_pan_clamp();
+                            true
+                        }
+                        VK_DOWN => {
+                            a().mapa_pan_y -= 48.0;
+                            mapa_pan_clamp();
+                            true
+                        }
+                        VK_SPACE => {
+                            a().mapa_play = !a().mapa_play;
+                            true
+                        }
+                        _ => false,
+                    };
+                    if tratado {
+                        let _ = SetTimer(h, TIMER_ANIM, 15, None);
+                        invalidate();
+                        return LRESULT(0);
+                    }
                 }
                 if a().search_foco {
                     match VIRTUAL_KEY(w_.0 as u16) {
@@ -3392,6 +3791,14 @@ fn main() {
     if let Some(v) = arg_valor("--pop-w") {
         a().pop_forcar_w = v.parse().unwrap_or(0.0);
     }
+    if let Some(v) = arg_valor("--pop-side") {
+        // top = bico no topo (balao abaixo do item), bottom = bico embaixo (balao acima)
+        a().pop_forcar_side = match v.as_str() {
+            "top" => 1,
+            "bottom" => 2,
+            _ => 0,
+        };
+    }
     if let Some(v) = arg_valor("--pop") {
         let mut it = v.split(':');
         let kind: i32 = it.next().and_then(|x| x.parse().ok()).unwrap_or(31);
@@ -3401,12 +3808,22 @@ fn main() {
         a().g_pop_tile = Some(rf(316.0, 224.0, 620.0, 368.0));
     }
     if let Some(v) = arg_valor("--map") {
-        // teste sem clique sintetico: --map 1:6 abre o mapa (camada:hora)
+        // teste sem clique sintetico: --map camada:hora[:zoom[:panx:pany[:play]]]
+        // hora = deslocamento -2..=10; zoom = multiplicador (1 = zoom 4 Ventura)
         let mut it = v.split(':');
-        a().mapa_camada = it.next().and_then(|x| x.parse().ok()).unwrap_or(1);
-        a().mapa_hora = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+        a().mapa_camada = it.next().and_then(|x| x.parse().ok()).unwrap_or(0);
+        a().mapa_hora = it.next().and_then(|x| x.parse::<i32>().ok()).unwrap_or(0).clamp(-2, 10);
+        a().mapa_hora_f = a().mapa_hora as f32;
+        let z: f32 = it.next().and_then(|x| x.parse().ok()).unwrap_or(1.0);
+        a().mapa_zoom = z.clamp(0.5, 32.0);
+        a().mapa_zoom_alvo = a().mapa_zoom;
+        a().mapa_pan_x = it.next().and_then(|x| x.parse().ok()).unwrap_or(0.0);
+        a().mapa_pan_y = it.next().and_then(|x| x.parse().ok()).unwrap_or(0.0);
+        a().mapa_play = it.next().map(|x| x == "1").unwrap_or(false);
         a().mapa_aberto = true;
+        a().mapa_anim = 1.0;
     }
+    a().mapa_tip_off = ajustes::ler_padrao().get("clima_map_tip").map(String::as_str) == Some("0") || tem_arg("--map-tip-off");
     // cria a janela e dispara a busca do tempo antes de montar os formatos de texto: o DirectWrite leva alguns
     // segundos para carregar as milhares de fontes do sistema, e a rede corre em paralelo com isso
     set_bar_wanted(52.0);
@@ -3550,8 +3967,13 @@ fn main() {
         ("tiny_l", f(10.5, me, L, false, None)),
         ("tiny_r", f(10.5, me, T, false, None)),
         ("legend", f(12.0, sb_, L, false, None)),
+        ("pill", f(12.0, sb_, C, false, None)),
         ("pin", f(13.0, sb_, C, false, Some(&disp))),
+        ("pinbig", f(23.0, sb_, C, false, Some(&disp))),
         ("maplbl", f(12.0, sb_, C, false, None)),
+        ("mapname", f(9.5, me, C, false, None)),
+        ("maptip_t", f(13.0, sb_, L, false, None)),
+        ("maptip_s", f(11.0, me, L, false, None)),
         ("attr", f(9.5, me, T, false, None)),
         ("sidesub", f(11.0, me, L, false, None)),
         ("sidetemp2", f(30.0, DWRITE_FONT_WEIGHT_LIGHT, T, false, Some(&disp))),
