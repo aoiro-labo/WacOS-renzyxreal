@@ -279,43 +279,70 @@ fn card_droplets(r: RectF) {
     };
     let w = (r.right - r.left).max(1.0);
     let hh = (r.bottom - r.top).max(1.0);
-    // gotas na face inteira (Tahoe medido): lente pequena, densa perto do topo (y ~ u^2.2)
-    let n = ((w * hh) / 1080.0).clamp(10.0, 120.0) as u32;
+    // 3層のうち裏側: タイル面の水滴（Tahoe quiet_sea実測 2026-12-20）
+    // 密度4.53個/1000pt2、半径対数正規 中央値1.50pt sigma0.50、縦分布ほぼ一様 p=1.15
+    let secs = a().sky_started.map_or(0.0, |st| st.elapsed().as_secs_f32());
+    let n = ((w * hh) * 4.53 / 1000.0).clamp(8.0, 450.0) as u32;
+    // 正規乱数近似（Box-Muller）
+    let gauss = |i: u32| -> f32 {
+        let u1 = h(i, 21).max(1e-4);
+        let u2 = h(i, 22);
+        (-2.0 * u1.ln()).sqrt() * (2.0 * std::f32::consts::PI * u2).cos()
+    };
     for i in 0..n {
-        let cx = r.left + 6.0 + h(i, 3) * (w - 12.0).max(1.0);
+        let cx = r.left + 4.0 + h(i, 3) * (w - 8.0).max(1.0);
         let u = h(i, 7);
-        let cy = r.top + 4.0 + u.powf(2.2) * (hh - 10.0).max(1.0);
-        let rad = (1.5 * (0.5 + h(i, 4) * 1.3)).clamp(0.7, 3.0);
+        let mut cy = r.top + 3.0 + u.powf(1.15) * (hh - 8.0).max(1.0);
+        let rad = (1.50 * (0.50 * gauss(i)).exp()).clamp(0.5, 4.2);
+        // 垂れる粒: 大きい粒の一部が周期的にゆっくり垂れ、跡を残す
+        let drip = rad > 1.9 && h(i, 5) < 0.35;
+        if drip && secs > 0.0 && !a().reduce_motion {
+            let ciclo = 9.0 + h(i, 6) * 14.0;
+            let fase = ((secs / ciclo) + h(i, 8) * 11.0).fract();
+            // 前半は静止して膨らみ、後半で加速して垂れる
+            let run = if fase < 0.55 { 0.0 } else { ((fase - 0.55) / 0.45).powf(1.7) };
+            let dist = run * (hh - (cy - r.top) - 8.0).max(0.0) * 0.85;
+            if dist > 2.0 {
+                // 垂れた跡: 細い縦線、上ほど薄い
+                let seg = 6;
+                for k in 0..seg {
+                    let y0 = cy + dist * k as f32 / seg as f32;
+                    let y1 = cy + dist * (k + 1) as f32 / seg as f32;
+                    let al = 0.05 + 0.13 * (k as f32 / seg as f32);
+                    line(pt(cx, y0), pt(cx, y1), rgb(210, 232, 248, al), rad * 0.55);
+                }
+            }
+            cy += dist;
+            if cy > r.bottom - 4.0 { continue; }
+        }
         circle(pt(cx, cy + rad * 0.35), rad, rgb(0, 0, 0, 0.16), true, 0.0);
         circle(pt(cx, cy), rad, rgb(210, 232, 248, 0.26), true, 0.0);
         circle(pt(cx - rad * 0.32, cy - rad * 0.38), (rad * 0.34).max(0.45), rgb(255, 255, 255, 0.7), true, 0.0);
-        if h(i, 5) < 0.06 {
-            line(pt(cx, cy + rad), pt(cx, cy + rad + 5.0 + h(i, 6) * 9.0), rgb(210, 232, 248, 0.2), rad * 0.7);
-        }
     }
-    // respingo no topo (video gongoz): gotas caem na borda superior e abrem coroa; fase pelo relogio do ceu
-    let secs = a().sky_started.map_or(0.0, |st| st.elapsed().as_secs_f32());
+    // 3層のうち上の辺: 雨粒が落ちて跳ねる（gongoz動画）。幅比例の発生数
     if secs > 0.0 && !a().reduce_motion {
-        let m = 2u32;
+        let m = ((w / 90.0).round() as u32).clamp(2, 8);
         for i in 0..m {
             let cx = r.left + 10.0 + h(i, 11) * (w - 20.0).max(1.0);
             let ciclo = 0.65 + h(i, 12) * 0.25;
             let fase = ((secs / ciclo) + h(i, 13) * 7.0).fract();
             if fase < 0.35 {
-                // queda ate a borda
-                let fy = r.top - 14.0 + (fase / 0.35) * 14.0;
-                line(pt(cx, fy - 5.0), pt(cx, fy), rgb(215, 235, 250, 0.55), 1.1);
-            } else if fase < 0.54 {
-                // coroa: arco achatado + dois respingos laterais subindo e caindo
-                let k = (fase - 0.35) / 0.19;
-                let rw = 2.0 + k * 5.0;
-                let alpha = 0.55 * (1.0 - k);
-                for a in 0..5 {
-                    let ang = std::f32::consts::PI * (0.15 + 0.175 * a as f32);
+                let fy = r.top - 16.0 + (fase / 0.35).powf(1.4) * 16.0;
+                line(pt(cx, fy - 7.0), pt(cx, fy), rgb(215, 235, 250, 0.6), 1.1);
+                circle(pt(cx, fy), 1.1, rgb(225, 240, 252, 0.7), true, 0.0);
+            } else if fase < 0.58 {
+                // 冠状スプラッシュ: 扁平な冠＋左右へ飛ぶ粒
+                let k = (fase - 0.35) / 0.23;
+                let rw = 2.0 + k * 6.5;
+                let alpha = 0.65 * (1.0 - k);
+                for a in 0..7 {
+                    let ang = std::f32::consts::PI * (0.08 + 0.14 * a as f32);
                     let px = cx + ang.cos() * rw;
-                    let py = r.top - ang.sin() * (2.0 + k * 3.5) + k * k * 2.5;
-                    circle(pt(px, py), 0.9, rgb(225, 240, 252, alpha), true, 0.0);
+                    let py = r.top - ang.sin() * (2.5 + k * 4.5) + k * k * 3.5;
+                    circle(pt(px, py), 1.0 - k * 0.4, rgb(225, 240, 252, alpha), true, 0.0);
                 }
+                // 着水点の波紋
+                line(pt(cx - rw * 0.8, r.top + 0.5), pt(cx + rw * 0.8, r.top + 0.5), rgb(225, 240, 252, alpha * 0.6), 0.8);
             }
         }
     }
