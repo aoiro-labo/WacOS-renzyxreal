@@ -1447,7 +1447,7 @@ fn card_condicoes(r: RectF, wy: &Wx, now: f64) {
             text(&graus(h.temp), tf("hourv"), rf(cx - cw * 0.5, r.top + 96.0, cx + cw * 0.5, r.top + 118.0), rgb(255, 255, 255, 1.0));
         }
     }
-    hit(41, 0, r);
+    hit(31, 0, r);
 }
 
 /// Golden Gate: cartao da lua 1x1 (fase atual e iluminacao)
@@ -1545,8 +1545,15 @@ fn card_ar(r: RectF, wy: &Wx) {
 
 fn vel_parts(kmh: f32) -> (String, String) {
     // unidade do vento nos Ajustes (ventoUnidade: ms|kmh|mph); sem ajuste, ja=m/s e resto=km/h
-    static U: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    let u = U.get_or_init(|| ajustes::ler_padrao().get("ventoUnidade").cloned().unwrap_or_default());
+    // relido no maximo a cada 2 s: trocar a unidade nos Ajustes vale sem reiniciar o app
+    static U: std::sync::Mutex<Option<(std::time::Instant, String)>> = std::sync::Mutex::new(None);
+    let u = {
+        let mut g = U.lock().unwrap();
+        if g.as_ref().is_none_or(|(t, _)| t.elapsed().as_secs() >= 2) {
+            *g = Some((std::time::Instant::now(), ajustes::ler_padrao().get("ventoUnidade").cloned().unwrap_or_default()));
+        }
+        g.as_ref().unwrap().1.clone()
+    };
     match u.as_str() {
         "ms" => (format!("{}", (kmh / 3.6).round() as i32), "m/s".to_string()),
         "mph" => (format!("{}", (kmh * 0.621371).round() as i32), "mph".to_string()),
@@ -2131,6 +2138,7 @@ fn card_medias(r: RectF, wy: &Wx) {
         format!("Media de maxima/minima em {} dias\nPrecipitacao total {:.0} mm", wy.days.len(), pr)
     };
     text(&desc, tf("desc"), rf(r.left + 10.0, r.top + 68.0, r.right - 10.0, r.bottom - 8.0), w_(0.9));
+    hit(41, 0, r);
 }
 
 fn card_mapa(r: RectF, pl: &Place) {
@@ -4082,6 +4090,29 @@ fn pop_vis(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     pop_body_lines(r, body_y, &lines, 0.92);
 }
 
+fn pop_averages(sz: D2D_SIZE_F, wy: &Wx, _now: f64, sel: usize) {
+    let n = wy.days.len().max(1) as f32;
+    let hi = wy.days.iter().map(|d| d.hi).sum::<f32>() / n;
+    let lo = wy.days.iter().map(|d| d.lo).sum::<f32>() / n;
+    let pr: f32 = wy.days.iter().map(|d| d.precip).sum();
+    let desc = if is_ja_ui() {
+        format!("{}日間の平均最高・最低気温\n降水量の合計 {:.0} mm", wy.days.len(), pr)
+    } else if comum::idioma::en() {
+        format!("Average high / low over {} days\nTotal precipitation {:.0} mm", wy.days.len(), pr)
+    } else {
+        format!("Media de maxima/minima em {} dias\nPrecipitacao total {:.0} mm", wy.days.len(), pr)
+    };
+    let lines = wrap_lines(tf("pop_body"), &desc, POP_W - 40.0);
+    let body_y = 128.0f32;
+    let ph = body_y + lines.len() as f32 * 19.0 + 14.0;
+    let pi = pop_begin(sz, wy, ph, "temp", &heading("MEDIAS"), sel as i32, false);
+    let r = pi.r;
+    let white = rgb(255, 255, 255, 1.0);
+    text(&format!("{} / {}", graus(hi), graus(lo)), tf("pop_bigleft"), rf(r.left + 20.0, r.top + 56.0, r.right - 16.0, r.top + 94.0), white);
+    pop_heading(r, body_y, &tr("Previsão"));
+    pop_body_lines(r, body_y, &lines, 0.92);
+}
+
 fn pop_finish() {
     if a().pop_clip {
         a().pop_clip = false;
@@ -4150,6 +4181,7 @@ fn popover(sz: D2D_SIZE_F, wy: &Wx, now: f64, pk: i32, dk: i32) {
         38 => pop_moon(sz, wy, now, sel),
         39 => pop_press(sz, wy, now, sel),
         40 => pop_vis(sz, wy, now, sel),
+        41 => pop_averages(sz, wy, now, sel),
         _ => {}
     }
     pop_finish();

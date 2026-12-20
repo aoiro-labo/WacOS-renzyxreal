@@ -1231,7 +1231,13 @@ fn gm(unix: f64, off: i64) -> (i64, i64, i64) {
     (s / 3600, s / 60 % 60, wd)
 }
 fn hour_of(u: f64, off: i64) -> String {
-    gm(u, off).0.to_string()
+    // Ventura medido: o rotulo horario em japones e "17時" (part-positions-main.md), nao so o numero
+    let h = gm(u, off).0;
+    if comum::idioma::month_name(1, false).ends_with('月') {
+        format!("{h}時")
+    } else {
+        h.to_string()
+    }
 }
 fn hm_of(u: f64, off: i64) -> String {
     let (h, m, _) = gm(u, off);
@@ -1968,7 +1974,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                             }
                         }
                         // clicar em outro cartao/linha com o balao aberto troca direto de balao; repetir no mesmo fecha
-                        let abrir = a().hits.iter().find(|ht| (ht.kind == 5 || (30..=40).contains(&ht.kind)) && in_rect(&ht.r, x, y)).cloned();
+                        let abrir = a().hits.iter().find(|ht| (ht.kind == 5 || (30..=41).contains(&ht.kind)) && in_rect(&ht.r, x, y)).cloned();
                         let atual = a().detalhe;
                         a().detalhe = None;
                         a().detalhe_hora = None;
@@ -2119,7 +2125,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                                 invalidate();
                             }
                         }
-                        k @ 30..=40 => {
+                        k @ 30..=41 => {
                             if m == WM_LBUTTONDOWN {
                                 a().detalhe = Some((k, 0));
                                 a().detalhe_hora = None;
