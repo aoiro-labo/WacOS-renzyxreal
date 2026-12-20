@@ -350,7 +350,7 @@ fn handle_with_desktop(h: HWND, active_guid: Option<GUID>) {
         let Some(x) = Sombra::create(h) else { return };
         st.sombras.insert(key, x);
     }
-    let x = st.sombras.get_mut(&key).unwrap();
+    let Some(x) = st.sombras.get_mut(&key) else { return };
     x.tahoe = liquid::on(); // Tahoe: sombra medida no macOS 26
     x.dark = ui::dark();
     unsafe { x.update(active(h)) };
