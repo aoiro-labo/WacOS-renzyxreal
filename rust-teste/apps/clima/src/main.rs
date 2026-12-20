@@ -101,7 +101,7 @@ struct Wx {
     alerta: String,
     alerta_titulo: String,
     avg_hi: f32,
-    // climatologia (arquivo Open-Meteo 2016-2025, mesmo dia do ano +-7d; ver media_clima)
+    // climatologia (arquivo Open-Meteo ERA5 1970-2025, mesmo dia do ano +-7d; ver media_clima)
     avg_lo: f32,
     mon_avg_hi: f32,
     mon_avg_lo: f32,
@@ -226,6 +226,7 @@ struct App {
     pop_w: f32,
     pop_forcar_w: f32, // teste: --pop-w 260 forca a largura do balao (0 = automatico)
     pop_teste: bool,   // teste: --pop mantem o balao aberto sem foco (captura)
+    pop_drawing: bool, // desenhando o balao (icones claros no modo claro)
     pop_temp_feels: bool,
     pop_avg_kind: i32,      // medias: 0 temperatura, 1 precipitacao
     pop_moon_off_h: i32,    // lua: horas a partir de agora (scrubber)
@@ -259,6 +260,21 @@ fn pop_reset_state() {
     a().pop_moon_cal = 0;
     a().pop_drag_kind = 0;
     a().g_pop_scrub = None;
+}
+
+/// fecha o balao ja: esconde a janela do balao no ato, sem esperar o repaint
+/// completo da janela principal (medido 2026-12-20: clique fora -> sumir 32,6ms,
+/// dos quais a pintura inteira do ceu/chuva vinha antes do pop_hide do paint)
+fn pop_close_now() {
+    a().detalhe = None;
+    a().detalhe_hora = None;
+    a().pop_arrastando = false;
+    a().pop_scroll = 0.0;
+    if let Some(hw) = a().pop_hwnd {
+        unsafe {
+            let _ = ShowWindow(hw, SW_HIDE);
+        }
+    }
 }
 
 // ---- JSON simples (como o C++)
@@ -1032,7 +1048,7 @@ fn alerta_jma(lat_s: &str, lon_s: &str) -> (String, String) {
     (nomes_all.join("・"), txt_all)
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Clima {
     avg_hi: f32,
     avg_lo: f32,
@@ -1045,7 +1061,8 @@ struct Clima {
     norm_band: Vec<(f32, f32)>,
 }
 
-/// Climatologia do detalhe de medias: arquivo Open-Meteo (ERA5) 2016-2025.
+/// Climatologia do detalhe de medias: arquivo Open-Meteo (ERA5) 1970-2025
+/// (Apple: medias historicas desde 1970, 50+ anos; WeatherKit Historical Averages).
 /// - maxima/minima medias de hoje: mesmo dia do ano +-7 dias (150 amostras)
 /// - faixa normal horaria: p10/p90 da temperatura de cada hora, mesmo dia +-7d
 /// - medias mensais: mes corrente, 10 anos (maxima/minima medias, total de chuva medio)
@@ -1053,25 +1070,52 @@ struct Clima {
 ///   total/diario recentes (previsao com past_days=30, hoje incluido)
 /// O fuso vem da resposta (utc_offset_seconds), nao de constante.
 fn media_clima(lat: &str, lon: &str, hoje_t: f64) -> Clima {
+    // cache em memoria por local+dia: a serie 1970-2025 tem ~8MB e nao muda no dia
+    use std::sync::Mutex;
+    static CACHE: Mutex<Option<std::collections::HashMap<String, Clima>>> = Mutex::new(None);
+    let key = format!("{lat},{lon},{}", (hoje_t / 86400.0) as i64);
+    if let Ok(g) = CACHE.lock() {
+        if let Some(c) = g.as_ref().and_then(|m| m.get(&key)) {
+            return c.clone();
+        }
+    }
+    let c = media_clima_fetch(lat, lon, hoje_t);
+    if c.avg_hi != 0.0 {
+        if let Ok(mut g) = CACHE.lock() {
+            g.get_or_insert_with(Default::default).insert(key, c.clone());
+        }
+    }
+    c
+}
+
+fn media_clima_fetch(lat: &str, lon: &str, hoje_t: f64) -> Clima {
     let mut c = Clima::default();
-    let path = format!("/v1/archive?latitude={lat}&longitude={lon}&start_date=2016-01-01&end_date=2025-12-31&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&hourly=temperature_2m&timezone=auto&timeformat=unixtime");
-    if let Some(b) = rede::get("archive-api.open-meteo.com", &path, "SequoiaClima/1.0", 4 * 1024 * 1024) {
+    let path = format!("/v1/archive?latitude={lat}&longitude={lon}&start_date=1970-01-01&end_date=2025-12-31&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&hourly=temperature_2m&timezone=auto&timeformat=unixtime");
+    if let Some(b) = rede::get("archive-api.open-meteo.com", &path, "SequoiaClima/1.0", 16 * 1024 * 1024) {
         let j = String::from_utf8_lossy(&b);
         let off = number(&j, "utc_offset_seconds") as i64;
-        let doy = |t: f64| -> i64 { (((t as i64 + off).div_euclid(86400) as f64) % 365.2425) as i64 };
-        let alvo = doy(hoje_t);
-        let perto = |t: f64| -> bool { let d = (doy(t) - alvo).abs(); d <= 7 || d >= 358 };
-        // mes local de hoje (civil a partir dos dias desde a epoca)
-        let dias_hoje = (hoje_t as i64 + off).div_euclid(86400);
-        let mes_de = |dias: i64| -> i64 {
+        // data civil local exata (ano, mes, dia) a partir dos dias desde a epoca
+        let civil = |dias: i64| -> (i64, i64, i64) {
             let z = dias + 719468;
             let era = if z >= 0 { z } else { z - 146096 } / 146097;
             let doe = z - era * 146097;
             let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
             let doy_ = doe - (365 * yoe + yoe / 4 - yoe / 100);
             let mp = (5 * doy_ + 2) / 153;
-            if mp < 10 { mp + 3 } else { mp - 9 }
+            let d = doy_ - (153 * mp + 2) / 5 + 1;
+            let m = if mp < 10 { mp + 3 } else { mp - 9 };
+            (yoe + era * 400 + if m <= 2 { 1 } else { 0 }, m, d)
         };
+        // dia do ano em ano comum (29/2 cai em 28/2): janela +-7d sem deriva
+        let doy = |t: f64| -> i64 {
+            let (_, m, d) = civil((t as i64 + off).div_euclid(86400));
+            const ACUM: [i64; 12] = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+            ACUM[(m - 1) as usize] + d.min(if m == 2 { 28 } else { 31 })
+        };
+        let alvo = doy(hoje_t);
+        let perto = |t: f64| -> bool { let d = (doy(t) - alvo).abs(); d <= 7 || d >= 358 };
+        let dias_hoje = (hoje_t as i64 + off).div_euclid(86400);
+        let mes_de = |dias: i64| -> i64 { civil(dias).1 };
         let mes_hoje = mes_de(dias_hoje);
         let daily = section(&j, "daily");
         let times = array(&daily, "time");
@@ -1095,7 +1139,7 @@ fn media_clima(lat: &str, lon: &str, hoje_t: f64) -> Clima {
             let mut por_ano: std::collections::HashMap<i64, f64> = Default::default();
             for (t, v) in times.iter().zip(precs.iter()) {
                 if no_mes(*t) && v.is_finite() {
-                    let ano = ((*t as i64 + off).div_euclid(86400) as f64 / 365.2425) as i64;
+                    let ano = civil((*t as i64 + off).div_euclid(86400)).0;
                     *por_ano.entry(ano).or_default() += v;
                 }
             }
@@ -2409,10 +2453,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 // (troca de balao / scrubber sem arrasto, medido 2026-12-20)
                 let para_o_balao = a().pop_hwnd.is_some_and(|ph| ph.0 as isize == l.0);
                 if (w_.0 & 0xFFFF) == 0 && a().detalhe.is_some() && !a().pop_teste && !para_o_balao {
-                    a().detalhe = None;
-                    a().detalhe_hora = None;
-                    a().pop_arrastando = false;
-                    a().pop_scroll = 0.0;
+                    pop_close_now();
                 }
                 invalidate();
             }
@@ -2817,10 +2858,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                         // clicar em outro cartao/linha com o balao aberto troca direto de balao; repetir no mesmo fecha
                         let abrir = a().hits.iter().find(|ht| (ht.kind == 5 || (30..=41).contains(&ht.kind)) && in_rect(&ht.r, x, y)).cloned();
                         let atual = a().detalhe;
-                        a().detalhe = None;
-                        a().detalhe_hora = None;
-                        a().pop_arrastando = false;
-                        a().pop_scroll = 0.0;
+                        pop_close_now();
                         if let Some(ht) = abrir {
                             let nk = if ht.kind == 5 { 31 } else { ht.kind };
                             let nd = if ht.kind == 5 { ht.arg } else { 0 };
@@ -3100,10 +3138,7 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             }
             WM_KEYDOWN => {
                 if w_.0 == VK_ESCAPE.0 as usize && a().detalhe.is_some() {
-                    a().detalhe = None;
-                    a().detalhe_hora = None;
-                    a().pop_arrastando = false;
-                    a().pop_scroll = 0.0;
+                    pop_close_now();
                     invalidate();
                     return LRESULT(0);
                 }
@@ -3525,6 +3560,8 @@ fn main() {
         ("pop_wdnum", f(13.0, me, C, false, None)),
         ("pop_date", f(12.0, sb_, C, false, None)),
         ("pop_bigleft", f(30.0, me, L, false, Some(&disp))),
+        ("pop_bigr", f(30.0, me, T, false, Some(&disp))),
+        ("pop_captionr", f(11.0, me, T, false, None)),
         ("pop_bigc", f(27.0, sb_, C, false, Some(&disp))),
         ("pop_big", f(25.0, sb_, C, false, Some(&disp))),
         ("pop_hl", f(11.5, me, L, false, None)),

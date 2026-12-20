@@ -377,6 +377,8 @@ pub(super) unsafe fn draw_weather(name: &str, cx: f32, cy: f32, s: f32) {
     for (l_i, l) in ic.layers.iter().enumerate() {
         let Some(g) = geo_da_camada(&f, 10000 + ic_i, l_i, l.d) else { continue };
         let (r, g_, b) = l.cor.unwrap_or((255, 255, 255));
+        // no balao em modo claro a nuvem branca some no vidro claro: cinza-azulado
+        let (r, g_, b) = if a().pop_drawing && !dark() && (r, g_, b) == (255, 255, 255) { (168, 172, 180) } else { (r, g_, b) };
         br().SetColor(&Cor { r: r as f32 / 255.0, g: g_ as f32 / 255.0, b: b as f32 / 255.0, a: l.alpha });
         rt().FillGeometry(&g, br(), None);
     }

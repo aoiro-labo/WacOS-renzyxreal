@@ -31,12 +31,14 @@ fn sb_w() -> f32 {
 }
 /// Raio dos tiles: Ventura medido r=8; Tahoe/Golden Gate (vidro) constante candidata 18.
 fn card_r() -> f32 {
-    if pop_azul() {
-        14.0
-    } else {
-        8.0
+    // GG tile radius 18 (GridGeometry constant); Tahoe measured ~14; Sequoia/Ventura 8
+    match tema_atual() {
+        comum::tema::Tema::GoldenGate => 18.0,
+        comum::tema::Tema::Tahoe => 14.0,
+        _ => 8.0,
     }
 }
+fn is_gg() -> bool { tema_atual() == comum::tema::Tema::GoldenGate }
 const PIF: f32 = std::f32::consts::PI;
 pub(super) const SWIPE_W: f32 = 84.0;
 
@@ -94,9 +96,12 @@ fn hilo_stacked(cx: f32, y_top: f32, hi: f32, lo: f32, num: &str, lab: &str, col
 /// Altura/passo dos cartoes de cidade por geracao (Tahoe 90/103 medido; Ventura 60)
 fn side_card_h() -> (f32, f32) {
     match tema_atual() {
-        comum::tema::Tema::Tahoe | comum::tema::Tema::GoldenGate => (90.0, 103.0),
+        comum::tema::Tema::Tahoe => (90.0, 103.0),
+        // GG: row = content + 3/4pt padding (GG-023), no fixed card; 76/82 derived, unmeasured
+        comum::tema::Tema::GoldenGate => (76.0, 82.0),
         comum::tema::Tema::Leopard => (60.0, 68.0),
-        comum::tema::Tema::Sequoia => (72.0, 78.0),
+        // Sequoia measured (umimi 1x): list row pitch 60, separators every 60pt
+        comum::tema::Tema::Sequoia => (60.0, 60.0),
     }
 }
 
@@ -380,10 +385,12 @@ unsafe fn hdr_icon(kind: &str, cx: f32, cy: f32, c: Cor) {
 
 fn card_title(r: RectF, icon: &str, title: &str) {
     // titulo secundario bem apagado (medido #748396 sobre o tile Tahoe; antes #DBDFE2)
+    // heading alpha measured Sequoia (umimi): glyph peak/bg -> 0.58-0.74; Tahoe dimmer measured
+    let ha = if is_seq() { 0.66 } else if is_gg() { 0.55 } else { 0.40 };
     unsafe {
-        hdr_icon(icon, r.left + 16.0, r.top + 18.0, w_(0.38));
+        hdr_icon(icon, r.left + 16.0, r.top + 18.0, w_(ha - 0.02));
     }
-    text(title, tf("hdrg"), rf(r.left + 26.0, r.top + 8.0, r.right - 10.0, r.top + 26.0), w_(0.40));
+    text(title, tf("hdrg"), rf(r.left + 26.0, r.top + 8.0, r.right - 10.0, r.top + 26.0), w_(ha));
 }
 
 // ---------------------------------------------------------------- glifos do tempo (simbolos multicor)
@@ -492,24 +499,27 @@ unsafe fn moon_phase_glyph(cx: f32, cy: f32, r: f32, phase: f32) {
             pts.push(pt(cx - cosw * r * t.cos(), cy + r * t.sin()));
         }
     }
-    fill_poly(&pts, rgb(255, 255, 255, 1.0));
-    circle(pt(cx, cy), r, w_(0.16), false, 1.0);
+    let lit = if a().pop_drawing && !dark() { rgb(168, 172, 180, 1.0) } else { rgb(255, 255, 255, 1.0) };
+    fill_poly(&pts, lit);
+    circle(pt(cx, cy), r, if a().pop_drawing { pop_ink(0.16) } else { w_(0.16) }, false, 1.0);
 }
 
 fn temp_color(tc: f32) -> Cor {
     // limiares observados no app da Apple: <0 azul escuro, 0-15 azul claro, 15-20 verde, 20-25 amarelo, 25-30 laranja, 30+ vermelho
-    let stops: [(f32, (i32, i32, i32)); 9] = [
-        (-15.0, (48, 110, 208)),
-        (0.0, (92, 192, 238)),
-        (10.0, (170, 212, 140)),
-        (15.0, (238, 206, 90)),
+    // cold stops measured Tahoe allinthecards bars: 4-5C (120,210,234), 12-15C mint (140,205,200)
+    let stops: [(f32, (i32, i32, i32)); 10] = [
+        (-15.0, (70, 130, 220)),
+        (0.0, (95, 195, 240)),
+        (5.0, (120, 210, 234)),
+        (10.0, (135, 212, 205)),
+        (15.0, (150, 208, 180)),
         (20.0, (236, 196, 88)),
         (25.0, (238, 180, 80)),
         (30.0, (228, 138, 72)),
         (35.0, (218, 102, 68)),
         (40.0, (205, 72, 62)),
     ];
-    let cf = tc.clamp(stops[0].0, stops[8].0);
+    let cf = tc.clamp(stops[0].0, stops[9].0);
     let mut i = 0;
     while i < stops.len() - 2 && cf > stops[i + 1].0 {
         i += 1;
@@ -615,10 +625,80 @@ fn uv_cat(v: f32) -> String {
     }
 }
 
+/// elongacao media corrigida (graus, 0=nova 180=cheia): angulo de fase i de
+/// Meeus cap.48; a idade sinodica media erra a iluminacao em ate ~9 pontos
+fn moon_elong(unix: f64) -> f64 {
+    let t = (unix / 86400.0 + 2440587.5 - 2451545.0) / 36525.0;
+    let d = 297.8501921 + 445267.1114034 * t;
+    let m = 357.5291092 + 35999.0502909 * t;
+    let mp = 134.9633964 + 477198.8675055 * t;
+    let i = 180.0 - d - 6.289 * mp.to_radians().sin() + 2.100 * m.to_radians().sin()
+        - 1.274 * (2.0 * d - mp).to_radians().sin() - 0.658 * (2.0 * d).to_radians().sin()
+        - 0.214 * (2.0 * mp).to_radians().sin() - 0.110 * d.to_radians().sin();
+    (180.0 - i).rem_euclid(360.0)
+}
+
 fn moon_phase(unix: f64) -> f32 {
-    const REF: f64 = 947182440.0; // 2000-01-06 18:14 UTC (lua nova)
-    const SYN: f64 = 29.530588853;
-    ((unix - REF) / (SYN * 86400.0)).rem_euclid(1.0) as f32
+    (moon_elong(unix) / 360.0) as f32
+}
+
+/// fracao iluminada do disco: k = (1 + cos i) / 2, i = 180 - elongacao
+fn moon_illum(unix: f64) -> f32 {
+    ((1.0 - moon_elong(unix).to_radians().cos()) / 2.0) as f32
+}
+
+/// proximo instante em que a elongacao cruza o alvo (180=cheia, 0/360=nova)
+fn moon_next_elong(unix: f64, alvo: f64) -> f64 {
+    let dif = |t: f64| (moon_elong(t) - alvo + 540.0).rem_euclid(360.0) - 180.0;
+    let mut t0 = unix;
+    let mut v0 = dif(t0);
+    for _ in 0..24 * 32 {
+        let t1 = t0 + 3600.0;
+        let v1 = dif(t1);
+        if v0 < 0.0 && v1 >= 0.0 {
+            let (mut lo, mut hi) = (t0, t1);
+            for _ in 0..40 {
+                let mid = (lo + hi) / 2.0;
+                if dif(mid) < 0.0 { lo = mid; } else { hi = mid; }
+            }
+            return (lo + hi) / 2.0;
+        }
+        t0 = t1;
+        v0 = v1;
+    }
+    unix
+}
+
+/// distancia geocentrica (km): Meeus tabela 47.A, 60 termos cos de Sigma-r
+/// (conferido no exemplo do livro: 1992-04-12 0h TD = 368409.7 km)
+fn moon_distance_km(unix: f64) -> f64 {
+    const R_TERMS: [(f64, f64, f64, f64, f64); 60] = [
+        (0.,0.,1.,0.,-20905355.),(2.,0.,-1.,0.,-3699111.),(2.,0.,0.,0.,-2955968.),(0.,0.,2.,0.,-569925.),
+        (0.,1.,0.,0.,48888.),(0.,0.,0.,2.,-3149.),(2.,0.,-2.,0.,246158.),(2.,-1.,-1.,0.,-152138.),
+        (2.,0.,1.,0.,-170733.),(2.,-1.,0.,0.,-204586.),(0.,1.,-1.,0.,-129620.),(1.,0.,0.,0.,108743.),
+        (0.,1.,1.,0.,104755.),(2.,0.,0.,-2.,10321.),(0.,0.,1.,2.,0.),(0.,0.,1.,-2.,79661.),
+        (4.,0.,-1.,0.,-34782.),(0.,0.,3.,0.,-23210.),(4.,0.,-2.,0.,-21636.),(2.,1.,-1.,0.,24208.),
+        (2.,1.,0.,0.,30824.),(1.,0.,-1.,0.,-8379.),(1.,1.,0.,0.,-16675.),(2.,-1.,1.,0.,-12831.),
+        (2.,0.,2.,0.,-10445.),(4.,0.,0.,0.,-11650.),(2.,0.,-3.,0.,14403.),(0.,1.,-2.,0.,-7003.),
+        (2.,0.,-1.,2.,0.),(2.,-1.,-2.,0.,10056.),(1.,0.,1.,0.,6322.),(2.,-2.,0.,0.,-9884.),
+        (0.,1.,2.,0.,5751.),(0.,2.,0.,0.,0.),(2.,-2.,-1.,0.,-4950.),(2.,0.,1.,-2.,4130.),
+        (2.,0.,0.,2.,0.),(4.,-1.,-1.,0.,-3958.),(0.,0.,2.,2.,0.),(3.,0.,-1.,0.,3258.),
+        (2.,1.,1.,0.,2616.),(4.,-1.,-2.,0.,-1897.),(0.,2.,-1.,0.,-2117.),(2.,2.,-1.,0.,2354.),
+        (2.,1.,-2.,0.,0.),(2.,-1.,0.,-2.,0.),(4.,0.,1.,0.,-1423.),(0.,0.,4.,0.,-1117.),
+        (4.,-1.,0.,0.,-1571.),(1.,0.,-2.,0.,-1739.),(2.,1.,0.,-2.,0.),(0.,0.,2.,-2.,-4421.),
+        (1.,1.,1.,0.,0.),(3.,0.,-2.,0.,0.),(4.,0.,-3.,0.,0.),(2.,-1.,2.,0.,0.),
+        (0.,2.,1.,0.,1165.),(1.,1.,-1.,0.,0.),(2.,0.,3.,0.,0.),(2.,0.,-1.,-2.,8752.),
+    ];
+    let t = (unix / 86400.0 + 2440587.5 - 2451545.0) / 36525.0;
+    let d = 297.8501921 + 445267.1114034 * t;
+    let m = 357.5291092 + 35999.0502909 * t;
+    let mp = 134.9633964 + 477198.8675055 * t;
+    let f = 93.2720950 + 483202.0175233 * t;
+    let e = 1.0 - 0.002516 * t - 0.0000074 * t * t;
+    let soma: f64 = R_TERMS.iter().map(|&(a, b, c, g, k)| {
+        k * e.powi(b.abs() as i32) * (a * d + b * m + c * mp + g * f).to_radians().cos()
+    }).sum();
+    385000.56 + soma / 1000.0
 }
 
 /// altitude geocentrica da lua em graus (Meeus, termos principais da tabela 47;
@@ -852,6 +932,32 @@ fn sidebar_card(i: usize, r: RectF, dark: bool, text_c: Cor, gray: Cor, photo: &
     let white = rgb(255, 255, 255, 1.0);
     let dim = rgb(255, 255, 255, 0.82);
     let rad = 14.0;
+    if is_seq() {
+        // Sequoia measured (umimi): flat list rows on slate ground (77,90,99), selected
+        // light-grey fill (143,150,157) inset, no sky photo card, no blue stroke
+        if i as i32 == a().sel {
+            fill(rf(r.left - 1.0, r.top + 2.0, r.right + 1.0, r.bottom - 2.0), if dark { rgb(143, 150, 157, 1.0) } else { rgb(210, 214, 220, 1.0) }, 6.0);
+        }
+        fill(rf(r.left, r.bottom - 0.5, r.right, r.bottom), w_(0.14), 0.0);
+        let sel = i as i32 == a().sel;
+        let (tc2, td2) = if sel && dark { (rgb(255, 255, 255, 1.0), rgb(255, 255, 255, 0.85)) } else { (text_c, gray) };
+        let title = if i == 0 { tr("Meu Local") } else { p.name.clone() };
+        text(&title, tf("side"), rf(r.left + 4.0, r.top + 5.0, r.right - 92.0, r.top + 23.0), tc2);
+        let sub = if i == 0 { p.name.clone() } else if p.wx.ok { hm_of(now_unix(), p.wx.off) } else { String::new() };
+        if !sub.is_empty() {
+            text(&sub, tf("sidesub"), rf(r.left + 4.0, r.top + 21.0, r.right - 92.0, r.top + 37.0), td2);
+        }
+        if p.wx.ok {
+            text(&graus_u(p.wx.temp), tf("sidetemp2"), rf(r.right - 96.0, r.top + 4.0, r.right - 4.0, r.top + 42.0), tc2);
+            text(&cond_text_dia(p.wx.code, p.wx.day), tf("sidecond"), rf(r.left + 4.0, r.bottom - 20.0, r.right - 118.0, r.bottom - 4.0), td2);
+            if let Some(d0) = p.wx.days.first() {
+                let hl = cf!(tr("Máx.: %d°  Mín.: %d°"), tf_(d0.hi).round() as i32, tf_(d0.lo).round() as i32);
+                text(&hl, tf("sidehl"), rf(r.right - 112.0, r.bottom - 20.0, r.right - 4.0, r.bottom - 4.0), td2);
+            }
+        }
+        hit(1, i as i32, r);
+        return;
+    }
     if p.wx.ok {
         // cada cidade com a sua propria cena de ceu (foto/gradiente + particulas: estrelas, nuvens, chuva, neve)
         let scene = Sky::from_code(p.wx.code);
@@ -869,8 +975,12 @@ fn sidebar_card(i: usize, r: RectF, dark: bool, text_c: Cor, gray: Cor, photo: &
         fill(r, if dark { rgb(255, 255, 255, 0.08) } else { rgb(0, 0, 0, 0.05) }, rad);
     }
     if i as i32 == a().sel {
-        let sc = if tema_atual() == comum::tema::Tema::GoldenGate { rgb(255, 255, 255, 0.88) } else { accent() };
-        stroke_rect(rf(r.left + 1.0, r.top + 1.0, r.right - 1.0, r.bottom - 1.0), sc, rad - 1.0, 2.0);
+        if is_gg() {
+            // GG-024: List(selection:) system default, no dedicated selection bg/stroke
+            fill(r, w_(if dark { 0.16 } else { 0.10 }), rad);
+        } else {
+            stroke_rect(rf(r.left + 1.0, r.top + 1.0, r.right - 1.0, r.bottom - 1.0), accent(), rad - 1.0, 2.0);
+        }
     }
     let tc = if p.wx.ok { white } else { text_c };
     let td = if p.wx.ok { dim } else { gray };
@@ -952,7 +1062,9 @@ fn header(l: f32, larg: f32, pl: &Place, sel: i32) {
     if pop_azul() || is_seq() {
         // Tahoe/Sequoia medido: cidade (glifo 78-100) -> temperatura com unidade (110-153) ->
         // maxima/minima empilhadas com numero grande (168-198) -> condicao (202-214)
-        let _ = meu;
+        if meu {
+            text(&tr("Meu Local"), tf("labelg"), rf(l, 50.0, l + larg, 68.0), w_(0.82));
+        }
         text(&pl.name, tf("cityg"), rf(l, 70.0, l + larg, 102.0), wcol);
         text(&format!(" {}", graus_u(wy.temp)), tf("tempg"), rf(l, 100.0, l + larg, 162.0), wcol);
         if let Some(d0) = wy.days.first() {
@@ -993,7 +1105,8 @@ fn hourly_card(hc: RectF, wy: &Wx, now: f64) {
         fill(rf(hx, hc.top + 36.0, hc.right - 20.0, hc.top + 36.6), w_(0.20), 0.0);
     }
     // faixas verticais medidas: Tahoe rotulo glifo +38..49, icone centro +80, % +97..107, temp +114..125
-    let (y_lab, y_ic, y_temp) = if azul { (34.0, 80.0, 110.0) } else { (43.0, 79.0, 96.0) };
+    // Sequoia measured (umimi, tile h144): label glyph +35, icon centre +77, temp glyph +127..133
+    let (y_lab, y_ic, y_temp) = if azul { (34.0, 80.0, 110.0) } else if is_seq() { (38.0, 77.0, 122.0) } else { (43.0, 79.0, 96.0) };
 
     let view_l = hc.left + 10.0;
     let view_r = hc.right - 10.0;
@@ -1045,7 +1158,7 @@ fn hourly_card(hc: RectF, wy: &Wx, now: f64) {
             unsafe {
                 weather_glyph(h.code, h.day, ccx, hc.top + y_ic, 26.0);
             }
-            if azul && h.prob >= 10.0 {
+            if (azul || is_seq()) && h.prob >= 10.0 {
                 text(&format!("{}%", h.prob.round() as i32), tf("tiny"), rf(x, hc.top + 94.0, x + cw, hc.top + 108.0), rgb(69, 210, 255, 1.0));
             }
             text(&graus(h.temp), tf("hourv"), rf(x, hc.top + y_temp, x + cw, hc.top + y_temp + 20.0), rgb(255, 255, 255, 1.0));
@@ -1063,6 +1176,7 @@ fn hourly_card(hc: RectF, wy: &Wx, now: f64) {
         }
     }
     pop_clip();
+    hit(31, 0, hc); // clique no cartao horario abre o detalhe de temperatura
 }
 
 // ---------------------------------------------------------------- cartões
@@ -1104,8 +1218,9 @@ fn card_diario(r: RectF, wy: &Wx, now: f64) {
         let a_ = bx0 + (d.lo - lo) / span * (bx1 - bx0);
         let b_ = bx0 + (d.hi - lo) / span * (bx1 - bx0);
         let e = (a_ + 5.0).max(b_);
-        fill(rf(bx0, cy - 2.0, bx1, cy + 2.0), rgb(0, 0, 0, 0.16), 2.0);
-        grad_fill(rf(a_, cy - 2.0, e, cy + 2.0), temp_color(d.lo), temp_color(d.hi), pt(a_, cy), pt(e, cy), 2.0);
+        let bh = if is_gg() { 3.0 } else { 2.0 }; // GG barHeight 6, Sequoia/Tahoe 4
+        fill(rf(bx0, cy - bh, bx1, cy + bh), rgb(0, 0, 0, 0.16), bh);
+        grad_fill(rf(a_, cy - bh, e, cy + bh), temp_color(d.lo), temp_color(d.hi), pt(a_, cy), pt(e, cy), bh);
         if k == 0 && wy.temp >= lo && wy.temp <= hi {
             let px = bx0 + (wy.temp - lo) / span * (bx1 - bx0);
             circle(pt(px, cy), 4.0, rgb(0, 0, 0, 0.28), true, 0.0);
@@ -1123,16 +1238,17 @@ fn card_condicoes(r: RectF, wy: &Wx, now: f64) {
     glass_card(r);
     card_title(r, "clock", &tr("Condições"));
     let sub = cf!(tr("Temperatura (°C)"),);
-    text(&sub, tf("metric"), rf(r.left + 30.0, r.top + 24.0, r.right - 76.0, r.top + 40.0), w_(0.68));
-    // pilulas de tipo de tempo no canto (como no guia do Golden Gate)
-    let px = r.right - 68.0;
-    fill(rf(px, r.top + 9.0, px + 54.0, r.top + 27.0), w_(0.16), 9.0);
+    text(&sub, tf("metric"), rf(r.left + 30.0, r.top + 24.0, r.right - 150.0, r.top + 40.0), w_(0.68));
+    // GG segmented control: preferred 42pt/segment x3, height 36 (GG-044), icons only
+    // (labelsHidden), Conditions/Precipitation/Wind (GG-043); selected = first
+    let px = r.right - 138.0;
+    fill(rf(px, r.top + 6.0, px + 126.0, r.top + 42.0), w_(0.16), 18.0);
+    fill(rf(px + 3.0, r.top + 9.0, px + 45.0, r.top + 39.0), w_(0.24), 15.0);
     unsafe {
-        weather_glyph(wy.code, wy.day, px + 11.0, r.top + 18.0, 15.0);
+        weather_glyph(wy.code, wy.day, px + 24.0, r.top + 24.0, 20.0);
+        weather_glyph(61, true, px + 66.0, r.top + 24.0, 20.0);
+        hdr_icon("wind", px + 108.0, r.top + 24.0, w_(0.85));
     }
-    let pill_sel = px + 18.0;
-    circle(pt(pill_sel + 9.0, r.top + 18.0), 8.5, w_(0.22), true, 0.0);
-    let _ = pill_sel;
     // hora atual e proximas 5 horas
     let start = wy.hours.iter().rposition(|h| h.t <= now).unwrap_or(0);
     let n = 6usize;
@@ -1169,7 +1285,7 @@ fn card_lua_gg(r: RectF, now: f64) {
     unsafe {
         moon_phase_glyph(cx, cy, rr, p);
     }
-    let illum = (1.0 - (std::f32::consts::TAU * p).cos()) / 2.0;
+    let illum = moon_illum(now);
     text(&cf!(tr("Iluminada: %d%%"), (illum * 100.0).round() as i32), tf("tiny"), rf(r.left + 8.0, r.bottom - 24.0, r.right - 8.0, r.bottom - 8.0), w_(0.78));
     hit(38, 0, r);
 }
@@ -1539,7 +1655,7 @@ fn card_lua(r: RectF, wy: &Wx, now: f64, lat: f64, lon: f64) {
     unsafe {
         moon_phase_glyph(cx, cy, rr, p);
     }
-    let illum = (1.0 - (std::f32::consts::TAU * p).cos()) / 2.0;
+    let illum = moon_illum(now);
     let dias = (((0.5 - p).rem_euclid(1.0)) * 29.530588853).round() as i32;
     let (por_rot, por_val) = match moonset(now, wy.off, lat, lon) {
         Some((t, false)) => (tr("Pôr da lua"), hm_of(t, wy.off)),
@@ -1667,6 +1783,52 @@ fn mapa_key(pl: &Place) -> String {
     format!("{},{}", pl.lat, pl.lon)
 }
 
+fn mapa_cache_dir() -> Option<std::path::PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    let dir = std::path::PathBuf::from(base).join("WacOS").join("weather-map");
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir)
+}
+
+/// Tile com cache em disco: (bytes, veio do cache). Sem cache, cada abertura
+/// refazia 15 + 6 requisicoes HTTPS em serie (medido ~9 s ate o mapa aparecer).
+fn tile_cached(name: &str, host: &str, path: &str, ua: &str, max_age_days: u64) -> Option<(Vec<u8>, bool)> {
+    let file = mapa_cache_dir().map(|d| d.join(name));
+    if let Some(f) = &file {
+        let fresh = std::fs::metadata(f)
+            .and_then(|m| m.modified())
+            .map(|t| t.elapsed().map(|e| e.as_secs() < max_age_days * 86400).unwrap_or(false))
+            .unwrap_or(false);
+        if fresh {
+            if let Ok(b) = std::fs::read(f) {
+                if b.len() > 512 {
+                    return Some((b, true));
+                }
+            }
+        }
+    }
+    let b = rede::get(host, path, ua, 256 * 1024)?;
+    if b.len() <= 512 {
+        return None;
+    }
+    if let Some(f) = &file {
+        let tmp = f.with_extension("tmp");
+        if std::fs::write(&tmp, &b).is_ok() {
+            let _ = std::fs::rename(&tmp, f);
+        }
+    }
+    Some((b, false))
+}
+
+fn mapa_log(line: String) {
+    if let Some(d) = mapa_cache_dir() {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(d.join("timing.log")) {
+            let _ = writeln!(f, "{line}");
+        }
+    }
+}
+
 fn iniciar_mapa(pl: &Place) {
     let key = mapa_key(pl);
     if a().mapa.as_ref().is_some_and(|m| m.key == key) {
@@ -1678,103 +1840,140 @@ fn iniciar_mapa(pl: &Place) {
     let lo = pl.lon.parse::<f64>().unwrap_or(0.0);
     let h = wnd().0 as usize;
     std::thread::spawn(move || {
+        let t0 = std::time::Instant::now();
         let z = 8u32;
         let n = (1u32 << z) as f64;
         let latr = la.to_radians();
         let xf = (lo + 180.0) / 360.0 * n;
         let yf = (1.0 - ((latr.tan() + 1.0 / latr.cos()).ln()) / std::f64::consts::PI) / 2.0 * n;
         let (cx, cy) = (xf.floor() as i32, yf.floor() as i32);
-        let mut tiles = Vec::new();
-        for dy in -1..=1 {
-            for dx in -2..=2 {
-                let (tx, ty) = (cx + dx, cy + dy);
-                let path = format!("/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{ty}/{tx}");
-                if let Some(png) = rede::get("server.arcgisonline.com", &path, "WacOSWeather/1.0 (WacOS; weather map)", 256 * 1024) {
-                    if png.len() > 512 {
-                        tiles.push(MapaTile { tx, ty, png });
-                    }
-                }
-            }
-        }
-        let mut radar = Vec::new();
-        if let Some(j) = rede::get("api.rainviewer.com", "/public/weather-maps.json", "WacOSWeather/1.0", 512 * 1024) {
-            let txt = String::from_utf8_lossy(&j);
-            let host = rede::json_field(&txt, "host");
-            if let Some(rp) = txt.find("\"radar\":{") {
-                let sec = &txt[rp..];
-                let sec = match sec.find("\"satellite\"") {
-                    Some(e) => &sec[..e],
-                    None => sec,
-                };
-                if let Some(pp) = sec.rfind("\"path\":\"") {
-                    let rest = &sec[pp + 8..];
-                    if let Some(pe) = rest.find('"') {
-                        let path = &rest[..pe];
-                        let hostname = host.trim_start_matches("https://").trim_end_matches('/');
-                        let hostname = if hostname.is_empty() { "tilecache.rainviewer.com" } else { hostname };
-                        // o radar do RainViewer vai ate o zoom 7: cada tela cobre 2x2 telas do mapa (zoom 8)
-                        let rz = 7u32;
-                        let mut feitos: Vec<(i32, i32)> = Vec::new();
-                        for dy in -1..=1 {
-                            for dx in -2..=2 {
-                                let (rtx, rty) = ((cx + dx) >> 1, (cy + dy) >> 1);
-                                if feitos.contains(&(rtx, rty)) {
-                                    continue;
+        // 1) mapa base: 15 telas em paralelo, com cache em disco; posta assim
+        // que chega, sem esperar radar e grade (que levam segundos a mais)
+        let coords: Vec<(i32, i32)> = (-1..=1).flat_map(|dy| (-2..=2).map(move |dx| (cx + dx, cy + dy))).collect();
+        let fetched: Vec<Option<(Vec<u8>, bool)>> = std::thread::scope(|sc| {
+            let handles: Vec<_> = coords
+                .iter()
+                .map(|&(tx, ty)| {
+                    sc.spawn(move || {
+                        let path = format!("/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{ty}/{tx}");
+                        tile_cached(&format!("arcgis-{z}-{ty}-{tx}.tile"), "server.arcgisonline.com", &path, "WacOSWeather/1.0 (WacOS; weather map)", 30)
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|j| j.join().ok().flatten()).collect()
+        });
+        let hits = fetched.iter().filter(|f| f.as_ref().is_some_and(|(_, hit)| *hit)).count();
+        let tiles: Vec<MapaTile> = coords
+            .iter()
+            .zip(fetched)
+            .filter_map(|(&(tx, ty), f)| f.map(|(png, _)| MapaTile { tx, ty, png }))
+            .collect();
+        mapa_log(format!("base {}ms tiles={} cache_hits={hits}", t0.elapsed().as_millis(), tiles.len()));
+        postar(h, WM_MAPA, 0, Mapa { key: key.clone(), grid: Vec::new(), cx, cy, fx: xf as f32, fy: yf as f32, tiles: tiles.clone(), radar: Vec::new(), loading: true });
+        // 2) radar e grade em paralelo entre si (e com as telas do radar em paralelo)
+        let (radar, grid) = std::thread::scope(|sc| {
+            let radar_job = sc.spawn(|| {
+                let mut radar = Vec::new();
+                if let Some(j) = rede::get("api.rainviewer.com", "/public/weather-maps.json", "WacOSWeather/1.0", 512 * 1024) {
+                    let txt = String::from_utf8_lossy(&j);
+                    let host = rede::json_field(&txt, "host");
+                    if let Some(rp) = txt.find("\"radar\":{") {
+                        let sec = &txt[rp..];
+                        let sec = match sec.find("\"satellite\"") {
+                            Some(e) => &sec[..e],
+                            None => sec,
+                        };
+                        if let Some(pp) = sec.rfind("\"path\":\"") {
+                            let rest = &sec[pp + 8..];
+                            if let Some(pe) = rest.find('"') {
+                                let path = &rest[..pe];
+                                let hostname = host.trim_start_matches("https://").trim_end_matches('/');
+                                let hostname = if hostname.is_empty() { "tilecache.rainviewer.com" } else { hostname };
+                                // o radar do RainViewer vai ate o zoom 7: cada tela cobre 2x2 telas do mapa (zoom 8)
+                                let rz = 7u32;
+                                let mut rcoords: Vec<(i32, i32)> = Vec::new();
+                                for dy in -1..=1 {
+                                    for dx in -2..=2 {
+                                        let c = ((cx + dx) >> 1, (cy + dy) >> 1);
+                                        if !rcoords.contains(&c) {
+                                            rcoords.push(c);
+                                        }
+                                    }
                                 }
-                                feitos.push((rtx, rty));
-                                let rp = format!("{path}/256/{rz}/{rtx}/{rty}/2/1_1.png");
-                                if let Some(png) = rede::get(hostname, &rp, "WacOSWeather/1.0", 256 * 1024) {
-                                    if png.len() > 512 && png.starts_with(&[0x89, b'P', b'N', b'G']) {
-                                        radar.push(MapaTile { tx: rtx, ty: rty, png });
+                                let tag = path.replace('/', "_");
+                                let fetched: Vec<Option<(Vec<u8>, bool)>> = std::thread::scope(|sc2| {
+                                    let handles: Vec<_> = rcoords
+                                        .iter()
+                                        .map(|&(rtx, rty)| {
+                                            let rp = format!("{path}/256/{rz}/{rtx}/{rty}/2/1_1.png");
+                                            let name = format!("radar{tag}-{rz}-{rtx}-{rty}.png");
+                                            sc2.spawn(move || tile_cached(&name, hostname, &rp, "WacOSWeather/1.0", 1))
+                                        })
+                                        .collect();
+                                    handles.into_iter().map(|j| j.join().ok().flatten()).collect()
+                                });
+                                for (&(rtx, rty), f) in rcoords.iter().zip(fetched) {
+                                    if let Some((png, _)) = f {
+                                        if png.starts_with(&[0x89, b'P', b'N', b'G']) {
+                                            radar.push(MapaTile { tx: rtx, ty: rty, png });
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
-        }
-        // grade 5x3 para camadas de temperatura/vento/ar (Open-Meteo, varios lugares numa chamada)
-        let mut grid: Vec<GridPt> = Vec::new();
-        {
-            let mut lats = Vec::new();
-            let mut lons = Vec::new();
-            let mut offs = Vec::new();
-            for dy in [-0.45f64, 0.0, 0.45] {
-                for dx in [-0.7f64, -0.35, 0.0, 0.35, 0.7] {
-                    lats.push(format!("{:.3}", la + dy));
-                    lons.push(format!("{:.3}", lo + dx));
-                    offs.push((dx as f32, dy as f32));
+                radar
+            });
+            let grid_job = sc.spawn(|| {
+                // grade 5x3 para camadas de temperatura/vento/ar (Open-Meteo, varios lugares numa chamada)
+                let mut lats = Vec::new();
+                let mut lons = Vec::new();
+                let mut offs = Vec::new();
+                for dy in [-0.45f64, 0.0, 0.45] {
+                    for dx in [-0.7f64, -0.35, 0.0, 0.35, 0.7] {
+                        lats.push(format!("{:.3}", la + dy));
+                        lons.push(format!("{:.3}", lo + dx));
+                        offs.push((dx as f32, dy as f32));
+                    }
                 }
-            }
-            let gp = format!("/v1/forecast?latitude={}&longitude={}&hourly=temperature_2m,wind_speed_10m&forecast_days=2&timezone=auto", lats.join(","), lons.join(","));
-            let mut temps: Vec<Vec<f32>> = Vec::new();
-            let mut winds: Vec<Vec<f32>> = Vec::new();
-            if let Some(b) = rede::get("api.open-meteo.com", &gp, "WacOSWeather/1.0", 1024 * 1024) {
-                let j = String::from_utf8_lossy(&b);
-                for part in j.split("\"hourly\":{").skip(1) {
-                    temps.push(array(part, "temperature_2m").iter().map(|v| *v as f32).collect());
-                    winds.push(array(part, "wind_speed_10m").iter().map(|v| *v as f32).collect());
-                }
-            }
-            let ap = format!("/v1/air-quality?latitude={}&longitude={}&hourly=us_aqi&forecast_days=2&timezone=auto", lats.join(","), lons.join(","));
-            let mut aqis: Vec<Vec<f32>> = Vec::new();
-            if let Some(b) = rede::get("air-quality-api.open-meteo.com", &ap, "WacOSWeather/1.0", 1024 * 1024) {
-                let j = String::from_utf8_lossy(&b);
-                for part in j.split("\"hourly\":{").skip(1) {
-                    aqis.push(array(part, "us_aqi").iter().map(|v| *v as f32).collect());
-                }
-            }
-            for (i, (dx, dy)) in offs.into_iter().enumerate() {
-                grid.push(GridPt {
-                    dx,
-                    dy,
-                    temp: temps.get(i).cloned().unwrap_or_default(),
-                    wind: winds.get(i).cloned().unwrap_or_default(),
-                    aqi: aqis.get(i).cloned().unwrap_or_default(),
+                let gp = format!("/v1/forecast?latitude={}&longitude={}&hourly=temperature_2m,wind_speed_10m&forecast_days=2&timezone=auto", lats.join(","), lons.join(","));
+                let ap = format!("/v1/air-quality?latitude={}&longitude={}&hourly=us_aqi&forecast_days=2&timezone=auto", lats.join(","), lons.join(","));
+                let (fc, aq) = std::thread::scope(|sc2| {
+                    let a = sc2.spawn(|| rede::get("api.open-meteo.com", &gp, "WacOSWeather/1.0", 1024 * 1024));
+                    let b = sc2.spawn(|| rede::get("air-quality-api.open-meteo.com", &ap, "WacOSWeather/1.0", 1024 * 1024));
+                    (a.join().ok().flatten(), b.join().ok().flatten())
                 });
-            }
-        }
+                let mut temps: Vec<Vec<f32>> = Vec::new();
+                let mut winds: Vec<Vec<f32>> = Vec::new();
+                if let Some(b) = fc {
+                    let j = String::from_utf8_lossy(&b);
+                    for part in j.split("\"hourly\":{").skip(1) {
+                        temps.push(array(part, "temperature_2m").iter().map(|v| *v as f32).collect());
+                        winds.push(array(part, "wind_speed_10m").iter().map(|v| *v as f32).collect());
+                    }
+                }
+                let mut aqis: Vec<Vec<f32>> = Vec::new();
+                if let Some(b) = aq {
+                    let j = String::from_utf8_lossy(&b);
+                    for part in j.split("\"hourly\":{").skip(1) {
+                        aqis.push(array(part, "us_aqi").iter().map(|v| *v as f32).collect());
+                    }
+                }
+                offs.into_iter()
+                    .enumerate()
+                    .map(|(i, (dx, dy))| GridPt {
+                        dx,
+                        dy,
+                        temp: temps.get(i).cloned().unwrap_or_default(),
+                        wind: winds.get(i).cloned().unwrap_or_default(),
+                        aqi: aqis.get(i).cloned().unwrap_or_default(),
+                    })
+                    .collect::<Vec<GridPt>>()
+            });
+            (radar_job.join().unwrap_or_default(), grid_job.join().unwrap_or_default())
+        });
+        mapa_log(format!("full {}ms radar={} grid={}", t0.elapsed().as_millis(), radar.len(), grid.len()));
         let m = Mapa { key, grid, cx, cy, fx: xf as f32, fy: yf as f32, tiles, radar, loading: false };
         postar(h, WM_MAPA, 0, m);
     });
@@ -2324,23 +2523,59 @@ fn val_at_hour(vals: &[f32; 25], h: f32) -> f32 {
 }
 
 fn wrap_lines(fmt: &IDWriteTextFormat, txt: &str, max_w: f32) -> Vec<String> {
+    // quebra japonesa: nao comecar linha com pontuacao de fecho nem kana pequeno
+    // (kinsoku) e preferir quebrar apos particula/pontuacao a partir a palavra
+    // (ex. 260pt: "12 km/h\u{3067}\u{3059}\u{3002}" nao vira "...\u{3067} / \u{3059}\u{3002}...")
+    let no_start = |c: char| "。、！？：；）」』】ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮー・".contains(c);
+    let good_after = |c: char| "。、！？：；）」』】 はがをにへとでもやの".contains(c);
     let mut lines: Vec<String> = Vec::new();
     for para in txt.split('\n') {
         let mut cur = String::new();
         for ch in para.chars() {
             let mut test = cur.clone();
             test.push(ch);
-            // kinsoku: pontuacao de fecho nao comeca linha (leva o caractere anterior junto)
-            if !cur.is_empty() && text_w(fmt, &test) > max_w && "。、！？：；）」』】".contains(ch) {
-                let last = cur.chars().last().unwrap();
-                let cut = cur.len() - last.len_utf8();
-                if cut > 0 {
-                    lines.push(cur[..cut].to_string());
-                    cur = format!("{last}{ch}");
+            if !cur.is_empty() && text_w(fmt, &test) > max_w {
+                // melhor ponto de quebra dentro dos ultimos 14 caracteres:
+                // apos pontuacao/particula, com a cauda cabendo na linha nova
+                let chars: Vec<(usize, char)> = cur.char_indices().collect();
+                let mut best: Option<usize> = None;
+                for (idx, (pos, c)) in chars.iter().enumerate() {
+                    if idx == 0 || chars.len() - idx > 14 {
+                        continue;
+                    }
+                    if !good_after(*c) {
+                        continue;
+                    }
+                    let cut = pos + c.len_utf8();
+                    if cut >= cur.len() {
+                        continue;
+                    }
+                    let tail = format!("{}{}", &cur[cut..], ch);
+                    if tail.chars().next().is_some_and(no_start) {
+                        continue;
+                    }
+                    if text_w(fmt, &tail) <= max_w {
+                        best = Some(cut);
+                    }
+                }
+                if let Some(cut) = best {
+                    lines.push(cur[..cut].trim_end().to_string());
+                    cur = format!("{}{}", &cur[cut..], ch);
                     continue;
                 }
-            }
-            if !cur.is_empty() && text_w(fmt, &test) > max_w {
+                if no_start(ch) {
+                    // kinsoku: leva o caractere anterior junto (2 se for kana,
+                    // para nao partir "desu" em "de / su.")
+                    let mut tail: Vec<char> = cur.chars().rev().take(2).collect();
+                    tail.reverse();
+                    let take = if tail.len() == 2 && tail.iter().all(|c| ('\u{3041}'..='\u{3096}').contains(c)) { 2 } else { 1 };
+                    let cut = cur.len() - tail[tail.len() - take..].iter().map(|c| c.len_utf8()).sum::<usize>();
+                    if cut > 0 {
+                        lines.push(cur[..cut].to_string());
+                        cur = format!("{}{}", &cur[cut..], ch);
+                        continue;
+                    }
+                }
                 if let Some(pos) = cur.rfind(' ') {
                     if pos > 0 && (ch.is_ascii_alphanumeric() || ch == '.' || ch == ',' || ch == '(') {
                         let tail = cur[pos + 1..].to_string();
@@ -2579,6 +2814,7 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
         a().pop_off = Some(off);
         a().pop_dst = Some((dst_x, dst_y));
     }
+    a().pop_drawing = true;
     let white = pop_ink(1.0);
     // bico: Tahoe protrusao 13 base 27.5 (ipsw); Ventura protrusao 11.5 base 28
     let (ar, al) = if pop_azul() { (13.75f32, 13.0f32) } else { (14.0, 11.5) };
@@ -2607,7 +2843,7 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
             // modo claro: vidro claro, tinta escura (pop_ink)
             (col(0.97, 0.97, 0.98, 0.92), col(0.94, 0.94, 0.96, 0.94), col(0.91, 0.91, 0.94, 0.96), 0.35)
         } else if azul {
-            (col(0.10, 0.105, 0.115, 0.74), col(0.078, 0.082, 0.090, 0.78), col(0.06, 0.065, 0.075, 0.82), 0.07)
+            (col(0.082, 0.086, 0.094, 0.96), col(0.078, 0.082, 0.090, 0.97), col(0.070, 0.074, 0.082, 0.98), 0.03)
         } else {
             (col(0.415, 0.415, 0.415, 0.88), col(0.392, 0.392, 0.392, 0.90), col(0.365, 0.365, 0.365, 0.92), 0.06)
         };
@@ -2623,7 +2859,7 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
     if let (Some(f), Some(l)) = (contour.first(), contour.last()) {
         segs.push((*l, *f));
     }
-    strokes(&segs, if dark() { rgb(255, 255, 255, 0.28) } else { rgb(0, 0, 0, 0.14) }, 0.9);
+    strokes(&segs, if dark() { pop_ink(0.28) } else { rgb(0, 0, 0, 0.14) }, 0.9);
     a().g_pop_rect = Some(r);
 
     // cabecalho: icone + titulo centralizados
@@ -2634,7 +2870,7 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
     let tx = ix + 16.0;
     let (icy, tty) = if is_leopard() { (19.0f32, 8.0f32) } else { (31.0, 20.5) };
     unsafe {
-        hdr_icon(icon, ix, r.top + icy, rgb(255, 255, 255, 0.95));
+        hdr_icon(icon, ix, r.top + icy, pop_ink(0.95));
     }
     text(title, tf("pop_header_l"), rf(tx, r.top + tty, tx + tw + 4.0, r.top + tty + 21.0), white);
 
@@ -2662,7 +2898,7 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
             text(&letter, tf("pop_week"), rf(cx - step * 0.5, r.top + week_y, cx + step * 0.5, r.top + week_y + 15.0), pop_ink(0.78));
             let cc = pt(cx, r.top + circ_y);
             if k == sel {
-                let c = if k == 0 { rgb(100, 190, 250, 1.0) } else { pop_ink(0.96) };
+                let c = if k == 0 { rgb(100, 190, 250, 1.0) } else if dark() { pop_ink(0.96) } else { rgb(0, 0, 0, 0.16) };
                 circle(cc, 15.0, c, true, 0.0);
             }
             let tc = if k == sel {
@@ -2670,7 +2906,7 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
             } else if k == 0 {
                 rgb(92, 196, 242, 1.0)
             } else {
-                rgb(255, 255, 255, 0.94)
+                pop_ink(0.94)
             };
             text(&format!("{dnum}"), tf("pop_wdnum"), rf(cx - step * 0.5, cc.y - 10.0, cx + step * 0.5, cc.y + 11.0), tc);
             hit(22, k as i32, rf(cx - step * 0.5, r.top + week_y - 3.0, cx + step * 0.5, cc.y + 17.0));
@@ -3278,10 +3514,12 @@ fn pop_uv(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let sobre = tr("O Índice de Radiação Ultravioleta (IUV) da Organização Mundial da Saúde (OMS) mede a radiação ultravioleta. Quanto maior o IUV, maior o potencial de danos e mais rápido eles podem ocorrer. O IUV ajuda a saber quando se proteger do sol e quando evitar sair.");
     let sobre_lines = wrap_lines(tf("pop_body"), &sobre, pop_body_w());
     // geometria do conteudo (rolavel se passar de 638)
-    let row_vals_y = 186.0f32;
-    let ytop_off = 206.0f32 + if pop_azul() { 5.0 } else { 0.0 };
+    // Ventura fig14 medido: numeros y194, plot 214-402, resumo y437;
+    // Tahoe: numeros na linha de icones (abs240), plot abs258-446 como vento
+    let row_vals_y = if pop_azul() { 199.0f32 } else { 194.0f32 };
+    let ytop_off = if pop_azul() { 212.0f32 } else { 214.0f32 };
     let ybot_off = ytop_off + POP_PLOT_H;
-    let sum_y = ybot_off + 14.0;
+    let sum_y = ybot_off + if pop_azul() { 46.0 } else { 35.0 };
     let adv_y = sum_y + 26.0;
     let div_y = adv_y + advice_lines.len() as f32 * 16.4 + 8.0;
     let about_t = div_y + 10.0;
@@ -3290,14 +3528,15 @@ fn pop_uv(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let pi = pop_begin(sz, wy, ph, "uv", &tr("Índice UV"), sel as i32, true);
     let r = pi.r;
     let white = pop_ink(1.0);
-    // valor grande + legenda (centralizados, como na referencia)
-    text(&format!("{} {}", sel_v.round() as i32, uv_cat2(sel_v)), tf("pop_bigc"), rf(r.left + 14.0, r.top + 124.0, r.right - 14.0, r.top + 160.0), white);
-    text(&tr("Índice UV da Organização Mundial da Saúde"), tf("pop_captionc"), rf(r.left + 14.0, r.top + 158.0, r.right - 14.0, r.top + 174.0), pop_ink(0.66));
+    // valor grande + legenda a esquerda (Ventura fig14: glifo x19.8 y135.9-154.4,
+    // legenda y163.1-170.5; Tahoe inset10 como os demais detalhes)
+    text(&format!("{} {}", sel_v.round() as i32, uv_cat2(sel_v)), tf("pop_bigleft"), rf(r.left + pop_in(), r.top + 124.0, r.right - pop_in(), r.top + 160.0), white);
+    text(&tr("Índice UV da Organização Mundial da Saúde"), tf("pop_caption"), rf(r.left + pop_in(), r.top + 158.0, r.right - pop_in(), r.top + 174.0), pop_ink(0.66));
     // coluna de categorias a esquerda (como precipitacao Tahoe medido: rotulos x17,
     // plot comeca x92); rotulos numericos a direita x282+6 (Tahoe) / x260+6 (Ventura)
     let (x0, x1) = if pop_azul() { (r.left + 92.0, r.right - 38.0) } else { (r.left + 92.0, r.right - 60.0) };
     if pop_azul() {
-        fill(rf(r.left + 10.0, r.top + ytop_off - 29.0, r.right - 10.0, r.top + ybot_off + 23.0), rgb(255, 255, 255, 0.07), 8.0);
+        fill(rf(r.left + 10.0, r.top + ytop_off - 29.0, r.right - 10.0, r.top + ybot_off + 23.0), pop_ink(0.07), 8.0);
     }
     let ytop = r.top + ytop_off;
     let ybot = r.top + ybot_off;
@@ -3314,7 +3553,7 @@ fn pop_uv(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let mut vv = 0i32;
     while vv as f32 <= uv_max + 0.01 {
         let y = yv(vv as f32);
-        line(pt(x0, y), pt(x1, y), rgb(255, 255, 255, 0.10), 1.0);
+        line(pt(x0, y), pt(x1, y), pop_ink(0.10), 1.0);
         text(&format!("{vv}"), tf("pop_axisr"), rf(x1 + 6.0, y - 6.0, r.right - 2.0, y + 7.0), pop_ink(0.72));
         vv += 1;
     }
@@ -3325,7 +3564,7 @@ fn pop_uv(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let xl = hour_axis_labels();
     for (i, lab) in xl.iter().enumerate() {
         let x = xu(i as f32 * 6.0);
-        line(pt(x, ytop), pt(x, ybot), rgb(255, 255, 255, 0.08), 1.0);
+        line(pt(x, ytop), pt(x, ybot), pop_ink(0.08), 1.0);
         let bx = (x - 24.0).clamp(r.left + 2.0, r.right - 50.0);
         text(lab, tf("pop_axisc"), rf(bx, ybot + 4.0, bx + 48.0, ybot + 17.0), pop_ink(0.62));
     }
@@ -3373,7 +3612,7 @@ fn pop_uv(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     // marcador
     let xp = xu(sel_t.clamp(0.0, 24.0));
     let yp = yv(sel_v);
-    line(pt(xp, ytop - 22.0), pt(xp, ybot + 1.0), rgb(255, 255, 255, 0.88), 1.0);
+    line(pt(xp, ytop - 22.0), pt(xp, ybot + 1.0), pop_ink(0.88), 1.0);
     circle(pt(xp, yp), 6.0, rgb(255, 255, 255, 0.98), true, 0.0);
     circle(pt(xp, yp), 4.0, uv_scale_color(sel_v), true, 0.0);
     let scv = a().pop_scroll;
@@ -3382,7 +3621,7 @@ fn pop_uv(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let sum_lbl = if sel == 0 { cf!(tr("Agora, %s"), hm_h(sel_t)) } else { format!("{}{}{}", weekday_short(wd_of_day(wy, sel)), if is_ja_ui() { " " } else { ", " }, hm_h(sel_t)) };
     text(&sum_lbl, tf("pop_b"), rf(r.left + pop_in(), r.top + sum_y, r.right - pop_in(), r.top + sum_y + 20.0), white);
     pop_body_lines(r, adv_y, &advice_lines, 0.92);
-    line(pt(r.left + 16.0, r.top + div_y), pt(r.right - 16.0, r.top + div_y), rgb(255, 255, 255, 0.14), 0.7);
+    line(pt(r.left + 16.0, r.top + div_y), pt(r.right - 16.0, r.top + div_y), pop_ink(0.14), 0.7);
     text(&tr("Sobre o índice UV"), tf("pop_sect"), rf(r.left + pop_in(), r.top + about_t, r.right - pop_in(), r.top + about_t + 22.0), white);
     pop_body_lines(r, about_b, &sobre_lines, 0.92);
 }
@@ -3421,9 +3660,9 @@ fn pop_air(sz: D2D_SIZE_F, wy: &Wx, _now: f64, sel: usize) {
         (if ja { "一酸化炭素".into() } else { "Carbon Monoxide".into() }, wy.co, 4000.0),
     ];
     let primary = pols.iter().filter(|p| p.1 > 0.0).max_by(|a2, b2| (a2.1 / a2.2).partial_cmp(&(b2.1 / b2.2)).unwrap());
-    let y_cat = 46.0f32;
-    let y_nivel = 76.0f32;
-    let y_desc = 94.0f32;
+    // Ventura fig13 medido (dy=0): categoria glifo y39.2-51.5, nivel y58.9-65.0,
+    // descricao y79.7-106.7; Tahoe mantem +12 do titulo maior
+    let (y_cat, y_nivel, y_desc) = if is_leopard() { (36.0f32, 56.0f32, 76.0f32) } else { (46.0f32, 76.0f32, 94.0f32) };
     let y_bar = y_desc + desc_lines.len() as f32 * 16.4 + 10.0;
     let y_div1 = y_bar + 28.0;
     let y_health_t = y_div1 + 14.0;
@@ -3457,16 +3696,16 @@ fn pop_air(sz: D2D_SIZE_F, wy: &Wx, _now: f64, sel: usize) {
         let px = bar.left + (bar.right - bar.left) * (v / 300.0).clamp(0.0, 1.0);
         marker(pt(px, (bar.top + bar.bottom) * 0.5), cat);
     }
-    line(pt(r.left + 16.0, r.top + y_div1), pt(r.right - 16.0, r.top + y_div1), rgb(255, 255, 255, 0.14), 0.7);
+    line(pt(r.left + 16.0, r.top + y_div1), pt(r.right - 16.0, r.top + y_div1), pop_ink(0.14), 0.7);
     text(&tr("Impactos na saúde"), tf("pop_sect"), rf(r.left + pop_in(), r.top + y_health_t, r.right - pop_in(), r.top + y_health_t + 22.0), white);
     pop_body_lines(r, y_health_b, &health_lines, 0.92);
-    line(pt(r.left + 16.0, r.top + y_div2), pt(r.right - 16.0, r.top + y_div2), rgb(255, 255, 255, 0.14), 0.7);
+    line(pt(r.left + 16.0, r.top + y_div2), pt(r.right - 16.0, r.top + y_div2), pop_ink(0.14), 0.7);
     let pol_lab = if ja { "大気汚染物質の詳細" } else { "Pollutant Details" };
     text(pol_lab, tf("pop_sect"), rf(r.left + pop_in(), r.top + y_pol_t, r.right - pop_in(), r.top + y_pol_t + 22.0), white);
     for (i, (lab, val, _)) in pols.iter().enumerate() {
         let y = r.top + y_pol_rows + i as f32 * 30.0;
         if i > 0 {
-            line(pt(r.left + 16.0, y - 5.0), pt(r.right - 16.0, y - 5.0), rgb(255, 255, 255, 0.10), 0.6);
+            line(pt(r.left + 16.0, y - 5.0), pt(r.right - 16.0, y - 5.0), pop_ink(0.10), 0.6);
         }
         let is_primary = primary.map(|p| &p.0) == Some(lab);
         let lab_s = if is_primary {
@@ -3478,7 +3717,7 @@ fn pop_air(sz: D2D_SIZE_F, wy: &Wx, _now: f64, sel: usize) {
         let val_s = if *val > 0.0 { format!("{:.0} µg/m³", val) } else { "-".into() };
         text(&val_s, tf("pop_br"), rf(r.right - 110.0, y, r.right - pop_in(), y + 20.0), white);
     }
-    line(pt(r.left + 16.0, r.top + y_div3), pt(r.right - 16.0, r.top + y_div3), rgb(255, 255, 255, 0.14), 0.7);
+    line(pt(r.left + 16.0, r.top + y_div3), pt(r.right - 16.0, r.top + y_div3), pop_ink(0.14), 0.7);
     let src = if ja { "空気質データ提供元: Open-Meteo".to_string() } else { "Air Quality data provided by Open-Meteo".to_string() };
     text(&src, tf("pop_caption"), rf(r.left + pop_in(), r.top + y_src, r.right - pop_in(), r.top + y_src + 16.0), pop_ink(0.62));
 }
@@ -3566,7 +3805,7 @@ fn pop_precip(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let ybot = r.top + ybot_off;
     if azul {
         // placa pequena 180: abs 208-388
-        fill(rf(r.left + 10.0, ytop - 7.0, r.right - 10.0, ytop - 7.0 + POP_CHART_SMALL_H), rgb(255, 255, 255, 0.07), 8.0);
+        fill(rf(r.left + 10.0, ytop - 7.0, r.right - 10.0, ytop - 7.0 + POP_CHART_SMALL_H), pop_ink(0.07), 8.0);
     }
     // intensidade (mm/h) por faixas: Light <2.5, Moderate 2.5-10, Heavy >10 (3 faixas iguais)
     let frac_int = |v: f32| -> f32 {
@@ -3587,7 +3826,7 @@ fn pop_precip(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         };
         for i in 0..=3 {
             let y = ytop + (ybot - ytop) * i as f32 / 3.0;
-            line(pt(x0, y), pt(x1, y), rgb(255, 255, 255, 0.10), 1.0);
+            line(pt(x0, y), pt(x1, y), pop_ink(0.10), 1.0);
             if i < 3 {
                 text(cats[i], tf("pop_caption"), rf(r.left + 17.0, y + 1.0, x0 - 4.0, y + 15.0), pop_ink(0.72));
             }
@@ -3596,7 +3835,7 @@ fn pop_precip(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         let mut v = 0.0f32;
         while v <= vmax + tick * 0.01 {
             let y = yv(v);
-            line(pt(x0, y), pt(x1, y), rgb(255, 255, 255, 0.10), 1.0);
+            line(pt(x0, y), pt(x1, y), pop_ink(0.10), 1.0);
             text(&fmt_mm(v), tf("pop_axisr"), rf(x1 + 6.0, y - 7.0, r.right - 2.0, y + 7.0), pop_ink(0.70));
             v += tick;
         }
@@ -3604,7 +3843,7 @@ fn pop_precip(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let xl = hour_axis_labels();
     for (i, lab) in xl.iter().enumerate() {
         let x = xu(i as f32 * 6.0);
-        line(pt(x, ytop), pt(x, ybot), rgb(255, 255, 255, 0.08), 1.0);
+        line(pt(x, ytop), pt(x, ybot), pop_ink(0.08), 1.0);
         let bx = (x - 26.0).clamp(r.left + 2.0, r.right - 54.0);
         text(lab, tf("pop_axisc"), rf(bx, ybot + 5.0, bx + 52.0, ybot + 19.0), pop_ink(0.64));
     }
@@ -3617,13 +3856,13 @@ fn pop_precip(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
             let y = yv(val).max(ytop);
             grad_fill(rf(x, y, x + bw, ybot), rgb(120, 205, 255, 0.55), rgb(130, 220, 255, 0.95), pt(x, y), pt(x, ybot), (bw * 0.5).min(3.0));
         } else {
-            fill(rf(x, ybot - 1.5, x + bw, ybot), rgb(255, 255, 255, 0.16), 1.0);
+            fill(rf(x, ybot - 1.5, x + bw, ybot), pop_ink(0.16), 1.0);
         }
     }
     if let Some(hr) = hora {
         let px = xu(hr);
         let py = yv(val_at_hour(&vals, hr));
-        line(pt(px, ytop - 18.0), pt(px, ybot + 1.0), rgb(255, 255, 255, 0.88), 1.0);
+        line(pt(px, ytop - 18.0), pt(px, ybot + 1.0), pop_ink(0.88), 1.0);
         circle(pt(px, py), 6.0, rgb(255, 255, 255, 0.98), true, 0.0);
         circle(pt(px, py), 3.4, rgb(130, 215, 255, 1.0), true, 0.0);
     }
@@ -3652,16 +3891,16 @@ fn pop_precip(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         let ctop = r.top + chance_top;
         let cbot = r.top + chance_bot;
         // placa pequena 180: abs 440-620 (titulo acima da placa, nota dentro embaixo)
-        fill(rf(r.left + 10.0, ctop - 13.0, r.right - 10.0, ctop - 13.0 + POP_CHART_SMALL_H), rgb(255, 255, 255, 0.07), 8.0);
+        fill(rf(r.left + 10.0, ctop - 13.0, r.right - 10.0, ctop - 13.0 + POP_CHART_SMALL_H), pop_ink(0.07), 8.0);
         for i in 0..=5 {
             let v = i as f32 * 20.0;
             let y = cbot - v / 100.0 * (cbot - ctop);
-            line(pt(x0, y), pt(x1, y), rgb(255, 255, 255, 0.10), 1.0);
+            line(pt(x0, y), pt(x1, y), pop_ink(0.10), 1.0);
             text(&format!("{}%", v as i32), tf("pop_axisr"), rf(x1 + 6.0, y - 7.0, r.right - 2.0, y + 7.0), pop_ink(0.70));
         }
         for (i, lab) in xl.iter().enumerate() {
             let x = xu(i as f32 * 6.0);
-            line(pt(x, ctop), pt(x, cbot), rgb(255, 255, 255, 0.08), 1.0);
+            line(pt(x, ctop), pt(x, cbot), pop_ink(0.08), 1.0);
             let bx = (x - 26.0).clamp(r.left + 2.0, r.right - 54.0);
             text(lab, tf("pop_axisc"), rf(bx, cbot + 5.0, bx + 52.0, cbot + 19.0), pop_ink(0.64));
         }
@@ -3680,7 +3919,7 @@ fn pop_precip(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         (rgb(90, 180, 255, 1.0), tr("Precipitação: Chuva")),
         (rgb(120, 215, 250, 1.0), tr("Precipitação: Sleet")),
         (rgb(140, 130, 250, 1.0), tr("Precipitação: Mista")),
-        (rgb(255, 255, 255, 0.92), tr("Precipitação: Neve")),
+        (pop_ink(0.92), tr("Precipitação: Neve")),
     ];
     let colw = (pop_body_w()) / 4.0;
     for (i, (c, lab)) in leg.iter().enumerate().filter(|_| !azul) {
@@ -3688,7 +3927,7 @@ fn pop_precip(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         circle(pt(lx + 4.0, r.top + legend_y + 6.0), 3.6, *c, true, 0.0);
         text(lab, tf("pop_caption"), rf(lx + 12.0, r.top + legend_y, lx + colw - 2.0, r.top + legend_y + 16.0), pop_ink(0.84));
     }
-    line(pt(r.left + 16.0, r.top + div_y), pt(r.right - 16.0, r.top + div_y), rgb(255, 255, 255, 0.14), 0.7);
+    line(pt(r.left + 16.0, r.top + div_y), pt(r.right - 16.0, r.top + div_y), pop_ink(0.14), 0.7);
     text(&tr("Resumo diário"), tf("pop_sect"), rf(r.left + pop_in(), r.top + head_t, r.right - pop_in(), r.top + head_t + 22.0), white);
     pop_body_lines(r, body_y, &lines, 0.92);
 }
@@ -3801,10 +4040,10 @@ fn pop_wind(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         col(0.357, 0.733, 0.678, 0.5), // v30 gusts: same gradient, opacity 0.5
         false,
     );
-    line(pt(r.left + 16.0, r.top + head_t - 10.0), pt(r.right - 16.0, r.top + head_t - 10.0), rgb(255, 255, 255, 0.12), 0.7);
+    line(pt(r.left + 16.0, r.top + head_t - 10.0), pt(r.right - 16.0, r.top + head_t - 10.0), pop_ink(0.12), 0.7);
     text(&tr("Resumo diário"), tf("pop_sect"), rf(r.left + pop_in(), r.top + head_t, r.right - pop_in(), r.top + head_t + 22.0), white);
     pop_body_lines(r, body_y, &lines, 0.92);
-    line(pt(r.left + 16.0, r.top + div_y), pt(r.right - 16.0, r.top + div_y), rgb(255, 255, 255, 0.14), 0.7);
+    line(pt(r.left + 16.0, r.top + div_y), pt(r.right - 16.0, r.top + div_y), pop_ink(0.14), 0.7);
     text(&tr("Sobre vento e rajadas"), tf("pop_sect"), rf(r.left + pop_in(), r.top + expl_t, r.right - pop_in(), r.top + expl_t + 22.0), white);
     pop_body_lines(r, expl_b, &expl_lines, 0.92);
 }
@@ -3821,7 +4060,7 @@ fn pop_feels(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let hora = a().detalhe_hora;
     let body = sensacao(wy);
     let lines = wrap_lines(tf("pop_body"), &body, pop_body_w());
-    let body_y = 448.0f32 + if pop_azul() { 5.0 } else { 0.0 };
+    let body_y = if pop_azul() { 474.0f32 } else { 462.0f32 }; // titulo do resumo 444/434, como vento
     let ph = body_y + lines.len() as f32 * 16.4 + 14.0;
     let pi = pop_begin(sz, wy, ph, "feels", &heading("SENSAÇÃO"), sel as i32, true);
     let r = pi.r;
@@ -3847,7 +4086,7 @@ fn pop_feels(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         rgb(255, 186, 90, 1.0),
         col(0.75, 0.48, 0.28, 0.45),
         col(0.40, 0.24, 0.20, 0.40),
-        192.0,
+        212.0,
         if sel == 0 { Some(now_h) } else { None },
         if sel == 0 && hora.is_none() { Some(now_h) } else { None },
         hora,
@@ -3881,7 +4120,7 @@ fn pop_hum(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     };
     let body = format!("{} {}", cf!(tr("O ponto de orvalho é de %d° agora."), tf_(dew).round() as i32), s);
     let lines = wrap_lines(tf("pop_body"), &body, pop_body_w());
-    let body_y = 448.0f32 + if pop_azul() { 5.0 } else { 0.0 };
+    let body_y = if pop_azul() { 474.0f32 } else { 462.0f32 }; // titulo do resumo 444/434, como vento
     let ph = body_y + lines.len() as f32 * 16.4 + 14.0;
     let pi = pop_begin(sz, wy, ph, "hum", &heading("UMIDADE"), sel as i32, true);
     let r = pi.r;
@@ -3907,7 +4146,7 @@ fn pop_hum(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         rgb(191, 90, 242, 1.0), // v30 humidity gradient end #BF5AF2
         col(0.35, 0.58, 0.75, 0.49),
         col(0.16, 0.24, 0.42, 0.42),
-        192.0,
+        212.0,
         if sel == 0 { Some(now_h) } else { None },
         if sel == 0 && hora.is_none() { Some(now_h) } else { None },
         hora,
@@ -4038,27 +4277,35 @@ fn pop_sun(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     } else {
         format!("Longest daylight: {} {}", dur_fmt(melhor_dur), md_str)
     };
-    // layout vertical
-    let panel_t = 152.0f32;
-    let panel_h = 136.0f32;
-    let rows_t = panel_t + panel_h + 34.0;
-    let row_h = 32.0f32;
+    // layout vertical: Ventura fig15 medido (painel y104-340, rotulos x y328.6,
+    // linhas y362.0 passo 44.5, medias mensais mesmo passo fig15b);
+    // Tahoe: passo de tabela 37.3 como a lua
+    let (panel_t, panel_h) = if is_leopard() { (104.0f32, 236.0f32) } else { (152.0f32, 136.0f32) };
+    let rows_t = panel_t + panel_h + if is_leopard() { 22.0 } else { 34.0 };
+    let row_h = if is_leopard() { 44.5f32 } else { 37.3f32 };
     let n_rows = 5usize;
     let div_y = rows_t + n_rows as f32 * row_h + 10.0;
     let avg_t = div_y + 12.0;
     let avg_b = avg_t + 28.0;
     let mon_rows_t = avg_b + 26.0;
-    let ph = mon_rows_t + monthly.len() as f32 * 28.0 + 18.0;
+    let mon_h = if is_leopard() { 44.5f32 } else { 28.0f32 };
+    let ph = mon_rows_t + monthly.len() as f32 * mon_h + 18.0;
     let pi = pop_begin(sz, wy, ph, "sunset", &heading("NASCER E PÔR DO SOL"), sel as i32, false);
     let r = pi.r;
-    text(&hm_of(big_t, wy.off), tf("pop_bigleft"), rf(r.left + pop_in(), r.top + 44.0, r.right - pop_in(), r.top + 82.0), white);
-    text(&cap, tf("pop_caption"), rf(r.left + pop_in(), r.top + 80.0, r.right - pop_in(), r.top + 96.0), pop_ink(0.72));
+    if is_leopard() {
+        // Ventura fig15: hora grande e legenda alinhadas a direita (x189-250.8 / 154.4-281.7)
+        text(&hm_of(big_t, wy.off), tf("pop_bigr"), rf(r.left + pop_in(), r.top + 48.0, r.right - 28.0, r.top + 82.0), white);
+        text(&cap, tf("pop_captionr"), rf(r.left + pop_in(), r.top + 80.0, r.right - 28.0, r.top + 96.0), pop_ink(0.72));
+    } else {
+        text(&hm_of(big_t, wy.off), tf("pop_bigleft"), rf(r.left + pop_in(), r.top + 44.0, r.right - pop_in(), r.top + 82.0), white);
+        text(&cap, tf("pop_caption"), rf(r.left + pop_in(), r.top + 80.0, r.right - pop_in(), r.top + 96.0), pop_ink(0.72));
+    }
     // painel do arco solar
     let px0 = r.left + 10.0;
     let px1 = r.right - 10.0;
     let ptop = r.top + panel_t;
     let pbot = ptop + panel_h;
-    fill(rf(px0, ptop, px1, pbot), rgb(255, 255, 255, 0.07), 8.0);
+    fill(rf(px0, ptop, px1, pbot), pop_ink(0.07), 8.0);
     let bx0 = px0 + 14.0;
     let bx1 = px1 - 14.0;
     let base = pbot - 24.0;
@@ -4066,7 +4313,7 @@ fn pop_sun(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let xl = hour_axis_labels();
     for (i, lab) in xl.iter().enumerate() {
         let x = bx0 + (bx1 - bx0) * (i as f32 * 6.0 / 24.0);
-        line(pt(x, ptop + 6.0), pt(x, pbot - 20.0), rgb(255, 255, 255, 0.06), 0.6);
+        line(pt(x, ptop + 6.0), pt(x, pbot - 20.0), pop_ink(0.06), 0.6);
         text(lab, tf("pop_axisc"), rf(x - 24.0, pbot - 18.0, x + 24.0, pbot - 4.0), pop_ink(0.66));
     }
     let arc_pts = |u0: f32, u1: f32| -> Vec<Ponto> {
@@ -4111,18 +4358,18 @@ fn pop_sun(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     for (i, (lab, val)) in rows.iter().enumerate() {
         let y = r.top + rows_t + i as f32 * row_h;
         if i > 0 {
-            line(pt(r.left + 16.0, y), pt(r.right - 16.0, y), rgb(255, 255, 255, 0.10), 0.6);
+            line(pt(r.left + 16.0, y), pt(r.right - 16.0, y), pop_ink(0.10), 0.6);
         }
         text(lab, tf("pop_body"), rf(r.left + pop_in(), y + 5.0, r.right - 110.0, y + 27.0), pop_ink(0.92));
         text(val, tf("pop_br"), rf(r.right - 110.0, y + 5.0, r.right - 18.0, y + 27.0), white);
     }
-    line(pt(r.left + 16.0, r.top + div_y), pt(r.right - 16.0, r.top + div_y), rgb(255, 255, 255, 0.14), 0.7);
+    line(pt(r.left + 16.0, r.top + div_y), pt(r.right - 16.0, r.top + div_y), pop_ink(0.14), 0.7);
     text(&tr("Média de nascer e pôr do sol"), tf("pop_sect"), rf(r.left + pop_in(), r.top + avg_t, r.right - pop_in(), r.top + avg_t + 22.0), white);
     text(&long_txt, tf("pop_caption"), rf(r.left + pop_in(), r.top + avg_b, r.right - pop_in(), r.top + avg_b + 18.0), pop_ink(0.70));
     for (i, (lab, val)) in monthly.iter().enumerate() {
-        let y = r.top + mon_rows_t + i as f32 * 28.0;
+        let y = r.top + mon_rows_t + i as f32 * mon_h;
         if i > 0 {
-            line(pt(r.left + 16.0, y - 4.0), pt(r.right - 16.0, y - 4.0), rgb(255, 255, 255, 0.10), 0.6);
+            line(pt(r.left + 16.0, y - 4.0), pt(r.right - 16.0, y - 4.0), pop_ink(0.10), 0.6);
         }
         text(lab, tf("pop_body"), rf(r.left + pop_in(), y, r.right - 140.0, y + 20.0), pop_ink(0.92));
         text(val, tf("pop_br"), rf(r.right - 140.0, y, r.right - pop_in(), y + 20.0), white);
@@ -4137,7 +4384,7 @@ fn pop_moon(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     if !pop_azul() {
         // Ventura nao tem detalhe da lua; mantem a forma simples com faixa de dias
         let p = p_day;
-        let illum = (1.0 - (std::f32::consts::TAU * p).cos()) / 2.0;
+        let illum = moon_illum(day.t + 43200.0);
         let dias = (((0.5 - p).rem_euclid(1.0)) * 29.530588853).round() as i32;
         let frase = if dias <= 0 { tr("A lua está cheia hoje.") } else { cf!(tr("Próxima lua cheia em %d dias."), dias) };
         let body = format!("{} {}", cf!(tr("Iluminada: %d%%"), (illum * 100.0).round() as i32), frase);
@@ -4162,7 +4409,7 @@ fn pop_moon(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     let ja = is_ja_ui();
     let sel_t = now + a().pop_moon_off_h as f64 * 3600.0;
     let p = moon_phase(sel_t);
-    let illum = (1.0 - (std::f32::consts::TAU * p).cos()) / 2.0;
+    let illum = moon_illum(sel_t);
     let (yy, mm, dd, wd) = local_ymd(sel_t, wy.off);
     // calendario: mes selecionado + pop_moon_cal (botoes de mes)
     let cal_total = yy * 12 + (mm - 1) + a().pop_moon_cal;
@@ -4250,20 +4497,14 @@ fn pop_moon(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         text(&lab, tf("pop_captionc"), rf(x - 33.0, scr_y + 10.0, x + 33.0, scr_y + 24.0), pop_ink(if i == 0 { 0.96 } else { 0.62 }));
     }
     // tabela: rotulo x15.5, valor direita 300.9, passo 37.3 (medido)
-    let syn = 29.530588853f64;
-    let next_full = sel_t + ((0.5 - p as f64).rem_euclid(1.0)) * syn * 86400.0;
-    let next_new = sel_t + ((1.0 - p as f64).rem_euclid(1.0)) * syn * 86400.0;
+    let next_full = moon_next_elong(sel_t, 180.0);
+    let next_new = moon_next_elong(sel_t, 0.0);
     let fmt_date = |t: f64| -> String {
         let (_, m2, d2, _) = local_ymd(t, wy.off);
         if ja { format!("{}月{}日", m2, d2) } else { format!("{} {}", idioma::month_name(m2, true), d2) }
     };
-    // distancia (termos principais de Meeus), separador de milhar
-    let dist_km = {
-        let t_c = (sel_t / 86400.0 + 2440587.5 - 2451545.0) / 36525.0;
-        let d_ang = (297.8501921 + 445267.1114034 * t_c).to_radians();
-        let m_ang = (134.9633964 + 477198.8675055 * t_c).to_radians();
-        385000.56 - 20905.36 * m_ang.cos() - 3699.11 * (2.0 * d_ang - m_ang).cos() - 2955.97 * (2.0 * d_ang).cos() - 569.93 * (2.0 * m_ang).cos()
-    };
+    // distancia: Meeus 47.A completo (60 termos), separador de milhar
+    let dist_km = moon_distance_km(sel_t);
     let milhar = |v: i64| -> String {
         let s = v.abs().to_string();
         let mut out = String::new();
@@ -4335,7 +4576,7 @@ fn pop_moon(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     for (i, (lab, val)) in rows.iter().enumerate() {
         let y = r.top + rows_t + i as f32 * 37.3;
         if i > 0 {
-            line(pt(r.left + 16.0, y - 6.0), pt(r.right - 16.0, y - 6.0), rgb(255, 255, 255, 0.10), 0.6);
+            line(pt(r.left + 16.0, y - 6.0), pt(r.right - 16.0, y - 6.0), pop_ink(0.10), 0.6);
         }
         text(lab, tf("pop_body"), rf(r.left + 15.5, y, r.left + 170.0, y + 20.0), pop_ink(0.92));
         text(val, tf("pop_br"), rf(r.right - 150.0, y, r.right - 19.1, y + 20.0), white);
@@ -4347,7 +4588,7 @@ fn pop_moon(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     for lado in 0..2 {
         let bx = if lado == 0 { r.left + 31.0 } else { r.right - 31.0 };
         let br = rf(bx - 15.45, btn_y - 9.55, bx + 15.45, btn_y + 9.55);
-        fill(br, rgb(255, 255, 255, 0.10), 6.0);
+        fill(br, pop_ink(0.10), 6.0);
         let segs = if lado == 0 {
             vec![(pt(bx + 2.0, btn_y - 5.0), pt(bx - 2.5, btn_y)), (pt(bx - 2.5, btn_y), pt(bx + 2.0, btn_y + 5.0))]
         } else {
@@ -4358,7 +4599,7 @@ fn pop_moon(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     }
     let mon_lab = if ja { format!("{}年{}月", cy, cm) } else { format!("{} {}", idioma::month_name(cm, false), cy) };
     text(&mon_lab, tf("pop_date"), rf(r.left + 80.0, btn_y - 11.0, r.right - 80.0, btn_y + 11.0), white);
-    line(pt(r.left + 16.0, r.top + cal_t + 62.0), pt(r.right - 16.0, r.top + cal_t + 62.0), rgb(255, 255, 255, 0.14), 0.7);
+    line(pt(r.left + 16.0, r.top + cal_t + 62.0), pt(r.right - 16.0, r.top + cal_t + 62.0), pop_ink(0.14), 0.7);
     for i in 0..7 {
         let x = r.left + 30.0 + i as f32 * 42.7;
         let letter: String = idioma::day_name(i, 1).chars().next().map(|c| c.to_string()).unwrap_or_default();
@@ -4371,7 +4612,7 @@ fn pop_moon(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         let x = r.left + 30.0 + col as f32 * 42.7;
         let y = r.top + grid_t + row as f32 * 39.1;
         if cy == yy && cm == mm && dnum == dd {
-            fill(rf(x - 16.8, y - 4.0, x + 16.8, y + 36.0), rgb(255, 255, 255, 0.16), 8.0);
+            fill(rf(x - 16.8, y - 4.0, x + 16.8, y + 36.0), pop_ink(0.16), 8.0);
         }
         text(&format!("{dnum}"), tf("pop_captionc"), rf(x - 21.0, y, x + 21.0, y + 16.0), pop_ink(0.94));
         let t_day = (cal_first_days + dnum as i64 - 1) as f64 * 86400.0 + 43200.0 - wy.off as f64;
@@ -4389,7 +4630,7 @@ fn pop_moon(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     };
     for (i, (lab, val)) in nf_rows.iter().enumerate() {
         let y = r.top + nf_t + i as f32 * 37.3;
-        line(pt(r.left + 16.0, y - 6.0), pt(r.right - 16.0, y - 6.0), rgb(255, 255, 255, 0.10), 0.6);
+        line(pt(r.left + 16.0, y - 6.0), pt(r.right - 16.0, y - 6.0), pop_ink(0.10), 0.6);
         text(lab, tf("pop_body"), rf(r.left + pop_in(), y, r.left + 170.0, y + 20.0), pop_ink(0.92));
         text(val, tf("pop_br"), rf(r.right - 150.0, y, r.right - pop_in(), y + 20.0), white);
     }
@@ -4430,7 +4671,7 @@ fn pop_press(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
     };
     let body = format!("{} {}", cf!(tr("A pressão atmosférica está em %d hPa."), p.round() as i32), tr(tend));
     let lines = wrap_lines(tf("pop_body"), &body, pop_body_w());
-    let body_y = 448.0f32 + if pop_azul() { 5.0 } else { 0.0 };
+    let body_y = if pop_azul() { 474.0f32 } else { 462.0f32 }; // titulo do resumo 444/434, como vento
     let ph = body_y + lines.len() as f32 * 16.4 + 14.0;
     let pi = pop_begin(sz, wy, ph, "gauge", &heading("PRESSÃO"), sel as i32, true);
     let r = pi.r;
@@ -4456,7 +4697,7 @@ fn pop_press(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         rgb(191, 90, 242, 1.0), // v30 pressure purple
         col(0.749, 0.353, 0.949, 0.07),
         col(0.15, 0.22, 0.38, 0.42),
-        192.0,
+        212.0,
         if sel == 0 { Some(now_h) } else { None },
         if sel == 0 && hora.is_none() { Some(now_h) } else { None },
         hora,
@@ -4489,7 +4730,7 @@ fn pop_vis(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         tr("Sem dados de visibilidade agora.")
     };
     let lines = wrap_lines(tf("pop_body"), &desc, pop_body_w());
-    let body_y = 448.0f32 + if pop_azul() { 5.0 } else { 0.0 };
+    let body_y = if pop_azul() { 474.0f32 } else { 462.0f32 }; // titulo do resumo 444/434, como vento
     let ph = body_y + lines.len() as f32 * 16.4 + 14.0;
     let pi = pop_begin(sz, wy, ph, "eye", &heading("VISIBILIDADE"), sel as i32, true);
     let r = pi.r;
@@ -4513,10 +4754,10 @@ fn pop_vis(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         vmin,
         vmax,
         tick,
-        rgb(255, 255, 255, 1.0), // v30 visibility white
+        pop_ink(1.0), // v30 visibility white
         col(1.0, 1.0, 1.0, 0.525),
         col(0.15, 0.24, 0.38, 0.42),
-        192.0,
+        212.0,
         if sel == 0 { Some(now_h) } else { None },
         if sel == 0 && hora.is_none() { Some(now_h) } else { None },
         hora,
@@ -4524,7 +4765,7 @@ fn pop_vis(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
         &|v| format!("{:.0}", v),
         true,
         None,
-        rgb(255, 255, 255, 1.0),
+        pop_ink(1.0),
         true,
     );
     pop_heading(r, body_y, &tr("Previsão"));
@@ -4636,14 +4877,14 @@ Media Max: {}", tf_(hoje).round() as i32, tf_(media).round() as i32)
     let (dyv, scv) = (a().pop_dy, a().pop_scroll);
     // seletor Temperature / Precipitation (clicavel kind 25/26)
     let track = rf(r.left + 15.5, r.top + 61.6, r.right - 15.5, r.top + 92.5);
-    fill(track, rgb(255, 255, 255, 0.10), 9.0);
+    fill(track, pop_ink(0.10), 9.0);
     let half = (track.right - track.left) * 0.5;
     let sel_rect = if kind == 0 {
         rf(track.left, track.top, track.left + half, track.bottom)
     } else {
         rf(track.left + half, track.top, track.right, track.bottom)
     };
-    fill(inflate(sel_rect, -2.0), rgb(255, 255, 255, 0.34), 7.0);
+    fill(inflate(sel_rect, -2.0), pop_ink(0.34), 7.0);
     let (seg0, seg1) = if ja { ("気温", "降水") } else if comum::idioma::en() { ("Temperature", "Precipitation") } else { ("Temperatura", "Precipitação") };
     text(seg0, tf("pop_captionc"), rf(track.left, track.top + 8.0, track.left + half, track.bottom - 4.0), pop_ink(if kind == 0 { 0.96 } else { 0.55 }));
     text(seg1, tf("pop_captionc"), rf(track.left + half, track.top + 8.0, track.right, track.bottom - 4.0), pop_ink(if kind == 1 { 0.96 } else { 0.55 }));
@@ -4687,7 +4928,7 @@ Media Max: {}", tf_(hoje).round() as i32, tf_(media).round() as i32)
     text(&sub_s, tf("pop_caption"), rf(r.left + pop_in(), r.top + 138.0, r.right - pop_in(), r.top + 154.0), pop_ink(0.72));
     // quadro do grafico 240, placa raio 8 margem 10 (medido abs y170-410)
     let fr = rf(r.left + 10.0, r.top + frame_t, r.right - 10.0, r.top + frame_t + POP_CHART_H);
-    fill(fr, rgb(255, 255, 255, 0.07), 8.0);
+    fill(fr, pop_ink(0.07), 8.0);
     let x0 = r.left + 24.0;
     let x1 = r.left + 272.7;
     let ptop = fr.top + 72.0;
@@ -4705,7 +4946,7 @@ Media Max: {}", tf_(hoje).round() as i32, tf_(media).round() as i32)
         let mut v = amin;
         while v <= amax + atick * 0.01 {
             let y = yv(v);
-            line(pt(x0, y), pt(x1, y), rgb(255, 255, 255, 0.10), 1.0);
+            line(pt(x0, y), pt(x1, y), pop_ink(0.10), 1.0);
             text(&format!("{}°", tf_(v).round() as i32), tf("pop_axisr"), rf(x1 + 6.0, y - 7.0, r.right - 2.0, y + 7.0), pop_ink(0.70));
             v += atick;
         }
@@ -4754,7 +4995,7 @@ Media Max: {}", tf_(hoje).round() as i32, tf_(media).round() as i32)
         let mut v = amin;
         while v <= amax + atick * 0.01 {
             let y = yv(v);
-            line(pt(x0, y), pt(x1, y), rgb(255, 255, 255, 0.10), 1.0);
+            line(pt(x0, y), pt(x1, y), pop_ink(0.10), 1.0);
             text(&fmt_mm(v), tf("pop_axisr"), rf(x1 + 6.0, y - 7.0, r.right - 2.0, y + 7.0), pop_ink(0.70));
             v += atick;
         }
@@ -4765,7 +5006,7 @@ Media Max: {}", tf_(hoje).round() as i32, tf_(media).round() as i32)
             if val > 0.005 {
                 grad_fill(rf(x, yv(val).max(ptop), x + bw, pbot), rgb(120, 205, 255, 0.55), rgb(130, 220, 255, 0.95), pt(x, yv(val)), pt(x, pbot), (bw * 0.5).min(3.0));
             } else {
-                fill(rf(x, pbot - 1.5, x + bw, pbot), rgb(255, 255, 255, 0.16), 1.0);
+                fill(rf(x, pbot - 1.5, x + bw, pbot), pop_ink(0.16), 1.0);
             }
         }
         if avg_day > 0.0 {
@@ -4811,7 +5052,7 @@ Media Max: {}", tf_(hoje).round() as i32, tf_(media).round() as i32)
     let sum_lab = if ja { "概要" } else if comum::idioma::en() { "Summary" } else { "Resumo" };
     text(sum_lab, tf("pop_sect"), rf(r.left + pop_in(), r.top + sum_t, r.right - pop_in(), r.top + sum_t + 22.0), white);
     pop_body_lines(r, sum_b, &sum_lines, 0.92);
-    line(pt(r.left + 16.0, r.top + div_y), pt(r.right - 16.0, r.top + div_y), rgb(255, 255, 255, 0.14), 0.7);
+    line(pt(r.left + 16.0, r.top + div_y), pt(r.right - 16.0, r.top + div_y), pop_ink(0.14), 0.7);
     let mon_lab = if ja { "月間平均" } else if comum::idioma::en() { "Monthly Averages" } else { "Medias mensais" };
     text(mon_lab, tf("pop_sect"), rf(r.left + pop_in(), r.top + mon_t, r.right - pop_in(), r.top + mon_t + 22.0), white);
     pop_body_lines(r, mon_b, &mon_lines, 0.92);
@@ -4819,6 +5060,7 @@ Media Max: {}", tf_(hoje).round() as i32, tf_(media).round() as i32)
 
 
 fn pop_finish() {
+    a().pop_drawing = false;
     if a().pop_clip {
         a().pop_clip = false;
         unsafe {
@@ -4845,7 +5087,7 @@ fn pop_finish() {
                 let thumb_h = (track_h * vis_c / full_c).clamp(24.0, track_h);
                 let maxs = (full - vis).max(0.001);
                 let ty = track_top + (track_h - thumb_h) * (a().pop_scroll / maxs).clamp(0.0, 1.0);
-                fill(rf(r.right - 8.0, ty, r.right - 4.0, ty + thumb_h), rgb(255, 255, 255, 0.34), 2.0);
+                fill(rf(r.right - 8.0, ty, r.right - 4.0, ty + thumb_h), pop_ink(0.34), 2.0);
             }
         }
     }
@@ -4994,15 +5236,20 @@ pub(super) fn paint_golden() {
                 }
             } else {
                 pr = side_backdrop(sb, sz.height, escuro);
+                if is_seq() && escuro {
+                    // Sequoia sidebar ground measured (umimi cloudy day): slate (77,90,99)
+                    fill(rf(0.0, 0.0, sb, sz.height), rgb(77, 90, 99, 1.0), 0.0);
+                }
             }
             let sy = if th { 8.0 } else { 0.0 };
             let sx0 = if th { pr.left + 8.0 } else { 9.0 };
             let sx1 = if th { pr.right - 12.0 } else { (sb - 8.0).max(sx0 + 60.0) }; // Tahoe: 252 de largura
-            let clip_p = if th { rf(pr.left + 2.0, 0.0, pr.right - 2.0, sz.height) } else { rf(0.0, 0.0, sb, sz.height) };
+            let clip_p = if th { rf(pr.left + 2.0, 0.0, pr.right - 2.0, sz.height) } else if is_seq() { rf(0.0, 0.0, sz.width, sz.height) } else { rf(0.0, 0.0, sb, sz.height) };
             push_clip(clip_p);
             // busca (texto desenhado pelo app, sem o EDIT nativo); o botão + fica FORA do painel, ao lado do
             // botão da barra lateral, e só aparece quando um resultado da busca está em prévia
-            let sr = if th { rf(sx0, 53.0, sx1, 90.0) } else { rf(sx0, 63.0 + sy, sx1, 97.0 + sy) }; // Tahoe: altura 37
+            // Sequoia measured: search is a toolbar field at content top-right, not in sidebar
+            let sr = if th { rf(sx0, 53.0, sx1, 90.0) } else if is_seq() { rf(sz.width - 196.0, 10.0, sz.width - 12.0, 36.0) } else { rf(sx0, 63.0 + sy, sx1, 97.0 + sy) };
             if a().side {
                 a().g_search = Some(sr);
             }
@@ -5225,18 +5472,18 @@ pub(super) fn paint_golden() {
                 // Golden Gate em 2 colunas: pilha de 2x1 / 1x1, diario e mapa em 2xN
                 card_condicoes(slot(0, 0, 2, 1), wy, now);
                 card_ar(slot(0, 1, 2, 1), wy);
-                card_diario(slot(0, 2, 2, 2), wy, now);
-                card_vento(slot(0, 4, 1, 1), wy);
-                card_lua_gg(slot(1, 4, 1, 1), now);
-                card_sol(slot(0, 5, 1, 1), wy, now);
-                card_uv(slot(1, 5, 1, 1), wy, now);
-                card_sensacao(slot(0, 6, 1, 1), wy);
-                card_umidade(slot(1, 6, 1, 1), wy, now);
-                card_visibilidade(slot(0, 7, 1, 1), wy, now);
-                card_pressao(slot(1, 7, 1, 1), wy, now);
-                card_precip(slot(0, 8, 2, 1), wy, now);
+                card_diario(slot(0, 2, 2, 3), wy, now); // 464h: row pitch 42.8 (GG rowHeight 50 regular)
+                card_vento(slot(0, 5, 1, 1), wy);
+                card_lua_gg(slot(1, 5, 1, 1), now);
+                card_sol(slot(0, 6, 1, 1), wy, now);
+                card_uv(slot(1, 6, 1, 1), wy, now);
+                card_sensacao(slot(0, 7, 1, 1), wy);
+                card_umidade(slot(1, 7, 1, 1), wy, now);
+                card_visibilidade(slot(0, 8, 1, 1), wy, now);
+                card_pressao(slot(1, 8, 1, 1), wy, now);
+                card_precip(slot(0, 9, 2, 1), wy, now);
                 iniciar_mapa(&pl);
-                card_mapa(slot(0, 9, 2, 2), &pl);
+                card_mapa(slot(0, 10, 2, 2), &pl);
             } else {
                 // 2 colunas: horario 2x1; 10 dias 2x3 (=304x464); mapa 2x2; ar 2x1; 8 cartoes 1x1
                 hourly_card(slot(0, 0, 2, 1), wy, now);
@@ -5260,14 +5507,14 @@ pub(super) fn paint_golden() {
             card_condicoes(slot(2, 0, 2, 1), wy, now);
             card_vento(slot(0, 1, 1, 1), wy);
             card_lua_gg(slot(1, 1, 1, 1), now);
-            card_diario(slot(2, 1, 2, 2), wy, now);
+            card_diario(slot(2, 1, 2, 3), wy, now); // 464h: row pitch 42.8
             card_sol(slot(0, 2, 1, 1), wy, now);
             card_uv(slot(1, 2, 1, 1), wy, now);
             card_sensacao(slot(0, 3, 1, 1), wy);
             card_umidade(slot(1, 3, 1, 1), wy, now);
-            card_visibilidade(slot(2, 3, 1, 1), wy, now);
-            card_pressao(slot(3, 3, 1, 1), wy, now);
-            card_precip(slot(0, 4, 2, 1), wy, now);
+            card_visibilidade(slot(0, 4, 1, 1), wy, now);
+            card_pressao(slot(1, 4, 1, 1), wy, now);
+            card_precip(slot(0, 5, 2, 1), wy, now);
             iniciar_mapa(&pl);
             card_mapa(slot(2, 4, 2, 2), &pl);
         } else if ncols == 4 {
@@ -5302,7 +5549,7 @@ pub(super) fn paint_golden() {
             card_pressao(slot(5, 3, 1, 1), wy, now);
         }
         let alerta_row = match ncols {
-            2 => if gg { 11 } else { 11 },
+            2 => if gg { 12 } else { 11 },
             4 => 6,
             _ => 4,
         };
@@ -5323,7 +5570,7 @@ pub(super) fn paint_golden() {
         }
         pop_clip();
         let nrows = (if wy.alerta.is_empty() { 1.0 } else { 2.0 }) + match ncols {
-            2 => if gg { 11.0 } else { 12.0 },
+            2 => if gg { 12.0 } else { 12.0 },
             4 => 6.0,
             _ => 4.0,
         };
