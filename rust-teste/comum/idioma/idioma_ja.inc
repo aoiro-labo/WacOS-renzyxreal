@@ -1430,6 +1430,7 @@
 { L"Quarto minguante", L"下弦" },
 { L"Lua minguante", L"有明月" },
 { L"Vento", L"風" },
+{ L"Unidade do vento", L"風速の単位" },
 { L"Rajadas", L"瞬間風速" },
 { L"Direção", L"風向" },
 { L"Pressão alta", L"高気圧" },
