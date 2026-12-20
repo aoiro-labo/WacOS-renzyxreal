@@ -1231,9 +1231,17 @@ fn heading(key: &str) -> String {
             "PRESSÃO" => "Pressure",
             "VISIBILIDADE" => "Visibility",
             "MAPA" => "Map",
+            "ALERTA" => "Severe Weather",
+            "MEDIAS" => "Averages",
             _ => return tr(key),
         }
         .to_string();
+    }
+    if key == "MEDIAS" {
+        return if is_ja_ui() { "平均".to_string() } else { tr(key) };
+    }
+    if key == "ALERTA" {
+        return if is_ja_ui() { "警戒レベルの気象".to_string() } else { tr(key) };
     }
     if key == "PREVISÃO PARA 10 DIAS" && tema_atual() == comum::tema::Tema::GoldenGate && is_ja_ui() {
         return "1日ごとの天気予報".to_string();
@@ -1536,10 +1544,15 @@ fn card_ar(r: RectF, wy: &Wx) {
 }
 
 fn vel_parts(kmh: f32) -> (String, String) {
-    if is_ja_ui() {
-        (format!("{}", (kmh / 3.6).round() as i32), "m/s".to_string())
-    } else {
-        (format!("{}", kmh.round() as i32), "km/h".to_string())
+    // unidade do vento nos Ajustes (ventoUnidade: ms|kmh|mph); sem ajuste, ja=m/s e resto=km/h
+    static U: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let u = U.get_or_init(|| ajustes::ler_padrao().get("ventoUnidade").cloned().unwrap_or_default());
+    match u.as_str() {
+        "ms" => (format!("{}", (kmh / 3.6).round() as i32), "m/s".to_string()),
+        "mph" => (format!("{}", (kmh * 0.621371).round() as i32), "mph".to_string()),
+        "kmh" => (format!("{}", kmh.round() as i32), "km/h".to_string()),
+        _ if is_ja_ui() => (format!("{}", (kmh / 3.6).round() as i32), "m/s".to_string()),
+        _ => (format!("{}", kmh.round() as i32), "km/h".to_string()),
     }
 }
 
@@ -1985,7 +1998,48 @@ fn iniciar_mapa(pl: &Place) {
                 }
             }
         }
-        let m = Mapa { key, cx, cy, fx: xf as f32, fy: yf as f32, tiles, radar, loading: false };
+        // grade 5x3 para camadas de temperatura/vento/ar (Open-Meteo, varios lugares numa chamada)
+        let mut grid: Vec<GridPt> = Vec::new();
+        {
+            let mut lats = Vec::new();
+            let mut lons = Vec::new();
+            let mut offs = Vec::new();
+            for dy in [-0.45f64, 0.0, 0.45] {
+                for dx in [-0.7f64, -0.35, 0.0, 0.35, 0.7] {
+                    lats.push(format!("{:.3}", la + dy));
+                    lons.push(format!("{:.3}", lo + dx));
+                    offs.push((dx as f32, dy as f32));
+                }
+            }
+            let gp = format!("/v1/forecast?latitude={}&longitude={}&hourly=temperature_2m,wind_speed_10m&forecast_days=2&timezone=auto", lats.join(","), lons.join(","));
+            let mut temps: Vec<Vec<f32>> = Vec::new();
+            let mut winds: Vec<Vec<f32>> = Vec::new();
+            if let Some(b) = rede::get("api.open-meteo.com", &gp, "WacOSWeather/1.0", 1024 * 1024) {
+                let j = String::from_utf8_lossy(&b);
+                for part in j.split("\"hourly\":{").skip(1) {
+                    temps.push(array(part, "temperature_2m").iter().map(|v| *v as f32).collect());
+                    winds.push(array(part, "wind_speed_10m").iter().map(|v| *v as f32).collect());
+                }
+            }
+            let ap = format!("/v1/air-quality?latitude={}&longitude={}&hourly=us_aqi&forecast_days=2&timezone=auto", lats.join(","), lons.join(","));
+            let mut aqis: Vec<Vec<f32>> = Vec::new();
+            if let Some(b) = rede::get("air-quality-api.open-meteo.com", &ap, "WacOSWeather/1.0", 1024 * 1024) {
+                let j = String::from_utf8_lossy(&b);
+                for part in j.split("\"hourly\":{").skip(1) {
+                    aqis.push(array(part, "us_aqi").iter().map(|v| *v as f32).collect());
+                }
+            }
+            for (i, (dx, dy)) in offs.into_iter().enumerate() {
+                grid.push(GridPt {
+                    dx,
+                    dy,
+                    temp: temps.get(i).cloned().unwrap_or_default(),
+                    wind: winds.get(i).cloned().unwrap_or_default(),
+                    aqi: aqis.get(i).cloned().unwrap_or_default(),
+                });
+            }
+        }
+        let m = Mapa { key, grid, cx, cy, fx: xf as f32, fy: yf as f32, tiles, radar, loading: false };
         postar(h, WM_MAPA, 0, m);
     });
 }
@@ -2049,6 +2103,34 @@ unsafe fn mapa_pin(cx: f32, cy: f32, temp: &str, nome: &str, dark_text: bool) {
     fill(rf(pr.left, pr.top + 1.0, pr.right, pr.bottom + 1.0), rgb(0, 0, 0, 0.18), 9.5);
     fill(pr, rgb(250, 250, 252, 0.95), 9.5);
     text(nome, tf("maplbl"), pr, tc);
+}
+
+fn card_alerta(r: RectF, wy: &Wx) {
+    glass_card(r);
+    card_title(r, "eye", &heading("ALERTA"));
+    text(&wy.alerta, tf("desc"), rf(r.left + 10.0, r.top + 34.0, r.right - 10.0, r.bottom - 8.0), w_(0.92));
+}
+
+fn card_medias(r: RectF, wy: &Wx) {
+    glass_card(r);
+    card_title(r, "temp", &heading("MEDIAS"));
+    if wy.days.is_empty() {
+        return;
+    }
+    let n = wy.days.len() as f32;
+    let hi = wy.days.iter().map(|d| d.hi).sum::<f32>() / n;
+    let lo = wy.days.iter().map(|d| d.lo).sum::<f32>() / n;
+    let pr: f32 = wy.days.iter().map(|d| d.precip).sum();
+    let white = rgb(255, 255, 255, 1.0);
+    text(&format!("{} / {}", graus(hi), graus(lo)), tf("bigval"), rf(r.left + 10.0, r.top + 32.0, r.right - 10.0, r.top + 62.0), white);
+    let desc = if is_ja_ui() {
+        format!("{}日間の平均最高・最低気温\n降水量の合計 {:.0} mm", wy.days.len(), pr)
+    } else if comum::idioma::en() {
+        format!("Average high / low over {} days\nTotal precipitation {:.0} mm", wy.days.len(), pr)
+    } else {
+        format!("Media de maxima/minima em {} dias\nPrecipitacao total {:.0} mm", wy.days.len(), pr)
+    };
+    text(&desc, tf("desc"), rf(r.left + 10.0, r.top + 68.0, r.right - 10.0, r.bottom - 8.0), w_(0.9));
 }
 
 fn card_mapa(r: RectF, pl: &Place) {
@@ -2138,6 +2220,68 @@ fn mapa_overlay(sz: D2D_SIZE_F, pl: &Place) {
         circle(bc, 15.0, rgb(250, 250, 252, 0.96), true, 0.0);
         strokes(&[(pt(bc.x - 4.4, bc.y - 4.4), pt(bc.x + 4.4, bc.y + 4.4)), (pt(bc.x - 4.4, bc.y + 4.4), pt(bc.x + 4.4, bc.y - 4.4))], rgb(30, 30, 32, 1.0), 1.8);
         a().g_overlay_close = Some(rf(bc.x - 18.0, bc.y - 18.0, bc.x + 18.0, bc.y + 18.0));
+        // camadas: 0 precipitacao (radar), 1 temperatura, 2 vento, 3 ar; eixo do tempo +0..23 h
+        {
+            let camada = a().mapa_camada;
+            let hora = a().mapa_hora.clamp(0, 23) as usize;
+            if camada > 0 {
+                if let Some(m) = a().mapa.as_ref() {
+                    let scale = (ow / 1280.0).max(oh / 768.0);
+                    let px = (m.fx - (m.cx - 2) as f32) * 256.0;
+                    let py = (m.fy - (m.cy - 1) as f32) * 256.0;
+                    let city_at = pt((r.left + ow / 2.0) + (px - 640.0) * scale, (r.top + oh / 2.0) + (py - 384.0) * scale);
+                    for g in &m.grid {
+                        let v = match camada {
+                            1 => g.temp.get(hora).copied(),
+                            2 => g.wind.get(hora).copied(),
+                            _ => g.aqi.get(hora).copied(),
+                        };
+                        let Some(v) = v.filter(|v| v.is_finite()) else { continue };
+                        let gx = city_at.x + g.dx * 182.0 * scale;
+                        let gy = city_at.y - g.dy * 220.0 * scale;
+                        let cor = match camada {
+                            1 => if v < 0.0 { rgb(70, 120, 230, 0.85) } else if v < 10.0 { rgb(80, 180, 220, 0.85) } else if v < 20.0 { rgb(90, 200, 120, 0.85) } else if v < 28.0 { rgb(245, 190, 70, 0.88) } else { rgb(235, 90, 70, 0.88) },
+                            2 => if v < 10.0 { rgb(120, 200, 160, 0.85) } else if v < 25.0 { rgb(245, 200, 80, 0.88) } else { rgb(235, 110, 70, 0.88) },
+                            _ => if v < 50.0 { rgb(115, 212, 107, 0.88) } else if v < 100.0 { rgb(244, 226, 56, 0.88) } else if v < 150.0 { rgb(217, 96, 41, 0.88) } else { rgb(168, 80, 163, 0.88) },
+                        };
+                        circle(pt(gx, gy), 15.0, cor, true, 0.0);
+                        let lbl = if camada == 1 { graus(v) } else { format!("{}", v.round() as i32) };
+                        text(&lbl, tf("maplbl"), rf(gx - 15.0, gy - 9.0, gx + 15.0, gy + 9.0), rgb(20, 20, 24, 1.0));
+                    }
+                }
+            }
+            let nomes: [&str; 4] = if is_ja_ui() {
+                ["降水", "気温", "風", "大気質"]
+            } else if comum::idioma::en() {
+                ["Precipitation", "Temperature", "Wind", "Air Quality"]
+            } else {
+                ["Precipitação", "Temperatura", "Vento", "Ar"]
+            };
+            let bw = 92.0f32;
+            let bx = r.right - 16.0 - bw * 4.0;
+            for (i, nome) in nomes.iter().enumerate() {
+                let br = rf(bx + i as f32 * bw, r.top + 16.0, bx + (i as f32 + 1.0) * bw - 4.0, r.top + 44.0);
+                fill(br, if camada == i as i32 { rgb(40, 40, 46, 0.92) } else { rgb(250, 250, 252, 0.92) }, 14.0);
+                text(nome, tf("legend"), br, if camada == i as i32 { rgb(255, 255, 255, 1.0) } else { rgb(28, 28, 32, 1.0) });
+                hit(50, i as i32, br);
+            }
+            if camada > 0 {
+                let trr = rf(r.left + 190.0, r.bottom - 44.0, r.right - 190.0, r.bottom - 16.0);
+                fill(trr, rgb(250, 250, 252, 0.94), 14.0);
+                let menos = rf(trr.left + 4.0, trr.top + 2.0, trr.left + 40.0, trr.bottom - 2.0);
+                let mais = rf(trr.right - 40.0, trr.top + 2.0, trr.right - 4.0, trr.bottom - 2.0);
+                text("-", tf("legend"), menos, rgb(28, 28, 32, 1.0));
+                text("+", tf("legend"), mais, rgb(28, 28, 32, 1.0));
+                hit(51, -1, menos);
+                hit(51, 1, mais);
+                let hl = if hora == 0 {
+                    if is_ja_ui() { "現在".to_string() } else { tr("Agora") }
+                } else {
+                    format!("+{}h", hora)
+                };
+                text(&hl, tf("legend"), trr, rgb(28, 28, 32, 1.0));
+            }
+        }
         // legenda
         let lg = rf(r.left + 16.0, r.bottom - 16.0 - 62.0, r.left + 16.0 + 156.0, r.bottom - 16.0);
         fill(rf(lg.left, lg.top + 1.0, lg.right, lg.bottom + 1.5), rgb(0, 0, 0, 0.16), 12.0);
@@ -4367,8 +4511,17 @@ pub(super) fn paint_golden() {
             card_visibilidade(slot(4, 3, 1, 1), wy, now);
             card_pressao(slot(5, 3, 1, 1), wy, now);
         }
+        let alerta_row = match ncols {
+            2 => if gg { 11 } else { 11 },
+            4 => 6,
+            _ => 4,
+        };
+        if !wy.alerta.is_empty() {
+            card_alerta(slot(0, alerta_row, ncols, 1), wy);
+        }
+        card_medias(slot(0, alerta_row + if wy.alerta.is_empty() { 0 } else { 1 }, ncols, 1), wy);
         pop_clip();
-        let nrows = match ncols {
+        let nrows = (if wy.alerta.is_empty() { 1.0 } else { 2.0 }) + match ncols {
             2 => 11.0,
             4 => 6.0,
             _ => 4.0,

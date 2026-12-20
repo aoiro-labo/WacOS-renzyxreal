@@ -98,6 +98,7 @@ struct Wx {
     hours: Vec<HourW>,
     days: Vec<DayW>,
     mins: Vec<MinW>,
+    alerta: String,
 }
 #[derive(Clone, Default)]
 struct MapaTile {
@@ -106,8 +107,17 @@ struct MapaTile {
     png: Vec<u8>,
 }
 #[derive(Clone, Default)]
+struct GridPt {
+    dx: f32,
+    dy: f32,
+    temp: Vec<f32>,
+    wind: Vec<f32>,
+    aqi: Vec<f32>,
+}
+#[derive(Clone, Default)]
 struct Mapa {
     key: String,
+    grid: Vec<GridPt>,
     cx: i32,
     cy: i32,
     fx: f32,
@@ -174,6 +184,8 @@ struct App {
     mapa: Option<Mapa>,
     mapa_bmps: Vec<BmpTile>,
     mapa_aberto: bool,
+    mapa_camada: i32,
+    mapa_hora: i32,
     g_overlay_rect: Option<RectF>,
     g_overlay_close: Option<RectF>,
     reduce_motion: bool,
@@ -344,6 +356,57 @@ fn parse(j: &str) -> Wx {
     w
 }
 
+/// 警報・注意報 (JMA): 日本国内のみ。都道府県は中心座標への最近傍で決め、VPWW53の最新entryの本文を返す
+fn alerta_jma(lat_s: &str, lon_s: &str) -> String {
+    let (Ok(lat), Ok(lon)) = (lat_s.parse::<f64>(), lon_s.parse::<f64>()) else { return String::new() };
+    if !(24.0..=46.0).contains(&lat) || !(122.0..=146.0).contains(&lon) {
+        return String::new();
+    }
+    // (code, lat, lon) 都道府県中心
+    const PREF: [(&str, f64, f64); 47] = [
+        ("010000",43.06,141.35),("020000",40.82,140.74),("030000",39.70,141.15),("040000",38.27,140.87),
+        ("050000",39.72,140.10),("060000",38.24,140.36),("070000",37.75,140.47),("080000",36.34,140.45),
+        ("090000",36.57,139.88),("100000",36.39,139.06),("110000",35.86,139.65),("120000",35.61,140.12),
+        ("130000",35.69,139.69),("140000",35.45,139.64),("150000",37.90,139.02),("160000",36.70,137.21),
+        ("170000",36.59,136.63),("180000",36.07,136.22),("190000",35.66,138.57),("200000",36.65,138.18),
+        ("210000",35.39,136.72),("220000",34.98,138.38),("230000",35.18,136.91),("240000",34.73,136.51),
+        ("250000",35.00,135.87),("260000",35.02,135.76),("270000",34.69,135.50),("280000",34.69,135.18),
+        ("290000",34.69,135.83),("300000",34.23,135.17),("310000",35.50,134.24),("320000",35.47,133.05),
+        ("330000",34.66,133.93),("340000",34.40,132.46),("350000",34.19,131.47),("360000",34.07,134.56),
+        ("370000",34.34,134.04),("380000",33.84,132.77),("390000",33.56,133.53),("400000",33.61,130.42),
+        ("410000",33.25,130.30),("420000",32.74,129.87),("430000",32.79,130.74),("440000",33.24,131.61),
+        ("450000",31.91,131.42),("460100",31.56,130.56),("471000",26.21,127.68),
+    ];
+    let code = PREF.iter().min_by(|a, b| {
+        let d = |p: &(&str, f64, f64)| (lat - p.1).powi(2) + ((lon - p.2) * 0.82).powi(2);
+        d(a).partial_cmp(&d(b)).unwrap_or(std::cmp::Ordering::Equal)
+    }).map(|p| p.0).unwrap_or("");
+    let Some(b) = rede::get("www.data.jma.go.jp", "/developer/xml/feed/extra.xml", "WacOSWeather/1.0", 4 * 1024 * 1024) else { return String::new() };
+    let feed = String::from_utf8_lossy(&b);
+    let needle = format!("VPWW53_{code}.xml");
+    for entry in feed.split("<entry>") {
+        if !entry.contains(&needle) {
+            continue;
+        }
+        // <content>【愛知県気象警報・注意報】本文</content> (CDATAの場合あり)
+        let Some(cs) = entry.find("<content") else { continue };
+        let Some(gt) = entry[cs..].find('>') else { continue };
+        let rest = &entry[cs + gt + 1..];
+        let end = rest.find("</content>").unwrap_or(rest.len());
+        let mut txt = rest[..end].replace("<![CDATA[", "").replace("]]>", "");
+        while let Some(a) = txt.find('<') {
+            let Some(z) = txt[a..].find('>') else { break };
+            txt.replace_range(a..a + z + 1, "");
+        }
+        let txt = txt.trim().to_string();
+        if txt.contains("解除") && txt.chars().count() < 40 {
+            return String::new();
+        }
+        return txt;
+    }
+    String::new()
+}
+
 fn fetch(i: usize) {
     if i >= a().places.len() || a().places[i].loading {
         return;
@@ -364,6 +427,8 @@ fn fetch(i: usize) {
             let ac = section(&j, "current");
             Some((number(&ac, "us_aqi"), number(&ac, "pm2_5")))
         });
+        let (jm_lat, jm_lon) = (lat.clone(), lon.clone());
+        let jm = std::thread::spawn(move || -> String { alerta_jma(&jm_lat, &jm_lon) });
         let path = format!(
             "/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m&hourly=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,cloud_cover,visibility,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,is_day,dew_point_2m,pressure_msl&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant&minutely_15=precipitation,precipitation_probability&past_hours=24&forecast_minutely_15=240&timezone=auto&forecast_days=10&timeformat=unixtime"
         );
@@ -392,6 +457,9 @@ fn fetch(i: usize) {
             }
         };
         if w.ok {
+            if let Ok(al) = jm.join() {
+                w.alerta = al;
+            }
             // conteudo aparece assim que a previsao chega; o AQ completa no segundo envio
             postar_wx(w.clone());
             if let Ok(Some((v, pm))) = aq.join() {
@@ -407,6 +475,7 @@ fn fetch(i: usize) {
                 }
             }
         } else {
+            let _ = jm.join();
             let _ = aq.join();
             postar_wx(w);
         }
@@ -1850,6 +1919,15 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 }
                 if a().mapa_aberto {
                     if m == WM_LBUTTONDOWN {
+                        if let Some(ht) = a().hits.iter().find(|ht| (50..=51).contains(&ht.kind) && in_rect(&ht.r, x, y)).cloned() {
+                            if ht.kind == 50 {
+                                a().mapa_camada = ht.arg;
+                            } else {
+                                a().mapa_hora = (a().mapa_hora + ht.arg).clamp(0, 23);
+                            }
+                            invalidate();
+                            return LRESULT(0);
+                        }
                         let fechar = a().g_overlay_close.as_ref().is_some_and(|r| in_rect(r, x, y));
                         let fora = a().g_overlay_rect.as_ref().is_none_or(|r| !in_rect(r, x, y));
                         if fechar || fora {
