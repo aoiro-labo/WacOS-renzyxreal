@@ -3449,10 +3449,10 @@ fn main() {
         ("condtitle", f(14.0, sb_, L, false, None)),
         ("cardg", f(14.0, sb_, C, false, None)),
         ("labelg", f(11.0, sb_, C, false, None)),
-        ("hdrg", f(10.0, sb_, L, false, None)),
+        ("hdrg", f(10.0, me, L, false, None)),
         ("summary", f(11.0, DWRITE_FONT_WEIGHT_NORMAL, L, false, None)),
         ("hourt", f(11.0, sb_, C, false, None)),
-        ("hourv", f(15.0, sb_, C, false, None)),
+        ("hourv", f(15.0, me, C, false, None)),
         ("hourp", f(11.0, sb_, C, false, None)),
         ("bigval", f(26.0, DWRITE_FONT_WEIGHT_NORMAL, L, false, Some(&disp))),
         ("bigvalr", f(26.0, DWRITE_FONT_WEIGHT_NORMAL, T, false, Some(&disp))),
@@ -3489,8 +3489,8 @@ fn main() {
         ("hilolab", f(11.0, sb_, C, false, None)),
         ("sidehilonum", f(26.0, DWRITE_FONT_WEIGHT_LIGHT, L, false, Some(&disp))),
         ("sidehilolab", f(9.0, sb_, C, false, None)),
-        ("rowlo", f(15.0, DWRITE_FONT_WEIGHT_NORMAL, T, false, None)),
-        ("rowhi", f(15.0, sb_, T, false, None)),
+        ("rowlo", f(15.0, me, T, false, None)),
+        ("rowhi", f(15.0, me, T, false, None)),
         ("promotitle", {
             let d = f(15.0, sb_, L, true, None);
             unsafe { let _ = d.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR); }
@@ -3505,7 +3505,7 @@ fn main() {
             d
         }),
         ("promobtn", f(12.0, sb_, C, false, None)),
-        ("dayname", f(13.0, sb_, L, false, None)),
+        ("dayname", f(13.0, me, L, false, None)),
         ("metric", f(11.5, me, L, false, None)),
         ("metricr", f(11.5, me, T, false, None)),
         ("metric_sb", f(12.5, sb_, L, false, None)),
