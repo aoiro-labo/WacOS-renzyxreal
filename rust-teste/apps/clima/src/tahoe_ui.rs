@@ -2315,6 +2315,44 @@ unsafe fn fill_poly_b(pts: &[Ponto], b: &ID2D1Brush) {
     }
 }
 
+/// contorno unico do balao: retangulo arredondado + bico (protrusao al, base 2*ar) numa so path
+fn pop_contour(r: RectF, rad: f32, side: PopSide, ax: f32, ay: f32, ar: f32, al: f32) -> Vec<Ponto> {
+    let mut pts: Vec<Ponto> = Vec::new();
+    // aresta: (inicio, fim, normal, lado do bico)
+    let edges: [(Ponto, Ponto, (f32, f32), PopSide); 4] = [
+        (pt(r.left + rad, r.top), pt(r.right - rad, r.top), (0.0, -1.0), PopSide::Top),
+        (pt(r.right, r.top + rad), pt(r.right, r.bottom - rad), (1.0, 0.0), PopSide::Right),
+        (pt(r.right - rad, r.bottom), pt(r.left + rad, r.bottom), (0.0, 1.0), PopSide::Bottom),
+        (pt(r.left, r.bottom - rad), pt(r.left, r.top + rad), (-1.0, 0.0), PopSide::Left),
+    ];
+    let corners: [(Ponto, f32); 4] = [
+        (pt(r.right - rad, r.top + rad), -90.0),
+        (pt(r.right - rad, r.bottom - rad), 0.0),
+        (pt(r.left + rad, r.bottom - rad), 90.0),
+        (pt(r.left + rad, r.top + rad), 180.0),
+    ];
+    for (ei, (a, b, (nx, ny), eside)) in edges.iter().enumerate() {
+        pts.push(*a);
+        if *eside == side {
+            let (tx, ty) = (-ny, nx); // tangente no sentido do percurso
+            // centro do bico projetado na aresta
+            let (cx, cy) = if *nx == 0.0 { (ax, a.y) } else { (a.x, ay) };
+            for i in 0..=24 {
+                let u = -1.0 + i as f32 / 12.0;
+                let out = al * (1.0 - u.abs().powf(2.2)).max(0.0).powf(0.55);
+                pts.push(pt(cx + tx * u * ar + *nx * out, cy + ty * u * ar + *ny * out));
+            }
+        }
+        pts.push(*b);
+        let (cc, a0) = corners[ei];
+        for i in 1..=6 {
+            let ang = (a0 + i as f32 * 15.0).to_radians();
+            pts.push(pt(cc.x + rad * ang.cos(), cc.y + rad * ang.sin()));
+        }
+    }
+    pts
+}
+
 /// desenha a moldura do popover (sombra, vidro, bico no meio da aresta, cabecalho, faixa de 7 dias,
 /// navegacao de data e divisor) e devolve o retangulo e o intervalo de dias mostrado
 #[allow(clippy::too_many_arguments)]
@@ -2413,38 +2451,11 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
     if let Some(off) = app2d::offscreen_begin(wpx, hpx, 96.0 * dpi_scale, margin - r.left, margin - r.top) {
         a().pop_off = Some(off);
         a().pop_dst = Some((dst_x, dst_y));
-    }    let white = rgb(255, 255, 255, 1.0);
-    // sombra
-    for i in (1..=8).rev() {
-        let k = i as f32;
-        fill(rf(r.left - k, r.top - k + 1.2, r.right + k, r.bottom + k + 1.2), rgb(0, 0, 0, 0.06), pop_r() + k);
     }
-    // corpo de vidro escuro (a cor base cinza da referencia nao combina com o WacOS; manter a forma)
-    unsafe {
-        // Tahoe/Golden Gate: fundo quase preto #141517 medido (antes azul #113C64);
-        // Sequoia/Ventura (guia): cinza neutro ~#646464
-        let azul = pop_azul();
-        let (g0, g1, g2, gl_a) = if azul {
-            (col(0.078, 0.082, 0.090, 1.0), col(0.078, 0.082, 0.090, 1.0), col(0.078, 0.082, 0.090, 1.0), 0.03)
-        } else {
-            (col(0.415, 0.415, 0.415, 0.965), col(0.392, 0.392, 0.392, 0.972), col(0.365, 0.365, 0.365, 0.976), 0.06)
-        };
-        let lg = linear(rt(), &[(0.0, g0), (0.45, g1), (1.0, g2)], pt(r.left, r.top), pt(r.left, r.bottom));
-        if let Some(lg) = lg {
-            rt().FillRoundedRectangle(&rr(r, pop_r(), pop_r()), &lg);
-        } else {
-            fill(r, g1, pop_r());
-        }
-        if let Some(gl) = linear(rt(), &[(0.0, col(1.0, 1.0, 1.0, gl_a)), (1.0, col(1.0, 1.0, 1.0, 0.0))], pt(r.left, r.top), pt(r.left, r.top + 84.0)) {
-            rt().FillRoundedRectangle(&rr(r, pop_r(), pop_r()), &gl);
-        }
-    }
-    stroke_rect(rf(r.left + 0.3, r.top + 0.3, r.right - 0.3, r.bottom - 0.3), rgb(255, 255, 255, 0.16), pop_r() - 0.3, 0.8);
-    // bico no MEIO da aresta: protrusao 13pt, base 27.5pt, lados curvos
-    // (arcos tangentes CoreUI: ponta r5.46, filete da base r7.8, contato +-12.71)
-    // Tahoe: protrusao 13, base 27.5 (ipsw); Ventura: protrusao 11.5, base 28 com filete
+    let white = rgb(255, 255, 255, 1.0);
+    // bico: Tahoe protrusao 13 base 27.5 (ipsw); Ventura protrusao 11.5 base 28
     let (ar, al) = if pop_azul() { (13.75f32, 13.0f32) } else { (14.0, 11.5) };
-    // o bico aponta para o centro do cartao ancorado (limitado pelos cantos), nao o meio da aresta
+    // o bico aponta para o centro do cartao ancorado (limitado pelos cantos)
     let inset = pop_r() + ar;
     let (ax, ay) = match side {
         PopSide::Left => (r.left, tcy.clamp(r.top + inset, r.bottom - inset)),
@@ -2452,37 +2463,37 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
         PopSide::Top => (tcx.clamp(r.left + inset, r.right - inset), r.top),
         PopSide::Bottom => (tcx.clamp(r.left + inset, r.right - inset), r.bottom),
     };
-    let (nx, ny, tx, ty) = match side {
-        PopSide::Left => (-1.0f32, 0.0f32, 0.0f32, 1.0f32),
-        PopSide::Right => (1.0, 0.0, 0.0, 1.0),
-        PopSide::Top => (0.0, -1.0, 1.0, 0.0),
-        PopSide::Bottom => (0.0, 1.0, 1.0, 0.0),
-    };
-    let tri: Vec<Ponto> = (0..=20)
-        .map(|i| {
-            let u = -1.0 + i as f32 / 10.0;
-            let out = al * (1.0 - u.abs().powf(2.2)).max(0.0).powf(0.55) - 1.0;
-            pt(ax + nx * out + tx * u * ar, ay + ny * out + ty * u * ar)
-        })
-        .collect();
-    // o bico usa exatamente os mesmos pincéis (gradiente base + brilho) do corpo: cor sempre igual
-    unsafe {
-        let ptop = pt(r.left, r.top);
-        let pbot = pt(r.left, r.bottom);
-        let azul = pop_azul();
-        let (g0, g1, g2, gl_a) = if azul {
-            (col(0.078, 0.082, 0.090, 1.0), col(0.078, 0.082, 0.090, 1.0), col(0.078, 0.082, 0.090, 1.0), 0.03)
-        } else {
-            (col(0.415, 0.415, 0.415, 0.965), col(0.392, 0.392, 0.392, 0.972), col(0.365, 0.365, 0.365, 0.976), 0.06)
-        };
-        if let Some(g) = linear(rt(), &[(0.0, g0), (0.45, g1), (1.0, g2)], ptop, pbot) {
-            fill_poly_b(&tri, &g);
-        }
-        if let Some(gl) = linear(rt(), &[(0.0, col(1.0, 1.0, 1.0, gl_a)), (1.0, col(1.0, 1.0, 1.0, 0.0))], ptop, pt(r.left, r.top + 84.0)) {
-            fill_poly_b(&tri, &gl);
+    let contour = pop_contour(r, pop_r(), side, ax, ay, ar, al);
+    // sombra suave dentro da margem transparente de 22 (corpo 320 legivel, margem nao e corpo)
+    for k in [12.0f32, 9.0, 6.0, 3.0] {
+        let sr = inflate(rf(r.left, r.top + 1.5, r.right, r.bottom + 1.5), k);
+        let sc = pop_contour(sr, pop_r() + k, side, ax, ay + 1.5, ar + k * 0.5, al + k);
+        unsafe {
+            br().SetColor(&rgb(0, 0, 0, 0.045));
+            fill_poly_b(&sc, br());
         }
     }
-    strokes(&tri.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>(), rgb(255, 255, 255, 0.16), 0.8);
+    // corpo: Liquid Glass escuro semitransparente (o fundo transparece; nao e preto opaco)
+    unsafe {
+        let azul = pop_azul();
+        let (g0, g1, g2, gl_a) = if azul {
+            (col(0.10, 0.105, 0.115, 0.74), col(0.078, 0.082, 0.090, 0.78), col(0.06, 0.065, 0.075, 0.82), 0.07)
+        } else {
+            (col(0.415, 0.415, 0.415, 0.88), col(0.392, 0.392, 0.392, 0.90), col(0.365, 0.365, 0.365, 0.92), 0.06)
+        };
+        if let Some(lg) = linear(rt(), &[(0.0, g0), (0.45, g1), (1.0, g2)], pt(r.left, r.top), pt(r.left, r.bottom)) {
+            fill_poly_b(&contour, &lg);
+        }
+        if let Some(gl) = linear(rt(), &[(0.0, col(1.0, 1.0, 1.0, gl_a)), (1.0, col(1.0, 1.0, 1.0, 0.0))], pt(r.left, r.top), pt(r.left, r.top + 84.0)) {
+            fill_poly_b(&contour, &gl);
+        }
+    }
+    // contorno unico (corpo + bico) com filete claro
+    let mut segs: Vec<(Ponto, Ponto)> = contour.windows(2).map(|w| (w[0], w[1])).collect();
+    if let (Some(f), Some(l)) = (contour.first(), contour.last()) {
+        segs.push((*l, *f));
+    }
+    strokes(&segs, rgb(255, 255, 255, 0.28), 0.9);
     a().g_pop_rect = Some(r);
 
     // cabecalho: icone + titulo centralizados
@@ -2974,7 +2985,7 @@ fn pop_temp(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
             None => (day.code, true),
         };
         unsafe {
-            weather_glyph(code, dflag, pop_col_x(r, i), r.top + if pop_azul() { 197.0 } else { 195.5 }, 17.5);
+            weather_glyph(code, dflag, pop_col_x(r, i), r.top + if pop_azul() { 197.0 } else { 195.5 }, 11.0);
         }
     }
 
@@ -3323,7 +3334,7 @@ unsafe fn pop_hourly_icons(wy: &Wx, sel: usize, day_code: i32, r: RectF, cy: f32
             Some(idx) => (wy.hours[idx].code, wy.hours[idx].day),
             None => (day_code, true),
         };
-        weather_glyph(code, dflag, pop_col_x(r, i), cy, 17.5);
+        weather_glyph(code, dflag, pop_col_x(r, i), cy, 11.0);
     }
 }
 
@@ -3552,7 +3563,7 @@ fn pop_wind(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
             _ => wy.dir,
         };
         unsafe {
-            wind_arrow_glyph(pop_col_x(r, i), r.top + if pop_azul() { 199.0 } else { 193.0 }, 14.0, d, w_(0.88));
+            wind_arrow_glyph(pop_col_x(r, i), r.top + if pop_azul() { 199.0 } else { 193.0 }, 11.0, d, w_(0.88));
         }
     }
     let now_h = now_hour_local(wy, now);
