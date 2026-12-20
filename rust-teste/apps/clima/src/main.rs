@@ -208,6 +208,8 @@ struct App {
     pop_ty: f32,
     pop_clip: bool,
     pop_layer: bool,
+    pop_dy: f32,
+    pop_temp_feels: bool,
     sky_started: Option<Instant>,
     sky_area: Option<RectF>,
     sky_photos: SkyPhotos,
@@ -2094,6 +2096,12 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
             }
             WM_ACTIVATE => {
                 a().reduce_motion = reduced_motion();
+                if (w_.0 & 0xFFFF) == 0 && a().detalhe.is_some() {
+                    a().detalhe = None;
+                    a().detalhe_hora = None;
+                    a().pop_arrastando = false;
+                    a().pop_scroll = 0.0;
+                }
                 invalidate();
             }
             WM_CTLCOLOREDIT => {
@@ -2406,8 +2414,13 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                     if m == WM_LBUTTONDOWN {
                         let pk = a().detalhe.map(|d| d.0).unwrap_or(0);
                         let n = a().places.get(a().sel.max(0) as usize).map(|p| p.wx.days.len().max(1) as i32).unwrap_or(1);
-                        let pop_hit = a().hits.iter().find(|ht| (20..=22).contains(&ht.kind) && in_rect(&ht.r, x, y)).cloned();
+                        let pop_hit = a().hits.iter().find(|ht| (20..=24).contains(&ht.kind) && in_rect(&ht.r, x, y)).cloned();
                         if let Some(ht) = pop_hit {
+                            if ht.kind >= 23 {
+                                a().pop_temp_feels = ht.kind == 24;
+                                invalidate();
+                                return LRESULT(0);
+                            }
                             let cur = a().detalhe.map(|d| d.1).unwrap_or(0);
                             let novo = match ht.kind {
                                 20 => (cur - 1).max(0),
@@ -2430,6 +2443,10 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                                 invalidate();
                                 return LRESULT(0);
                             }
+                        }
+                        // clique dentro do balao (fora de botoes/grafico) e consumido, nao fecha
+                        if a().g_pop_rect.as_ref().is_some_and(|r| in_rect(r, x, y)) {
+                            return LRESULT(0);
                         }
                         // clicar em outro cartao/linha com o balao aberto troca direto de balao; repetir no mesmo fecha
                         let abrir = a().hits.iter().find(|ht| (ht.kind == 5 || (30..=41).contains(&ht.kind)) && in_rect(&ht.r, x, y)).cloned();
@@ -2717,6 +2734,24 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                 return DefWindowProcW(h, m, w_, l);
             }
             WM_KEYDOWN => {
+                if w_.0 == VK_ESCAPE.0 as usize && a().detalhe.is_some() {
+                    a().detalhe = None;
+                    a().detalhe_hora = None;
+                    a().pop_arrastando = false;
+                    a().pop_scroll = 0.0;
+                    invalidate();
+                    return LRESULT(0);
+                }
+                if a().detalhe.is_some() && (w_.0 == VK_LEFT.0 as usize || w_.0 == VK_RIGHT.0 as usize) {
+                    let (pk, cur) = a().detalhe.unwrap();
+                    let n = a().places.get(a().sel.max(0) as usize).map(|p| p.wx.days.len().max(1) as i32).unwrap_or(1);
+                    let novo = (cur + if w_.0 == VK_RIGHT.0 as usize { 1 } else { -1 }).clamp(0, n - 1);
+                    a().detalhe = Some((pk, novo));
+                    a().detalhe_hora = None;
+                    a().pop_scroll = 0.0;
+                    invalidate();
+                    return LRESULT(0);
+                }
                 if w_.0 == VK_ESCAPE.0 as usize && a().mapa_aberto {
                     a().mapa_aberto = false;
                     invalidate();
@@ -3082,6 +3117,7 @@ fn main() {
         ("pop_h2", f(19.0, sb_, L, false, None)),
         ("pop_body", f(13.0, me, L, true, None)),
         ("pop_b", f(12.5, sb_, L, true, None)),
+        ("pop_br", f(12.5, sb_, T, false, None)),
     ] {
         t.insert(k, v);
     }
