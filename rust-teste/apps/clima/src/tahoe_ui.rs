@@ -1241,7 +1241,7 @@ fn heading(key: &str) -> String {
         return if is_ja_ui() { "平均".to_string() } else { tr(key) };
     }
     if key == "ALERTA" {
-        return if is_ja_ui() { "警戒レベルの気象".to_string() } else { tr(key) };
+        return if is_ja_ui() { "気象警報".to_string() } else { tr(key) };
     }
     if key == "PREVISÃO PARA 10 DIAS" && tema_atual() == comum::tema::Tema::GoldenGate && is_ja_ui() {
         return "1日ごとの天気予報".to_string();
@@ -2115,29 +2115,50 @@ unsafe fn mapa_pin(cx: f32, cy: f32, temp: &str, nome: &str, dark_text: bool) {
 fn card_alerta(r: RectF, wy: &Wx) {
     glass_card(r);
     card_title(r, "eye", &heading("ALERTA"));
-    text(&wy.alerta, tf("desc"), rf(r.left + 10.0, r.top + 34.0, r.right - 10.0, r.bottom - 8.0), w_(0.92));
+    let titulo = if wy.alerta_titulo.is_empty() { wy.alerta.clone() } else { wy.alerta_titulo.clone() };
+    text(&titulo, tf("bigval"), rf(r.left + 10.0, r.top + 30.0, r.right - 10.0, r.top + 60.0), rgb(255, 255, 255, 1.0));
+    let corpo = if is_ja_ui() && !wy.alerta_titulo.is_empty() {
+        format!("警報発令中: {}。", wy.alerta_titulo)
+    } else {
+        wy.alerta.clone()
+    };
+    text(&corpo, tf("desc"), rf(r.left + 10.0, r.top + 62.0, r.right - 10.0, r.bottom - 26.0), w_(0.92));
+    if is_ja_ui() {
+        text("気象庁", tf("desc"), rf(r.left + 10.0, r.bottom - 24.0, r.right - 10.0, r.bottom - 6.0), w_(0.66));
+    }
 }
 
 fn card_medias(r: RectF, wy: &Wx) {
     glass_card(r);
     card_title(r, "temp", &heading("MEDIAS"));
-    if wy.days.is_empty() {
-        return;
-    }
-    let n = wy.days.len() as f32;
-    let hi = wy.days.iter().map(|d| d.hi).sum::<f32>() / n;
-    let lo = wy.days.iter().map(|d| d.lo).sum::<f32>() / n;
-    let pr: f32 = wy.days.iter().map(|d| d.precip).sum();
     let white = rgb(255, 255, 255, 1.0);
-    text(&format!("{} / {}", graus(hi), graus(lo)), tf("bigval"), rf(r.left + 10.0, r.top + 32.0, r.right - 10.0, r.top + 62.0), white);
-    let desc = if is_ja_ui() {
-        format!("{}日間の平均最高・最低気温\n降水量の合計 {:.0} mm", wy.days.len(), pr)
-    } else if comum::idioma::en() {
-        format!("Average high / low over {} days\nTotal precipitation {:.0} mm", wy.days.len(), pr)
-    } else {
-        format!("Media de maxima/minima em {} dias\nPrecipitacao total {:.0} mm", wy.days.len(), pr)
+    let (hoje, media) = match (wy.days.first(), wy.avg_hi) {
+        (Some(d0), m) if m != 0.0 => (d0.hi, m),
+        _ => {
+            text("—", tf("bigval"), rf(r.left + 10.0, r.top + 30.0, r.right - 10.0, r.top + 62.0), white);
+            hit(41, 0, r);
+            return;
+        }
     };
-    text(&desc, tf("desc"), rf(r.left + 10.0, r.top + 68.0, r.right - 10.0, r.bottom - 8.0), w_(0.9));
+    let dif = (tf_(hoje) - tf_(media)).round() as i32;
+    let sinal = if dif > 0 { "+" } else { "" };
+    let uni = if unidade_f() { "°F" } else { "°C" };
+    text(&format!("{sinal}{dif}{uni}"), tf("bigval"), rf(r.left + 10.0, r.top + 30.0, r.right - 10.0, r.top + 62.0), white);
+    let sub = if is_ja_ui() {
+        if dif > 0 { "平均最高気温より高い".to_string() } else { "平均最高気温と比較".to_string() }
+    } else if comum::idioma::en() {
+        "Compared to the average high".to_string()
+    } else {
+        "Comparado a maxima media".to_string()
+    };
+    text(&sub, tf("desc"), rf(r.left + 10.0, r.top + 64.0, r.right - 10.0, r.top + 84.0), w_(0.9));
+    let (l1, l2) = if is_ja_ui() {
+        (format!("今日\t最高: {}", tf_(hoje).round() as i32), format!("平均\t最高: {}", tf_(media).round() as i32))
+    } else {
+        (format!("Hoje\tMax: {}", tf_(hoje).round() as i32), format!("Media\tMax: {}", tf_(media).round() as i32))
+    };
+    text(&l1, tf("desc"), rf(r.left + 10.0, r.bottom - 40.0, r.right - 10.0, r.bottom - 22.0), w_(0.8));
+    text(&l2, tf("desc"), rf(r.left + 10.0, r.bottom - 22.0, r.right - 10.0, r.bottom - 4.0), w_(0.8));
     hit(41, 0, r);
 }
 
@@ -4091,16 +4112,15 @@ fn pop_vis(sz: D2D_SIZE_F, wy: &Wx, now: f64, sel: usize) {
 }
 
 fn pop_averages(sz: D2D_SIZE_F, wy: &Wx, _now: f64, sel: usize) {
-    let n = wy.days.len().max(1) as f32;
-    let hi = wy.days.iter().map(|d| d.hi).sum::<f32>() / n;
-    let lo = wy.days.iter().map(|d| d.lo).sum::<f32>() / n;
-    let pr: f32 = wy.days.iter().map(|d| d.precip).sum();
+    let (hoje, media) = match (wy.days.first(), wy.avg_hi) {
+        (Some(d0), m) if m != 0.0 => (d0.hi, m),
+        _ => (0.0, 0.0),
+    };
+    let dif = (tf_(hoje) - tf_(media)).round() as i32;
     let desc = if is_ja_ui() {
-        format!("{}日間の平均最高・最低気温\n降水量の合計 {:.0} mm", wy.days.len(), pr)
-    } else if comum::idioma::en() {
-        format!("Average high / low over {} days\nTotal precipitation {:.0} mm", wy.days.len(), pr)
+        format!("今日 最高: {}\n平均 最高: {}", tf_(hoje).round() as i32, tf_(media).round() as i32)
     } else {
-        format!("Media de maxima/minima em {} dias\nPrecipitacao total {:.0} mm", wy.days.len(), pr)
+        format!("Hoje Max: {}\nMedia Max: {}", tf_(hoje).round() as i32, tf_(media).round() as i32)
     };
     let lines = wrap_lines(tf("pop_body"), &desc, POP_W - 40.0);
     let body_y = 128.0f32;
@@ -4108,7 +4128,9 @@ fn pop_averages(sz: D2D_SIZE_F, wy: &Wx, _now: f64, sel: usize) {
     let pi = pop_begin(sz, wy, ph, "temp", &heading("MEDIAS"), sel as i32, false);
     let r = pi.r;
     let white = rgb(255, 255, 255, 1.0);
-    text(&format!("{} / {}", graus(hi), graus(lo)), tf("pop_bigleft"), rf(r.left + 20.0, r.top + 56.0, r.right - 16.0, r.top + 94.0), white);
+    let sinal = if dif > 0 { "+" } else { "" };
+    let uni = if unidade_f() { "°F" } else { "°C" };
+    text(&format!("{sinal}{dif}{uni}"), tf("pop_bigleft"), rf(r.left + 20.0, r.top + 56.0, r.right - 16.0, r.top + 94.0), white);
     pop_heading(r, body_y, &tr("Previsão"));
     pop_body_lines(r, body_y, &lines, 0.92);
 }
@@ -4336,6 +4358,28 @@ pub(super) fn paint_golden() {
             let mut y = 108.0 + sy;
             push_clip(rf(pr.left + 4.0, 104.0 + sy, pr.right - 4.0, sz.height));
             if a().achados.is_empty() {
+                // convite da barra de menus (Tahoe medido): so enquanto barra_clima estiver desligado e sem dispensar
+                let promo = ajustes::ler_padrao();
+                if promo.get("barra_clima").map(String::as_str) != Some("1") && promo.get("clima_barra_promo").map(String::as_str) != Some("0") {
+                    let pr2 = rf(sx0, y, sx1, y + 118.0);
+                    fill(pr2, if escuro { w_(0.10) } else { rgb(255, 255, 255, 0.55) }, 14.0);
+                    let (titulo, corpo, botao) = if is_ja_ui() {
+                        ("\"天気\"をメニューバーに追加", "システム設定で今日の天気が常に画面の上部に表示されるようにできます。", "システム設定に移動")
+                    } else if comum::idioma::en() {
+                        ("Add \"Weather\" to the menu bar", "Show today's weather at the top of the screen at all times in Settings.", "Go to Settings")
+                    } else {
+                        ("Adicionar \"Tempo\" a barra de menus", "Mostre o tempo de hoje no topo da tela o tempo todo nos Ajustes.", "Ir para Ajustes")
+                    };
+                    text(titulo, tf("smallc"), rf(pr2.left + 12.0, pr2.top + 8.0, pr2.right - 30.0, pr2.top + 28.0), text_c);
+                    text(corpo, tf("desc"), rf(pr2.left + 12.0, pr2.top + 30.0, pr2.right - 12.0, pr2.top + 72.0), gray);
+                    let br2 = rf(pr2.left + 10.0, pr2.bottom - 38.0, pr2.right - 10.0, pr2.bottom - 10.0);
+                    fill(br2, accent(), 14.0);
+                    text(botao, tf("smallc"), br2, rgb(255, 255, 255, 1.0));
+                    hit(60, 0, br2);
+                    hit(61, 0, rf(pr2.right - 30.0, pr2.top + 4.0, pr2.right - 4.0, pr2.top + 30.0));
+                    text("×", tf("smallc"), rf(pr2.right - 30.0, pr2.top + 4.0, pr2.right - 4.0, pr2.top + 30.0), gray);
+                    y += 126.0;
+                }
                 for i in 0..a().places.len() {
                     let base = rf(sx0, y, sx1, y + 72.0);
                     let aberto = a().swipe_aberto == Some(i as i32);
@@ -4551,7 +4595,7 @@ pub(super) fn paint_golden() {
         if !wy.alerta.is_empty() {
             card_alerta(slot(0, alerta_row, ncols, 1), wy);
         }
-        card_medias(slot(0, alerta_row + if wy.alerta.is_empty() { 0 } else { 1 }, ncols, 1), wy);
+        card_medias(slot(0, alerta_row + if wy.alerta.is_empty() { 0 } else { 1 }, 1, 1), wy);
         pop_clip();
         let nrows = (if wy.alerta.is_empty() { 1.0 } else { 2.0 }) + match ncols {
             2 => 11.0,

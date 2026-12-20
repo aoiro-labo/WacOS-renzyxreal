@@ -99,6 +99,8 @@ struct Wx {
     days: Vec<DayW>,
     mins: Vec<MinW>,
     alerta: String,
+    alerta_titulo: String,
+    avg_hi: f32,
 }
 #[derive(Clone, Default)]
 struct MapaTile {
@@ -357,10 +359,10 @@ fn parse(j: &str) -> Wx {
 }
 
 /// 警報・注意報 (JMA): 日本国内のみ。都道府県は中心座標への最近傍で決め、VPWW53の最新entryの本文を返す
-fn alerta_jma(lat_s: &str, lon_s: &str) -> String {
-    let (Ok(lat), Ok(lon)) = (lat_s.parse::<f64>(), lon_s.parse::<f64>()) else { return String::new() };
+fn alerta_jma(lat_s: &str, lon_s: &str) -> (String, String) {
+    let (Ok(lat), Ok(lon)) = (lat_s.parse::<f64>(), lon_s.parse::<f64>()) else { return (String::new(), String::new()) };
     if !(24.0..=46.0).contains(&lat) || !(122.0..=146.0).contains(&lon) {
-        return String::new();
+        return (String::new(), String::new());
     }
     // (code, lat, lon) 都道府県中心
     const PREF: [(&str, f64, f64); 47] = [
@@ -381,7 +383,7 @@ fn alerta_jma(lat_s: &str, lon_s: &str) -> String {
         let d = |p: &(&str, f64, f64)| (lat - p.1).powi(2) + ((lon - p.2) * 0.82).powi(2);
         d(a).partial_cmp(&d(b)).unwrap_or(std::cmp::Ordering::Equal)
     }).map(|p| p.0).unwrap_or("");
-    let Some(b) = rede::get("www.data.jma.go.jp", "/developer/xml/feed/extra.xml", "WacOSWeather/1.0", 4 * 1024 * 1024) else { return String::new() };
+    let Some(b) = rede::get("www.data.jma.go.jp", "/developer/xml/feed/extra.xml", "WacOSWeather/1.0", 4 * 1024 * 1024) else { return (String::new(), String::new()) };
     let feed = String::from_utf8_lossy(&b);
     let needle = format!("VPWW53_{code}.xml");
     for entry in feed.split("<entry>") {
@@ -400,11 +402,53 @@ fn alerta_jma(lat_s: &str, lon_s: &str) -> String {
         }
         let txt = txt.trim().to_string();
         if txt.contains("解除") && txt.chars().count() < 40 {
-            return String::new();
+            return (String::new(), String::new());
         }
-        return txt;
+        // titulo como no app (ex.: 雷注意報): nomes de Kind do XML detalhado do entry
+        let mut nomes: Vec<String> = Vec::new();
+        if let Some(hs) = entry.find("href=\"https://www.data.jma.go.jp") {
+            let rest = &entry[hs + 6..];
+            if let Some(he) = rest.find('"') {
+                let url = &rest[..he];
+                let path = url.trim_start_matches("https://www.data.jma.go.jp");
+                if let Some(xb) = rede::get("www.data.jma.go.jp", path, "WacOSWeather/1.0", 2 * 1024 * 1024) {
+                    let x = String::from_utf8_lossy(&xb);
+                    for part in x.split("<Name>").skip(1) {
+                        if let Some(e) = part.find("</Name>") {
+                            let nome = &part[..e];
+                            if (nome.ends_with("警報") || nome.ends_with("注意報")) && !nomes.iter().any(|n| n == nome) {
+                                nomes.push(nome.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return (nomes.join("・"), txt);
     }
-    String::new()
+    (String::new(), String::new())
+}
+
+/// media climatologica da maxima de hoje: arquivo Open-Meteo 2016-2025, mesmo dia do ano +-7 dias
+fn media_maxima(lat: &str, lon: &str, hoje_t: f64, off: i64) -> f32 {
+    let path = format!("/v1/archive?latitude={lat}&longitude={lon}&start_date=2016-01-01&end_date=2025-12-31&daily=temperature_2m_max&timezone=auto&timeformat=unixtime");
+    let Some(b) = rede::get("archive-api.open-meteo.com", &path, "SequoiaClima/1.0", 1024 * 1024) else { return 0.0 };
+    let j = String::from_utf8_lossy(&b);
+    let daily = section(&j, "daily");
+    let times = array(&daily, "time");
+    let maxs = array(&daily, "temperature_2m_max");
+    let doy = |t: f64| -> i64 { (((t as i64 + off).div_euclid(86400) as f64) % 365.2425) as i64 };
+    let alvo = doy(hoje_t);
+    let mut soma = 0.0f64;
+    let mut n = 0usize;
+    for (t, v) in times.iter().zip(maxs.iter()) {
+        let d = (doy(*t) - alvo).abs();
+        if (d <= 7 || d >= 358) && v.is_finite() {
+            soma += v;
+            n += 1;
+        }
+    }
+    if n >= 30 { (soma / n as f64) as f32 } else { 0.0 }
 }
 
 fn fetch(i: usize) {
@@ -427,8 +471,10 @@ fn fetch(i: usize) {
             let ac = section(&j, "current");
             Some((number(&ac, "us_aqi"), number(&ac, "pm2_5")))
         });
+        let (av_lat, av_lon) = (lat.clone(), lon.clone());
+        let av = std::thread::spawn(move || -> f32 { media_maxima(&av_lat, &av_lon, now_unix(), 9 * 3600) });
         let (jm_lat, jm_lon) = (lat.clone(), lon.clone());
-        let jm = std::thread::spawn(move || -> String { alerta_jma(&jm_lat, &jm_lon) });
+        let jm = std::thread::spawn(move || -> (String, String) { alerta_jma(&jm_lat, &jm_lon) });
         let path = format!(
             "/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m&hourly=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation_probability,precipitation,weather_code,cloud_cover,visibility,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index,is_day,dew_point_2m,pressure_msl&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant&minutely_15=precipitation,precipitation_probability&past_hours=24&forecast_minutely_15=240&timezone=auto&forecast_days=10&timeformat=unixtime"
         );
@@ -457,11 +503,18 @@ fn fetch(i: usize) {
             }
         };
         if w.ok {
-            if let Ok(al) = jm.join() {
+            if let Ok((titulo, al)) = jm.join() {
+                w.alerta_titulo = titulo;
                 w.alerta = al;
             }
             // conteudo aparece assim que a previsao chega; o AQ completa no segundo envio
             postar_wx(w.clone());
+            if let Ok(avg) = av.join() {
+                if avg != 0.0 {
+                    w.avg_hi = avg;
+                    postar_wx(w.clone());
+                }
+            }
             if let Ok(Some((v, pm))) = aq.join() {
                 if v.is_finite() {
                     w.aqi = v as f32;
@@ -476,6 +529,7 @@ fn fetch(i: usize) {
             }
         } else {
             let _ = jm.join();
+            let _ = av.join();
             let _ = aq.join();
             postar_wx(w);
         }
@@ -2131,6 +2185,18 @@ extern "system" fn proc_(h: HWND, m: u32, w_: WPARAM, l: LPARAM) -> LRESULT {
                                 a().detalhe_hora = None;
                                 a().pop_scroll = 0.0;
                                 a().g_pop_tile = Some(ht.r);
+                                invalidate();
+                            }
+                        }
+                        60 => {
+                            if m == WM_LBUTTONDOWN {
+                                set_app_setting("barra_clima", "1");
+                                invalidate();
+                            }
+                        }
+                        61 => {
+                            if m == WM_LBUTTONDOWN {
+                                set_app_setting("clima_barra_promo", "0");
                                 invalidate();
                             }
                         }
