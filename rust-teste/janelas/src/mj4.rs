@@ -781,7 +781,7 @@ struct GanchoChromium {
     func: u32,
     sig: [u8; 16],
 }
-const G_GANCHOS: [GanchoChromium; 15] = [
+const G_GANCHOS: [GanchoChromium; 16] = [
     // Helium 0.23.1.1 (Chromium 159.0.8154.58), informado no PR #347.
     GanchoChromium { dll: "chrome.dll", vt: 0x10144848, slot: 123, func: 0x34af9c0, sig: [0x48, 0x89, 0xd0, 0x0f, 0x57, 0xc0, 0x0f, 0x11, 0x42, 0x20, 0x0f, 0x11, 0x42, 0x10, 0x0f, 0x10] },
     // Chrome 157.0.8103.79 (chrome.dll.pdb 57DD8BAFFD89996F4C4C44205044422E1): vftable 0x100845a0, slot 123
@@ -812,6 +812,10 @@ const G_GANCHOS: [GanchoChromium; 15] = [
     // 16 bytes (0x376a880) e um único ponteiro para ela (0x108871c8), precedido de 123 ponteiros de código: slot 123
     // da tabela de 144 entradas que começa em 0x10886df0
     GanchoChromium { dll: "chrome.dll", vt: 0x10886df0, slot: 123, func: 0x376a880, sig: [0x48, 0x89, 0xd0, 0x0f, 0x57, 0xc0, 0x0f, 0x11, 0x42, 0x20, 0x0f, 0x11, 0x42, 0x10, 0x0f, 0x10] },
+    // Chrome 159.0.8154.110 (20/12/2026), medido como as anteriores no arquivo do disco: uma única função com os
+    // 16 bytes (0x37895c0) e um único ponteiro para ela (0x108a16d0), precedido de 123 ponteiros de código: slot 123
+    // da tabela que começa em 0x108a12f8
+    GanchoChromium { dll: "chrome.dll", vt: 0x108a12f8, slot: 123, func: 0x37895c0, sig: [0x48, 0x89, 0xd0, 0x0f, 0x57, 0xc0, 0x0f, 0x11, 0x42, 0x20, 0x0f, 0x11, 0x42, 0x10, 0x0f, 0x10] },
     // Edge 159.0.4402.55 (14/12/2026): o msedge.dll não tem a função com os 16 bytes do Chrome (0 ocorrências). A
     // família do BrowserFrameView tem várias tabelas de ~183 entradas quase iguais (206/219 iguais entre a primeira
     // e a segunda abaixo); na ranhura 159 de todas fica uma função que zera os parâmetros. Na primeira (a derivada,
