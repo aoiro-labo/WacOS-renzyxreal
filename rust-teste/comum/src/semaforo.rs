@@ -138,7 +138,7 @@ pub fn faixa_esq() -> f32 {
     if direita() {
         0.0
     } else {
-        faixa_botoes(26.0, 23.0, 7.0)
+        faixa_botoes(26.0, 20.0, 6.0)
     }
 }
 

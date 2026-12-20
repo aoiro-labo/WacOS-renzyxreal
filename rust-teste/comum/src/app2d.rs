@@ -426,7 +426,7 @@ fn luz_no_cliente(h: HWND, l: LPARAM) -> i32 {
         let _ = GetClientRect(h, &mut rc);
         let cw = rc.right as f32 / dpi;
         for k in 0..3 {
-            let cx = semaforo::luz_x(k, cw, 26.0, 23.0);
+            let cx = semaforo::luz_x(k, cw, 26.0, 20.0);
             let (dx, dy) = (x - cx, y - 26.0);
             if dx * dx + dy * dy <= 100.0 {
                 return k;
@@ -1449,16 +1449,16 @@ unsafe fn desenhar_luzes(rt: &ID2D1RenderTarget, br: &ID2D1SolidColorBrush, cw: 
     let aceso = ativo() || s().luz_hover >= 0;
     let glyphs = s().luz_hover >= 0 || s().luz_press >= 0;
     for k in 0..3usize {
-        let x = semaforo::luz_x(k as i32, cw, 26.0, 23.0);
+        let x = semaforo::luz_x(k as i32, cw, 26.0, 20.0);
         let p = pt(x, 26.0);
         if aceso && semaforo::aqua() {
-            semaforo::draw_mac27(rt, k, p, 7.0, if dark { 0.14 } else { 0.0 });
+            semaforo::draw_mac27(rt, k, p, 6.0, if dark { 0.14 } else { 0.0 });
         } else {
             br.SetColor(&lz.face(aceso, k));
-            rt.FillEllipse(&ell(p, 7.0, 7.0), br);
-            semaforo::gloss(rt, p, 7.0, br);
+            rt.FillEllipse(&ell(p, 6.0, 6.0), br);
+            semaforo::gloss(rt, p, 6.0, br);
             br.SetColor(&lz.aro(aceso, k));
-            rt.DrawEllipse(&ell(p, 6.75, 6.75), br, 0.5, None);
+            rt.DrawEllipse(&ell(p, 5.75, 5.75), br, 0.5, None);
         }
         if glyphs {
             br.SetColor(&if aceso && semaforo::aqua() { col(0.1, 0.06, 0.04, 0.72) } else { lz.glyph[k] });

@@ -2978,10 +2978,10 @@ fn main() {
         ("cardbig", f(18.0, me, C, false, None)),
         ("rowr", f(16.0, me, T, false, None)),
         ("emojismall", emoji),
-        ("side", f(15.0, sb_, L, false, None)),
+        ("side", f(12.0, sb_, L, false, None)),
         ("listname", f(15.0, me, L, false, None)),
         ("listreg", f(13.0, me, L, false, None)),
-        ("sidetemp", f(30.0, DWRITE_FONT_WEIGHT_LIGHT, T, false, Some(&disp))),
+        ("sidetemp", f(30.0, DWRITE_FONT_WEIGHT_NORMAL, T, false, Some(&disp))),
         ("icon", f(16.0, DWRITE_FONT_WEIGHT_NORMAL, C, false, Some(&ic))),
         ("cityg", f(24.0, DWRITE_FONT_WEIGHT_NORMAL, C, false, Some(&disp))),
         ("tempg", f(60.0, DWRITE_FONT_WEIGHT_NORMAL, C, false, Some(&disp))),
@@ -2995,15 +2995,15 @@ fn main() {
         ("cardg", f(14.0, sb_, C, false, None)),
         ("labelg", f(11.0, sb_, C, false, None)),
         ("hdrg", f(10.0, sb_, L, false, None)),
-        ("summary", f(11.0, me, L, false, None)),
+        ("summary", f(11.0, DWRITE_FONT_WEIGHT_NORMAL, L, false, None)),
         ("hourt", f(11.0, sb_, C, false, None)),
         ("hourv", f(15.0, sb_, C, false, None)),
         ("hourp", f(11.0, sb_, C, false, None)),
         ("bigval", f(26.0, DWRITE_FONT_WEIGHT_NORMAL, L, false, Some(&disp))),
         ("bigvalr", f(26.0, DWRITE_FONT_WEIGHT_NORMAL, T, false, Some(&disp))),
-        ("solbig", f(29.3, DWRITE_FONT_WEIGHT_NORMAL, L, false, Some(&disp))),
-        ("cmpval", f(18.0, sb_, C, false, Some(&disp))),
-        ("pressval", f(17.8, sb_, C, false, Some(&disp))),
+        ("solbig", f(25.0, DWRITE_FONT_WEIGHT_NORMAL, L, false, Some(&disp))),
+        ("cmpval", f(15.0, sb_, C, false, Some(&disp))),
+        ("pressval", f(15.0, me, C, false, Some(&disp))),
         ("cmpunit", f(12.0, sb_, C, false, None)),
         ("cmpms", f(10.5, sb_, C, false, None)),
         ("pressunit", f(12.0, sb_, C, false, None)),
@@ -3012,27 +3012,59 @@ fn main() {
         ("gustlbl", f(12.0, me, L, false, None)),
         ("sub", f(13.0, sb_, L, false, None)),
         ("desc", {
-            let d = f(12.0, me, L, true, None);
+            let d = f(11.0, DWRITE_FONT_WEIGHT_NORMAL, L, true, None);
             unsafe {
                 let _ = d.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+                let _ = d.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, 13.0, 10.0);
             }
             d
         }),
+        ("aqival", f(14.0, sb_, L, false, None)),
+        ("aqidesc", {
+            let d = f(10.0, DWRITE_FONT_WEIGHT_NORMAL, L, true, None);
+            unsafe {
+                let _ = d.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+                let _ = d.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, 13.0, 9.0);
+            }
+            d
+        }),
+        ("sidecond", f(10.0, DWRITE_FONT_WEIGHT_NORMAL, L, false, None)),
+        ("sidehl", f(10.0, DWRITE_FONT_WEIGHT_NORMAL, T, false, None)),
+        ("hilonum", f(40.0, DWRITE_FONT_WEIGHT_NORMAL, L, false, Some(&disp))),
+        ("hilolab", f(11.0, sb_, C, false, None)),
+        ("sidehilonum", f(26.0, DWRITE_FONT_WEIGHT_NORMAL, L, false, Some(&disp))),
+        ("sidehilolab", f(9.0, sb_, C, false, None)),
+        ("rowlo", f(15.0, DWRITE_FONT_WEIGHT_NORMAL, T, false, None)),
+        ("rowhi", f(15.0, sb_, T, false, None)),
+        ("promotitle", {
+            let d = f(15.0, sb_, L, true, None);
+            unsafe { let _ = d.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR); }
+            d
+        }),
+        ("promobody", {
+            let d = f(10.0, DWRITE_FONT_WEIGHT_NORMAL, L, true, None);
+            unsafe {
+                let _ = d.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
+                let _ = d.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, 13.0, 9.0);
+            }
+            d
+        }),
+        ("promobtn", f(12.0, sb_, C, false, None)),
         ("dayname", f(13.0, sb_, L, false, None)),
         ("metric", f(11.5, me, L, false, None)),
         ("metricr", f(11.5, me, T, false, None)),
         ("metric_sb", f(12.5, sb_, L, false, None)),
         ("metric_sb_l", f(13.0, sb_, L, false, None)),
-        ("smallr", f(11.5, me, T, false, None)),
-        ("tiny", f(10.5, sb_, C, false, None)),
+        ("smallr", f(10.0, DWRITE_FONT_WEIGHT_NORMAL, T, false, None)),
+        ("tiny", f(10.0, sb_, C, false, None)),
         ("tiny_l", f(10.5, me, L, false, None)),
         ("tiny_r", f(10.5, me, T, false, None)),
         ("legend", f(12.0, sb_, L, false, None)),
         ("pin", f(13.0, sb_, C, false, Some(&disp))),
         ("maplbl", f(12.0, sb_, C, false, None)),
         ("attr", f(9.5, me, T, false, None)),
-        ("sidesub", f(11.5, me, L, false, None)),
-        ("sidetemp2", f(28.0, DWRITE_FONT_WEIGHT_LIGHT, T, false, Some(&disp))),
+        ("sidesub", f(11.0, DWRITE_FONT_WEIGHT_NORMAL, L, false, None)),
+        ("sidetemp2", f(30.0, DWRITE_FONT_WEIGHT_NORMAL, T, false, Some(&disp))),
         ("pop_header_l", f(13.5, sb_, L, false, None)),
         ("pop_week", f(11.5, me, C, false, None)),
         ("pop_wdnum", f(15.0, sb_, C, false, None)),
@@ -3043,8 +3075,8 @@ fn main() {
         ("pop_hl", f(11.5, me, L, false, None)),
         ("pop_caption", f(11.0, me, L, false, None)),
         ("pop_captionc", f(11.0, me, C, false, None)),
-        ("pop_axisr", f(10.5, me, L, false, None)),
-        ("pop_axisc", f(10.5, me, C, false, None)),
+        ("pop_axisr", f(10.0, sb_, L, false, None)),
+        ("pop_axisc", f(10.0, sb_, C, false, None)),
         ("pop_mark", f(10.0, sb_, C, false, None)),
         ("pop_sect", f(15.0, sb_, L, false, None)),
         ("pop_h2", f(19.0, sb_, L, false, None)),

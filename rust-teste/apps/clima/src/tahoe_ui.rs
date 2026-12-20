@@ -45,6 +45,55 @@ fn accent() -> Cor {
     }
 }
 
+/// Temperatura com a unidade (18°C), como no cabecalho e nos cartoes laterais do Tahoe
+fn graus_u(v: f32) -> String {
+    format!("{}{}", graus(v), if unidade_f() { "F" } else { "C" })
+}
+
+/// Maxima/minima do Tahoe: rotulo pequeno empilhado (最高/最低 na vertical) + numero grande, sem dois-pontos.
+/// Devolve a largura total; desenha centrado em cx (ou encostado a direita se cx for a borda direita e right=true).
+fn hilo_stacked(cx: f32, y_top: f32, hi: f32, lo: f32, num: &str, lab: &str, col: Cor, right: bool) -> f32 {
+    let (hl, ll) = if is_ja_ui() {
+        ("最高", "最低")
+    } else if comum::idioma::en() {
+        ("H", "L")
+    } else {
+        ("Máx", "Mín")
+    };
+    let nh = format!("{}", tf_(hi).round() as i32);
+    let nl = format!("{}", tf_(lo).round() as i32);
+    let lab_w = 13.0f32;
+    let gap_lab = 3.0f32;
+    let gap_grp = 14.0f32;
+    let wh = lab_w + gap_lab + text_w(tf(num), &nh);
+    let wl = lab_w + gap_lab + text_w(tf(num), &nl);
+    let total = wh + gap_grp + wl;
+    let mut x = if right { cx - total } else { cx - total * 0.5 };
+    for (label, n, wgrp) in [(hl, &nh, wh), (ll, &nl, wl)] {
+        // rotulo empilhado: um caractere por linha (ja), centrado na altura do numero
+        let chars: Vec<char> = label.chars().collect();
+        let lh = if num == "hilonum" { 13.0 } else { 10.5 };
+        let lab_h = lh * chars.len() as f32;
+        let num_h = if num == "hilonum" { 40.0 } else { 26.0 };
+        let ly = y_top + (num_h - lab_h) * 0.5;
+        for (i, ch) in chars.iter().enumerate() {
+            text(&ch.to_string(), tf(lab), rf(x, ly + i as f32 * lh, x + lab_w, ly + (i + 1) as f32 * lh + 2.0), col);
+        }
+        text(n, tf(num), rf(x + lab_w + gap_lab, y_top, x + wgrp + 4.0, y_top + num_h + 6.0), col);
+        x += wgrp + gap_grp;
+    }
+    total
+}
+
+/// Altura/passo dos cartoes de cidade por geracao (Tahoe 90/103 medido; Ventura 60)
+fn side_card_h() -> (f32, f32) {
+    match tema_atual() {
+        comum::tema::Tema::Tahoe | comum::tema::Tema::GoldenGate => (90.0, 103.0),
+        comum::tema::Tema::Leopard => (60.0, 68.0),
+        comum::tema::Tema::Sequoia => (72.0, 78.0),
+    }
+}
+
 // ---------------------------------------------------------------- geometria / desenho base
 
 unsafe fn fill_poly(pts: &[Ponto], c: Cor) {
@@ -170,7 +219,16 @@ fn tile_surface(r: RectF) -> (Cor, Cor, Cor) {
     let sun = (110.0, 1136.0 - 1078.0);
     let cx = (r.left + r.right) * 0.5 - area.left;
     let xd = (cx - x0rel) / s;
-    let sample = |yy: f32| -> Cor { calib_tile(scene.backdrop_at(day, xd, (yy - area.top) / s, sun)) };
+    let sample = |yy: f32| -> Cor {
+        let c = calib_tile(scene.backdrop_at(day, xd, (yy - area.top) / s, sun));
+        if pop_azul() {
+            // Tahoe: o tile e mais escuro que o fundo (medido #425269 sobre fundo mais claro);
+            // a receita Ventura deixava o tile mais claro que o ceu (明暗逆)
+            col(c.r * 0.72, c.g * 0.75, c.b * 0.86, 1.0)
+        } else {
+            c
+        }
+    };
     (sample(r.top), sample((r.top + r.bottom) * 0.5), sample(r.bottom))
 }
 
@@ -288,10 +346,11 @@ unsafe fn hdr_icon(kind: &str, cx: f32, cy: f32, c: Cor) {
 }
 
 fn card_title(r: RectF, icon: &str, title: &str) {
+    // titulo secundario bem apagado (medido #748396 sobre o tile Tahoe; antes #DBDFE2)
     unsafe {
-        hdr_icon(icon, r.left + 16.0, r.top + 18.0, w_(0.72));
+        hdr_icon(icon, r.left + 16.0, r.top + 18.0, w_(0.38));
     }
-    text(title, tf("hdrg"), rf(r.left + 26.0, r.top + 8.0, r.right - 10.0, r.top + 26.0), w_(0.78));
+    text(title, tf("hdrg"), rf(r.left + 26.0, r.top + 8.0, r.right - 10.0, r.top + 26.0), w_(0.40));
 }
 
 // ---------------------------------------------------------------- glifos do tempo (simbolos multicor)
@@ -767,7 +826,8 @@ fn sidebar_card(i: usize, r: RectF, dark: bool, text_c: Cor, gray: Cor, photo: &
     let tc = if p.wx.ok { white } else { text_c };
     let td = if p.wx.ok { dim } else { gray };
     let title = if i == 0 { tr("Meu Local") } else { p.name.clone() };
-    text(&title, tf("side"), rf(r.left + 12.0, r.top + 7.0, r.right - 86.0, r.top + 26.0), tc);
+    let azul = pop_azul();
+    text(&title, tf("side"), rf(r.left + 12.0, r.top + 9.0, r.right - 92.0, r.top + 27.0), tc);
     let sub = if i == 0 {
         p.name.clone()
     } else if p.wx.ok {
@@ -776,14 +836,20 @@ fn sidebar_card(i: usize, r: RectF, dark: bool, text_c: Cor, gray: Cor, photo: &
         String::new()
     };
     if !sub.is_empty() {
-        text(&sub, tf("sidesub"), rf(r.left + 12.0, r.top + 26.0, r.right - 86.0, r.top + 42.0), td);
+        text(&sub, tf("sidesub"), rf(r.left + 12.0, r.top + 27.0, r.right - 92.0, r.top + 43.0), td);
     }
     if p.wx.ok {
-        text(&graus(p.wx.temp), tf("sidetemp2"), rf(r.right - 86.0, r.top + 2.0, r.right - 12.0, r.top + 42.0), white);
-        text(&cond_text_dia(p.wx.code, p.wx.day), tf("small"), rf(r.left + 12.0, r.bottom - 24.0, r.right - 108.0, r.bottom - 6.0), dim);
+        let temp = if azul { graus_u(p.wx.temp) } else { graus(p.wx.temp) };
+        text(&temp, tf("sidetemp2"), rf(r.right - 96.0, r.top + 6.0, r.right - 12.0, r.top + 44.0), white);
+        text(&cond_text_dia(p.wx.code, p.wx.day), tf("sidecond"), rf(r.left + 12.0, r.bottom - 24.0, r.right - 118.0, r.bottom - 7.0), dim);
         if let Some(d0) = p.wx.days.first() {
-            let hl = cf!(tr("Máx.: %d°  Mín.: %d°"), tf_(d0.hi).round() as i32, tf_(d0.lo).round() as i32);
-            text(&hl, tf("smallr"), rf(r.right - 112.0, r.bottom - 24.0, r.right - 12.0, r.bottom - 6.0), dim);
+            if azul {
+                // Tahoe: rotulo empilhado + numero grande (sem dois-pontos), encostado a direita
+                hilo_stacked(r.right - 12.0, r.bottom - 38.0, d0.hi, d0.lo, "sidehilonum", "sidehilolab", white, true);
+            } else {
+                let hl = cf!(tr("Máx.: %d°  Mín.: %d°"), tf_(d0.hi).round() as i32, tf_(d0.lo).round() as i32);
+                text(&hl, tf("sidehl"), rf(r.right - 112.0, r.bottom - 24.0, r.right - 12.0, r.bottom - 7.0), dim);
+            }
         }
     }
     hit(1, i as i32, r);
@@ -810,9 +876,13 @@ fn heading(key: &str) -> String {
             "MAPA" => "Map",
             "ALERTA" => "Severe Weather",
             "MEDIAS" => "Averages",
+            "HORARIO" => "Hourly Forecast",
             _ => return tr(key),
         }
         .to_string();
+    }
+    if key == "HORARIO" {
+        return if is_ja_ui() { "1時間ごとの天気予報".to_string() } else { tr("Previsão por hora") };
     }
     if key == "MEDIAS" {
         return if is_ja_ui() { "平均".to_string() } else { tr(key) };
@@ -831,21 +901,15 @@ fn header(l: f32, larg: f32, pl: &Place, sel: i32) {
     let meu = sel == 0;
     let wy = &pl.wx;
     if pop_azul() {
-        if meu {
-            text(&tr("Meu Local").to_uppercase(), tf("labelg"), rf(l, 64.0, l + larg, 80.0), w_(0.82));
-        }
-        let cy = if meu { 76.0 } else { 88.0 };
-        text(&pl.name, tf("cityg"), rf(l, cy, l + larg, cy + 26.0), wcol);
-        text(&format!(" {}", graus(wy.temp)), tf("tempg"), rf(l, 98.0, l + larg, 164.0), wcol);
-        text(&cond_text_dia(wy.code, wy.day), tf("condg"), rf(l, 156.0, l + larg, 176.0), wcol);
+        // Tahoe medido: cidade (glifo 78-100) -> temperatura com unidade (110-153) ->
+        // maxima/minima empilhadas com numero grande (168-198) -> condicao (202-214)
+        let _ = meu;
+        text(&pl.name, tf("cityg"), rf(l, 70.0, l + larg, 102.0), wcol);
+        text(&format!(" {}", graus_u(wy.temp)), tf("tempg"), rf(l, 100.0, l + larg, 162.0), wcol);
         if let Some(d0) = wy.days.first() {
-            text(
-                &cf!(tr("Máx.: %d°  Mín.: %d°"), tf_(d0.hi).round() as i32, tf_(d0.lo).round() as i32),
-                tf("condg"),
-                rf(l, 174.0, l + larg, 192.0),
-                wcol,
-            );
+            hilo_stacked(l + larg * 0.5, 162.0, d0.hi, d0.lo, "hilonum", "hilolab", wcol, false);
         }
+        text(&cond_text_dia(wy.code, wy.day), tf("condg"), rf(l, 200.0, l + larg, 220.0), wcol);
         return;
     }
     // Ventura medido: nome y77-97, temperatura y106-148, condicao y160-170, max/min y184-195,
@@ -869,9 +933,18 @@ fn header(l: f32, larg: f32, pl: &Place, sel: i32) {
 
 fn hourly_card(hc: RectF, wy: &Wx, now: f64) {
     glass_card(hc);
-    let hx = hc.left + 20.0;
-    text(&resumo(wy, now), tf("summary"), rf(hx, hc.top + 8.0, hc.right - 20.0, hc.top + 28.0), w_(0.96));
-    fill(rf(hx, hc.top + 36.0, hc.right - 20.0, hc.top + 36.6), w_(0.20), 0.0);
+    let azul = pop_azul();
+    if azul {
+        // Tahoe: titulo "1時間ごとの天気予報"; o resumo nao vai dentro do tile horario
+        // (fica no tile de precipitacao/alerta, como no app real)
+        card_title(hc, "clock", &heading("HORARIO"));
+    } else {
+        let hx = hc.left + 20.0;
+        text(&resumo(wy, now), tf("summary"), rf(hx, hc.top + 8.0, hc.right - 20.0, hc.top + 28.0), w_(0.96));
+        fill(rf(hx, hc.top + 36.0, hc.right - 20.0, hc.top + 36.6), w_(0.20), 0.0);
+    }
+    // faixas verticais medidas: Tahoe rotulo glifo +38..49, icone centro +80, % +97..107, temp +114..125
+    let (y_lab, y_ic, y_temp) = if azul { (34.0, 80.0, 110.0) } else { (43.0, 79.0, 96.0) };
 
     let view_l = hc.left + 10.0;
     let view_r = hc.right - 10.0;
@@ -906,7 +979,7 @@ fn hourly_card(hc: RectF, wy: &Wx, now: f64) {
     a().g_hourly = Some(hc);
     a().g_hourly_max = max_scroll;
     let off = a().h_scroll;
-    push_clip(rf(view_l, hc.top + 40.0, view_r, hc.bottom - 3.0));
+    push_clip(rf(view_l, hc.top + 30.0, view_r, hc.bottom - 3.0));
     let mut visto_hora = false;
     for (k, (t, idx, marker)) in cols.iter().enumerate() {
         let x = view_l + 6.0 - off + k as f32 * cw;
@@ -919,22 +992,25 @@ fn hourly_card(hc: RectF, wy: &Wx, now: f64) {
             visto_hora = true;
             let h = &wy.hours[*hi];
             let label = if first { tr("Agora") } else { hour_of(h.t, wy.off) };
-            text(&label, tf("hourt"), rf(x, hc.top + 43.0, x + cw, hc.top + 61.0), w_(0.96));
+            text(&label, tf("hourt"), rf(x, hc.top + y_lab, x + cw, hc.top + y_lab + 18.0), w_(0.96));
             unsafe {
-                weather_glyph(h.code, h.day, ccx, hc.top + 79.0, 26.0);
+                weather_glyph(h.code, h.day, ccx, hc.top + y_ic, 26.0);
             }
-            text(&graus(h.temp), tf("hourv"), rf(x, hc.top + 96.0, x + cw, hc.top + 116.0), rgb(255, 255, 255, 1.0));
+            if azul && h.prob >= 10.0 {
+                text(&format!("{}%", h.prob.round() as i32), tf("tiny"), rf(x, hc.top + 94.0, x + cw, hc.top + 108.0), rgb(69, 210, 255, 1.0));
+            }
+            text(&graus(h.temp), tf("hourv"), rf(x, hc.top + y_temp, x + cw, hc.top + y_temp + 20.0), rgb(255, 255, 255, 1.0));
         } else {
-            text(&hm_of(*t, wy.off), tf("hourt"), rf(x, hc.top + 43.0, x + cw, hc.top + 61.0), w_(0.96));
+            text(&hm_of(*t, wy.off), tf("hourt"), rf(x, hc.top + y_lab, x + cw, hc.top + y_lab + 18.0), w_(0.96));
             unsafe {
                 if *marker == 2 {
-                    sunrise_glyph(ccx, hc.top + 79.0, 26.0);
+                    sunrise_glyph(ccx, hc.top + y_ic, 26.0);
                 } else {
-                    sunset_glyph(ccx, hc.top + 79.0, 26.0);
+                    sunset_glyph(ccx, hc.top + y_ic, 26.0);
                 }
             }
             let lab = if *marker == 2 { tr("Nascer do sol") } else { tr("Pôr do sol") };
-            text(&lab, tf("hourp"), rf(x - 8.0, hc.top + 97.0, x + cw + 8.0, hc.top + 116.0), w_(0.86));
+            text(&lab, tf("hourp"), rf(x - 8.0, hc.top + y_temp + 1.0, x + cw + 8.0, hc.top + y_temp + 20.0), w_(0.86));
         }
     }
     pop_clip();
@@ -956,7 +1032,8 @@ fn card_diario(r: RectF, wy: &Wx, now: f64) {
     let lo_x1 = icon_cx + 42.0;
     let bx0 = lo_x1 + 8.0;
     let hi_x0 = r.right - 54.0;
-    let bx1 = (hi_x0 - 8.0).max(bx0 + 12.0);
+    // trilho medido: largura 100-110, altura 4 (antes 114x5)
+    let bx1 = (bx0 + 104.0).min(hi_x0 - 8.0).max(bx0 + 12.0);
     let top0 = r.top + 32.0;
     let rh = ((r.bottom - top0 - 4.0) / n as f32).max(26.0);
     for (k, d) in wy.days.iter().take(10).enumerate() {
@@ -972,20 +1049,20 @@ fn card_diario(r: RectF, wy: &Wx, now: f64) {
             weather_glyph(d.code, true, icon_cx, cy - 2.0, 21.0);
         }
         if d.prob >= 10.0 {
-            text(&format!("{}%", d.prob.round() as i32), tf("tiny"), rf(icon_cx - 18.0, cy + 8.0, icon_cx + 18.0, cy + 22.0), rgb(126, 216, 255, 1.0));
+            text(&format!("{}%", d.prob.round() as i32), tf("tiny"), rf(icon_cx - 18.0, cy + 8.0, icon_cx + 18.0, cy + 22.0), rgb(69, 210, 255, 1.0));
         }
-        text(&graus(d.lo), tf("rowr"), rf(lo_x1 - 42.0, cy - 14.0, lo_x1, cy + 14.0), w_(0.66));
+        text(&graus(d.lo), tf("rowlo"), rf(lo_x1 - 42.0, cy - 14.0, lo_x1, cy + 14.0), w_(0.66));
         let a_ = bx0 + (d.lo - lo) / span * (bx1 - bx0);
         let b_ = bx0 + (d.hi - lo) / span * (bx1 - bx0);
         let e = (a_ + 5.0).max(b_);
-        fill(rf(bx0, cy - 2.5, bx1, cy + 2.5), rgb(0, 0, 0, 0.16), 2.5);
-        grad_fill(rf(a_, cy - 2.5, e, cy + 2.5), temp_color(d.lo), temp_color(d.hi), pt(a_, cy), pt(e, cy), 2.5);
+        fill(rf(bx0, cy - 2.0, bx1, cy + 2.0), rgb(0, 0, 0, 0.16), 2.0);
+        grad_fill(rf(a_, cy - 2.0, e, cy + 2.0), temp_color(d.lo), temp_color(d.hi), pt(a_, cy), pt(e, cy), 2.0);
         if k == 0 && wy.temp >= lo && wy.temp <= hi {
             let px = bx0 + (wy.temp - lo) / span * (bx1 - bx0);
             circle(pt(px, cy), 3.6, rgb(0, 0, 0, 0.28), true, 0.0);
             circle(pt(px, cy), 2.7, rgb(255, 255, 255, 0.98), true, 0.0);
         }
-        text(&graus(d.hi), tf("rowr"), rf(hi_x0, cy - 14.0, r.right - 10.0, cy + 14.0), rgb(255, 255, 255, 1.0));
+        text(&graus(d.hi), tf("rowhi"), rf(hi_x0, cy - 14.0, r.right - 10.0, cy + 14.0), rgb(255, 255, 255, 1.0));
         hit(5, k as i32, row);
     }
     let _ = now;
@@ -1089,14 +1166,14 @@ fn card_ar(r: RectF, wy: &Wx) {
     card_title(r, "air", &heading("QUALIDADE DO AR"));
     let white = rgb(255, 255, 255, 1.0);
     if !wy.aqi_ok {
-        text("—", tf("bigval"), rf(r.left + 10.0, r.top + 18.0, r.right - 10.0, r.top + 46.0), white);
-        text(&tr("Sem dados de qualidade do ar agora."), tf("desc"), rf(r.left + 10.0, r.top + 56.0, r.right - 10.0, r.bottom - 8.0), w_(0.85));
+        text("—", tf("aqival"), rf(r.left + 10.0, r.top + 30.0, r.right - 10.0, r.top + 52.0), white);
+        text(&tr("Sem dados de qualidade do ar agora."), tf("aqidesc"), rf(r.left + 10.0, r.top + 74.0, r.right - 10.0, r.bottom - 8.0), w_(0.85));
         hit(32, 0, r);
         return;
     }
     let v = wy.aqi;
     // medido (Ventura): "58 - 中程度" numa linha; barra 284x4; ponto branco 3 px em AQI/500
-    text(&format!("{} - {}", v.round() as i32, aqi_cat(v)), tf("bigval"), rf(r.left + 10.0, r.top + 30.0, r.right - 10.0, r.top + 60.0), white);
+    text(&format!("{} - {}", v.round() as i32, aqi_cat(v)), tf("aqival"), rf(r.left + 10.0, r.top + 34.0, r.right - 10.0, r.top + 56.0), white);
     let bar = rf(r.left + 10.0, r.top + 64.0, r.right - 10.0, r.top + 68.0);
     grad_bar(
         bar,
@@ -1116,7 +1193,7 @@ fn card_ar(r: RectF, wy: &Wx) {
     if wy.pm25 > 0.0 {
         desc.push_str(&format!("\nPM2.5: {:.1} µg/m³", wy.pm25));
     }
-    text(&desc, tf("desc"), rf(r.left + 10.0, r.top + 74.0, r.right - 10.0, r.bottom - 4.0), w_(0.9));
+    text(&desc, tf("aqidesc"), rf(r.left + 10.0, r.top + 74.0, r.right - 10.0, r.bottom - 4.0), w_(0.9));
     hit(32, 0, r);
 }
 
@@ -2287,11 +2364,11 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
     }
     // corpo de vidro escuro (a cor base cinza da referencia nao combina com o WacOS; manter a forma)
     unsafe {
-        // Tahoe/Golden Gate (guia): vidro azul profundo rgb(17,60,100)->(8,36,116);
+        // Tahoe/Golden Gate: fundo quase preto #141517 medido (antes azul #113C64);
         // Sequoia/Ventura (guia): cinza neutro ~#646464
         let azul = pop_azul();
         let (g0, g1, g2, gl_a) = if azul {
-            (col(0.067, 0.235, 0.392, 0.955), col(0.067, 0.251, 0.420, 0.965), col(0.031, 0.141, 0.455, 0.972), 0.10)
+            (col(0.078, 0.082, 0.090, 0.97), col(0.078, 0.082, 0.090, 0.975), col(0.063, 0.067, 0.075, 0.98), 0.06)
         } else {
             (col(0.415, 0.415, 0.415, 0.965), col(0.392, 0.392, 0.392, 0.972), col(0.365, 0.365, 0.365, 0.976), 0.06)
         };
@@ -2305,7 +2382,7 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
             rt().FillRoundedRectangle(&rr(r, pop_r(), pop_r()), &gl);
         }
     }
-    stroke_rect(rf(r.left + 0.3, r.top + 0.3, r.right - 0.3, r.bottom - 0.3), if pop_azul() { rgb(190, 220, 255, 0.26) } else { rgb(255, 255, 255, 0.16) }, pop_r() - 0.3, 0.8);
+    stroke_rect(rf(r.left + 0.3, r.top + 0.3, r.right - 0.3, r.bottom - 0.3), rgb(255, 255, 255, 0.16), pop_r() - 0.3, 0.8);
     // bico no MEIO da aresta: protrusao 13pt, base 27.5pt, lados curvos
     // (arcos tangentes CoreUI: ponta r5.46, filete da base r7.8, contato +-12.71)
     let ar = 13.75f32;
@@ -2335,7 +2412,7 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
         let pbot = pt(r.left, r.bottom);
         let azul = pop_azul();
         let (g0, g1, g2, gl_a) = if azul {
-            (col(0.067, 0.235, 0.392, 0.955), col(0.067, 0.251, 0.420, 0.965), col(0.031, 0.141, 0.455, 0.972), 0.10)
+            (col(0.078, 0.082, 0.090, 0.97), col(0.078, 0.082, 0.090, 0.975), col(0.063, 0.067, 0.075, 0.98), 0.06)
         } else {
             (col(0.415, 0.415, 0.415, 0.965), col(0.392, 0.392, 0.392, 0.972), col(0.365, 0.365, 0.365, 0.976), 0.06)
         };
@@ -2346,7 +2423,7 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
             fill_poly_b(&tri, &gl);
         }
     }
-    strokes(&tri.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>(), if pop_azul() { rgb(190, 220, 255, 0.26) } else { rgb(255, 255, 255, 0.16) }, 0.8);
+    strokes(&tri.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>(), rgb(255, 255, 255, 0.16), 0.8);
     a().g_pop_rect = Some(r);
 
     // cabecalho: icone + titulo centralizados
@@ -2435,7 +2512,7 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
 /// desenha texto quebrado em linhas a partir de body_y (relativo ao topo do popover)
 fn pop_body_lines(r: RectF, body_y: f32, lines: &[String], alpha: f32) {
     for (i, ln) in lines.iter().enumerate() {
-        let y = r.top + body_y + i as f32 * 19.0;
+        let y = r.top + body_y + i as f32 * 16.4;
         text(ln, tf("pop_body"), rf(r.left + 20.0, y - 1.0, r.right - 16.0, y + 20.0), w_(alpha));
     }
 }
@@ -3865,7 +3942,7 @@ pub(super) fn paint_golden() {
         let painel = anim > 0.001;
         let sb = sb_w();
         let fora = (1.0 - anim) * (sb + 16.0);
-        let pr_painel = rf(8.0 - fora, 8.0, 8.0 + (sb - 12.0) - fora, sz.height - 8.0);
+        let pr_painel = rf(8.0 - fora, 8.0, 8.0 + sb - fora, sz.height - 8.0); // largura ideal Tahoe 272
         let sbg = if th {
             if painel { (pr_painel.right + 4.0 * anim).max(0.0) } else { 0.0 }
         } else if painel {
@@ -3901,9 +3978,13 @@ pub(super) fn paint_golden() {
                     comum::tahoe::set_panel(wnd(), pr, 18.0);
                     furar_painel_pr(pr, 18.0);
                     comum::tahoe::panel(rt(), br(), pr, 18.0, escuro);
+                    if escuro {
+                        // veu azul-acinzentado sobre o vidro (medido #252F3B translucido; antes neutro #323234)
+                        comum::squircle::fill(rt(), br(), pr, 18.0, rgb(37, 47, 59, 0.55));
+                    }
                 } else {
                     comum::tahoe::set_panel(wnd(), rf(0.0, 0.0, 0.0, 0.0), 0.0);
-                    comum::squircle::fill(rt(), br(), pr, 18.0, app2d::sidebar_inativa(escuro));
+                    comum::squircle::fill(rt(), br(), pr, 18.0, if escuro { rgb(37, 47, 59, 1.0) } else { app2d::sidebar_inativa(escuro) });
                     comum::squircle::stroke(
                         rt(),
                         br(),
@@ -3917,17 +3998,21 @@ pub(super) fn paint_golden() {
                 pr = side_backdrop(sb, sz.height, escuro);
             }
             let sy = if th { 8.0 } else { 0.0 };
-            let sx0 = if th { pr.left + 9.0 } else { 9.0 };
-            let sx1 = if th { pr.right - 8.0 } else { (sb - 8.0).max(sx0 + 60.0) };
+            let sx0 = if th { pr.left + 8.0 } else { 9.0 };
+            let sx1 = if th { pr.right - 12.0 } else { (sb - 8.0).max(sx0 + 60.0) }; // Tahoe: 252 de largura
             let clip_p = if th { rf(pr.left + 2.0, 0.0, pr.right - 2.0, sz.height) } else { rf(0.0, 0.0, sb, sz.height) };
             push_clip(clip_p);
             // busca (texto desenhado pelo app, sem o EDIT nativo); o botão + fica FORA do painel, ao lado do
             // botão da barra lateral, e só aparece quando um resultado da busca está em prévia
-            let sr = rf(sx0, 63.0 + sy, sx1, 97.0 + sy);
+            let sr = if th { rf(sx0, 53.0, sx1, 90.0) } else { rf(sx0, 63.0 + sy, sx1, 97.0 + sy) }; // Tahoe: altura 37
             if a().side {
                 a().g_search = Some(sr);
             }
             glass_field(sr, escuro);
+            if th && escuro {
+                // campo mais escuro que o painel (medido #20242D sobre #28313A)
+                fill(sr, rgb(16, 22, 30, 0.55), (sr.bottom - sr.top) / 2.0);
+            }
             let foco = a().search_foco;
             let rad_sr = (sr.bottom - sr.top) / 2.0;
             if foco {
@@ -3935,7 +4020,7 @@ pub(super) fn paint_golden() {
                 let ac = accent();
                 stroke_rect(inflate(sr, 1.5), col(ac.r, ac.g, ac.b, 0.55), rad_sr + 1.5, 2.5);
             }
-            icon_search(pt(sr.left + 18.0, sr.top + 17.0), gray, 0.9);
+            icon_search(pt(sr.left + 18.0, (sr.top + sr.bottom) * 0.5), gray, 0.9);
             if foco || !a().search.is_empty() {
                 let trr = rf(sr.left + 30.0, sr.top + 7.0, sr.right - if a().search.is_empty() { 10.0 } else { 30.0 }, sr.bottom - 7.0);
                 let ac = accent();
@@ -3967,14 +4052,14 @@ pub(super) fn paint_golden() {
                 hit(12, 0, rf(bcx - 14.0, sr.top, sr.right, sr.bottom));
             }
             hit(2, 0, sr);
-            let mut y = 108.0 + sy;
-            push_clip(rf(pr.left + 4.0, 104.0 + sy, pr.right - 4.0, sz.height));
+            let mut y = if th { 100.0 } else { 108.0 + sy };
+            push_clip(rf(pr.left + 4.0, if th { 96.0 } else { 104.0 + sy }, pr.right - 4.0, sz.height));
             if a().achados.is_empty() {
                 // convite da barra de menus (Tahoe medido): so enquanto barra_clima estiver desligado e sem dispensar
                 let promo = ajustes::ler_padrao();
                 if promo.get("barra_clima").map(String::as_str) != Some("1") && promo.get("clima_barra_promo").map(String::as_str) != Some("0") {
-                    let pr2 = rf(sx0, y, sx1, y + 118.0);
-                    fill(pr2, if escuro { w_(0.10) } else { rgb(255, 255, 255, 0.55) }, 14.0);
+                    let pr2 = rf(sx0, y, sx1, y + if th { 164.0 } else { 118.0 });
+                    fill(pr2, if escuro { rgb(16, 22, 30, 0.35) } else { rgb(255, 255, 255, 0.55) }, 14.0);
                     let (titulo, corpo, botao) = if is_ja_ui() {
                         ("\"天気\"をメニューバーに追加", "システム設定で今日の天気が常に画面の上部に表示されるようにできます。", "システム設定に移動")
                     } else if comum::idioma::en() {
@@ -3982,25 +4067,44 @@ pub(super) fn paint_golden() {
                     } else {
                         ("Adicionar \"Tempo\" a barra de menus", "Mostre o tempo de hoje no topo da tela o tempo todo nos Ajustes.", "Ir para Ajustes")
                     };
-                    text(titulo, tf("smallc"), rf(pr2.left + 12.0, pr2.top + 8.0, pr2.right - 30.0, pr2.top + 28.0), text_c);
-                    text(corpo, tf("desc"), rf(pr2.left + 12.0, pr2.top + 30.0, pr2.right - 12.0, pr2.top + 72.0), gray);
-                    let br2 = rf(pr2.left + 10.0, pr2.bottom - 38.0, pr2.right - 10.0, pr2.bottom - 10.0);
-                    fill(br2, accent(), 14.0);
-                    text(botao, tf("smallc"), br2, rgb(255, 255, 255, 1.0));
+                    if th {
+                        // icone de Ajustes (quadrado cinza + engrenagem) como no banner real
+                        let ic = rf(pr2.left + 16.0, pr2.top + 18.0, pr2.left + 60.0, pr2.top + 62.0);
+                        fill(ic, rgb(120, 124, 130, 1.0), 10.0);
+                        let (gcx, gcy) = ((ic.left + ic.right) * 0.5, (ic.top + ic.bottom) * 0.5);
+                        let mut teeth: Vec<(Ponto, Ponto)> = Vec::new();
+                        for k in 0..8 {
+                            let a = k as f32 * std::f32::consts::PI / 4.0;
+                            teeth.push((pt(gcx + a.cos() * 9.0, gcy + a.sin() * 9.0), pt(gcx + a.cos() * 14.0, gcy + a.sin() * 14.0)));
+                        }
+                        strokes(&teeth, rgb(235, 237, 240, 1.0), 4.0);
+                        circle(pt(gcx, gcy), 9.5, rgb(235, 237, 240, 1.0), false, 3.5);
+                        circle(pt(gcx, gcy), 3.5, rgb(120, 124, 130, 1.0), true, 0.0);
+                        text(titulo, tf("promotitle"), rf(pr2.left + 72.0, pr2.top + 16.0, pr2.right - 36.0, pr2.top + 62.0), text_c);
+                        text(corpo, tf("promobody"), rf(pr2.left + 72.0, pr2.top + 66.0, pr2.right - 16.0, pr2.top + 112.0), gray);
+                    } else {
+                        text(titulo, tf("smallc"), rf(pr2.left + 12.0, pr2.top + 8.0, pr2.right - 30.0, pr2.top + 28.0), text_c);
+                        text(corpo, tf("desc"), rf(pr2.left + 12.0, pr2.top + 30.0, pr2.right - 12.0, pr2.top + 72.0), gray);
+                    }
+                    let br2 = rf(pr2.left + 16.0, pr2.bottom - 46.0, pr2.right - 16.0, pr2.bottom - 14.0);
+                    fill(br2, accent(), 16.0);
+                    text(botao, tf("promobtn"), br2, rgb(255, 255, 255, 1.0));
                     hit(60, 0, br2);
-                    hit(61, 0, rf(pr2.right - 30.0, pr2.top + 4.0, pr2.right - 4.0, pr2.top + 30.0));
-                    text("×", tf("smallc"), rf(pr2.right - 30.0, pr2.top + 4.0, pr2.right - 4.0, pr2.top + 30.0), gray);
-                    y += 126.0;
+                    hit(61, 0, rf(pr2.right - 34.0, pr2.top + 10.0, pr2.right - 8.0, pr2.top + 36.0));
+                    circle(pt(pr2.right - 21.0, pr2.top + 23.0), 11.0, if escuro { w_(0.14) } else { rgb(0, 0, 0, 0.08) }, true, 0.0);
+                    text("×", tf("smallc"), rf(pr2.right - 34.0, pr2.top + 10.0, pr2.right - 8.0, pr2.top + 36.0), gray);
+                    y += if th { 178.0 } else { 126.0 };
                 }
+                let (card_h, card_pitch) = side_card_h();
                 for i in 0..a().places.len() {
-                    let base = rf(sx0, y, sx1, y + 72.0);
+                    let base = rf(sx0, y, sx1, y + card_h);
                     let aberto = a().swipe_aberto == Some(i as i32);
                     let arrastando = a().swipe_arrasto.as_ref().is_some_and(|p| p.0 == i as i32);
                     let off = if (aberto || arrastando) && a().places.len() > 1 { a().swipe_dx.clamp(-SWIPE_W, 0.0) } else { 0.0 };
                     if off < -2.0 {
                         // botao vermelho de apagar atras do cartao (como no deslize do Mac)
                         let bx = sx1 - 32.0;
-                        let by = y + 36.0;
+                        let by = y + card_h * 0.5;
                         let raio = 27.0;
                         circle(pt(bx, by), raio, rgb(255, 59, 48, 1.0), true, 0.0);
                         draw_trash(pt(bx, by));
@@ -4014,7 +4118,7 @@ pub(super) fn paint_golden() {
                     let mut ph = std::mem::take(&mut a().side_photos[i]);
                     sidebar_card(i, rf(base.left + off, base.top, base.right + off, base.bottom), escuro, text_c, gray, &mut ph);
                     a().side_photos[i] = ph;
-                    y += 78.0;
+                    y += card_pitch;
                 }
             } else {
                 lista(y, sx0, sx1, text_c, gray);
@@ -4086,9 +4190,9 @@ pub(super) fn paint_golden() {
         CARD_CLARO.store(wy.day || !wy.ok, std::sync::atomic::Ordering::Relaxed);
         // grade de tiles (guia): unidade 144x144, vao 16, raio 8 (Ventura) / 18 (Tahoe+).
         // Colunas pelo conteudo: <=663 = 2, 664-983 = 4, >=984 = 6 (max 6), centralizado, margem min 20.
-        // Ventura mediu o 1o tile (horario) em y=252; Tahoe/Golden Gate mantem 204.
-        let grid_top = if pop_azul() { 204.0f32 } else { 252.0f32 };
-        let gap = if pop_azul() { 11.0f32 } else { 16.0f32 };
+        // Ventura mediu o 1o tile (horario) em y=252; Tahoe/Golden Gate em 224 (cabecalho sem compressao).
+        let grid_top = if pop_azul() { 224.0f32 } else { 252.0f32 };
+        let gap = 16.0f32; // GridGeometry gutterWidth Solarium 16 (2 col=304, 4 col=624)
         let tile0 = 144.0f32;
         let main_x0 = sbg;
         let main_w = (sz.width - sbg).max(120.0);
