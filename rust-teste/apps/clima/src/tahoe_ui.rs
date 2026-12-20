@@ -2338,32 +2338,32 @@ fn pop_contour(r: RectF, rad: f32, side: PopSide, ax: f32, ay: f32, ar: f32, al:
             // centro do bico projetado na aresta
             let (cx, cy) = if *nx == 0.0 { (ax, a.y) } else { (a.x, ay) };
             // bico de 3 arcos tangentes (CoreUI): filete da base + arco da ponta + filete.
-            // Solarium: len 13, base 27.5, contato +-(halfW-1.04)=+-12.71,
-            // filete r=len*0.6=7.8 tangente a aresta no contato, ponta r=len*0.42=5.46
-            // com o topo em len (protrusao 13). Os circulos do filete e da ponta se
-            // intersectam no ponto de juncao dos arcos.
-            let (c0, c1, c2) = if al >= 12.0 { (0.08f32, 0.42f32, 0.6f32) } else { (0.0, 0.142, 0.769) };
-            let contact = ar - al * c0;
+            // Solarium: len 13, base 27.5, contato +-12.71, filete r=len*0.6=7.8,
+            // ponta r=len*0.42=5.46, topo em len (protrusao 13).
+            // O centro do filete fica em (ar-0.25, r_fillet), tangente a aresta junto
+            // a base; o perfil resultante p(v) (v=distancia ao centro) e p(8)=2.3,
+            // p(10)=0.8, p(12)=0.15, p(13)=0.02, compativel com o perfil medido
+            // (Ventura: 2.0 / 0.9 / 0.3 / ~0). A juncao filete-ponta e a tangente
+            // interna comum aos dois circulos (segmento curto), sem dobra do contorno:
+            // v cresce monotonicamente do topo para a base (sem forma de mamilo).
+            let (c1, c2) = if al >= 12.0 { (0.42f32, 0.6f32) } else { (0.142, 0.769) };
             let r_fillet = al * c2;
             let r_tip = al * c1;
+            let fx = ar - 0.25;
             let tip_c = (0.0f32, al - r_tip);
-            let mut local: Vec<(f32, f32)> = vec![(-ar, 0.0), (-contact, 0.0)];
-            // juncao filete/ponta: intersecao dos circulos (centro do filete em
-            // (-contact, r_fillet), tangente a aresta no contato)
-            let f_c = (-contact, r_fillet);
-            let d = ((tip_c.0 - f_c.0).powi(2) + (tip_c.1 - f_c.1).powi(2)).sqrt();
-            let join = if d < r_fillet + r_tip && d > (r_fillet - r_tip).abs() {
-                let a_ = (r_fillet * r_fillet - r_tip * r_tip + d * d) / (2.0 * d);
-                let h_ = (r_fillet * r_fillet - a_ * a_).max(0.0).sqrt();
-                let (ux, uy) = ((tip_c.0 - f_c.0) / d, (tip_c.1 - f_c.1) / d);
-                // intersecao superior (maior v)
-                let p1 = (f_c.0 + a_ * ux - h_ * uy, f_c.1 + a_ * uy + h_ * ux);
-                let p2 = (f_c.0 + a_ * ux + h_ * uy, f_c.1 + a_ * uy - h_ * ux);
-                if p1.1 > p2.1 { p1 } else { p2 }
-            } else {
-                // sem intersecao (legado): juncao no ponto medio dos centros projetado
-                ((f_c.0 + tip_c.0) * 0.5, al * 0.72)
-            };
+            let f_c = (fx, r_fillet);
+            // tangente interna: normal n com (F-T).n = r_fillet + r_tip, ny > 0
+            let (dx, dy) = (f_c.0 - tip_c.0, f_c.1 - tip_c.1);
+            let dist = (dx * dx + dy * dy).sqrt();
+            let a_ = ((r_fillet + r_tip) / dist).clamp(-1.0, 1.0);
+            let b_ = (1.0 - a_ * a_).max(0.0).sqrt();
+            let (ux, uy) = (dx / dist, dy / dist);
+            let n1 = (a_ * ux - b_ * uy, a_ * uy + b_ * ux);
+            let n2 = (a_ * ux + b_ * uy, a_ * uy - b_ * ux);
+            let n = if n1.1 > n2.1 { n1 } else { n2 };
+            let tip_join = (tip_c.0 + r_tip * n.0, tip_c.1 + r_tip * n.1);
+            let fil_join = (f_c.0 - r_fillet * n.0, f_c.1 - r_fillet * n.1);
+            let mut local: Vec<(f32, f32)> = vec![(-ar, 0.0), (-fx, 0.0)];
             let arc = |local: &mut Vec<(f32, f32)>, c: (f32, f32), r: f32, p_from: (f32, f32), p_to: (f32, f32), ccw: bool| {
                 let a0 = (p_from.1 - c.1).atan2(p_from.0 - c.0);
                 let mut a1 = (p_to.1 - c.1).atan2(p_to.0 - c.0);
@@ -2377,12 +2377,14 @@ fn pop_contour(r: RectF, rad: f32, side: PopSide, ax: f32, ay: f32, ar: f32, al:
                     local.push((c.0 + r * ang.cos(), c.1 + r * ang.sin()));
                 }
             };
-            // filete esquerdo: do contato (-contact,0) a juncao, sentido anti-horario
-            arc(&mut local, f_c, r_fillet, (-contact, 0.0), join, true);
-            // arco da ponta: da juncao esquerda a direita pelo topo (0, al)
-            arc(&mut local, tip_c, r_tip, join, (-join.0, join.1), false);
-            // filete direito: da juncao direita ao contato (contact, 0)
-            arc(&mut local, (contact, r_fillet), r_fillet, (-join.0, join.1), (contact, 0.0), true);
+            // filete esquerdo: do contato (-fx,0) a juncao espelhada
+            arc(&mut local, (-fx, r_fillet), r_fillet, (-fx, 0.0), (-fil_join.0, fil_join.1), true);
+            local.push((-tip_join.0, tip_join.1));
+            // arco da ponta: pelo topo (0, al)
+            arc(&mut local, tip_c, r_tip, (-tip_join.0, tip_join.1), tip_join, false);
+            local.push(fil_join);
+            // filete direito: da juncao ao contato (fx, 0)
+            arc(&mut local, f_c, r_fillet, fil_join, (fx, 0.0), true);
             local.push((ar, 0.0));
             for (u, v) in local {
                 pts.push(pt(cx + tx * u + *nx * v, cy + ty * u + *ny * v));
