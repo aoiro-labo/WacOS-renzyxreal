@@ -224,7 +224,7 @@ fn tile_surface(r: RectF) -> (Cor, Cor, Cor) {
         if pop_azul() {
             // Tahoe: o tile e mais escuro que o fundo (medido #425269 sobre fundo mais claro);
             // a receita Ventura deixava o tile mais claro que o ceu (明暗逆)
-            col(c.r * 0.72, c.g * 0.75, c.b * 0.86, 1.0)
+            col(c.r * 0.95, c.g * 0.97, c.b * 1.0, 1.0)
         } else {
             c
         }
@@ -277,13 +277,10 @@ fn card_droplets(r: RectF) {
         x ^= x >> 15;
         (x >> 8) as f32 / 16_777_216.0
     };
-    if h(0, 1) > 0.9 {
-        return;
-    }
     let w = (r.right - r.left).max(1.0);
     let hh = (r.bottom - r.top).max(1.0);
     // gotas na face inteira (Tahoe medido): lente pequena, densa perto do topo (y ~ u^2.2)
-    let n = ((w * hh) / 900.0).clamp(10.0, 90.0) as u32;
+    let n = ((w * hh) / 1080.0).clamp(10.0, 120.0) as u32;
     for i in 0..n {
         let cx = r.left + 6.0 + h(i, 3) * (w - 12.0).max(1.0);
         let u = h(i, 7);
@@ -299,18 +296,18 @@ fn card_droplets(r: RectF) {
     // respingo no topo (video gongoz): gotas caem na borda superior e abrem coroa; fase pelo relogio do ceu
     let secs = a().sky_started.map_or(0.0, |st| st.elapsed().as_secs_f32());
     if secs > 0.0 && !a().reduce_motion {
-        let m = (w / 90.0).clamp(2.0, 8.0) as u32;
+        let m = 2u32;
         for i in 0..m {
             let cx = r.left + 10.0 + h(i, 11) * (w - 20.0).max(1.0);
-            let ciclo = 0.55 + h(i, 12) * 0.5;
+            let ciclo = 0.65 + h(i, 12) * 0.25;
             let fase = ((secs / ciclo) + h(i, 13) * 7.0).fract();
-            if fase < 0.45 {
+            if fase < 0.35 {
                 // queda ate a borda
-                let fy = r.top - 14.0 + (fase / 0.45) * 14.0;
+                let fy = r.top - 14.0 + (fase / 0.35) * 14.0;
                 line(pt(cx, fy - 5.0), pt(cx, fy), rgb(215, 235, 250, 0.55), 1.1);
-            } else if fase < 0.75 {
+            } else if fase < 0.54 {
                 // coroa: arco achatado + dois respingos laterais subindo e caindo
-                let k = (fase - 0.45) / 0.30;
+                let k = (fase - 0.35) / 0.19;
                 let rw = 2.0 + k * 5.0;
                 let alpha = 0.55 * (1.0 - k);
                 for a in 0..5 {
@@ -2368,7 +2365,7 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
         // Sequoia/Ventura (guia): cinza neutro ~#646464
         let azul = pop_azul();
         let (g0, g1, g2, gl_a) = if azul {
-            (col(0.078, 0.082, 0.090, 0.97), col(0.078, 0.082, 0.090, 0.975), col(0.063, 0.067, 0.075, 0.98), 0.06)
+            (col(0.078, 0.082, 0.090, 1.0), col(0.078, 0.082, 0.090, 1.0), col(0.078, 0.082, 0.090, 1.0), 0.03)
         } else {
             (col(0.415, 0.415, 0.415, 0.965), col(0.392, 0.392, 0.392, 0.972), col(0.365, 0.365, 0.365, 0.976), 0.06)
         };
@@ -2412,7 +2409,7 @@ fn pop_begin(_sz: D2D_SIZE_F, wy: &Wx, ph: f32, icon: &str, title: &str, dk: i32
         let pbot = pt(r.left, r.bottom);
         let azul = pop_azul();
         let (g0, g1, g2, gl_a) = if azul {
-            (col(0.078, 0.082, 0.090, 0.97), col(0.078, 0.082, 0.090, 0.975), col(0.063, 0.067, 0.075, 0.98), 0.06)
+            (col(0.078, 0.082, 0.090, 1.0), col(0.078, 0.082, 0.090, 1.0), col(0.078, 0.082, 0.090, 1.0), 0.03)
         } else {
             (col(0.415, 0.415, 0.415, 0.965), col(0.392, 0.392, 0.392, 0.972), col(0.365, 0.365, 0.365, 0.976), 0.06)
         };
