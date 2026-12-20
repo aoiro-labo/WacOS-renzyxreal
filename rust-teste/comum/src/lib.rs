@@ -36,6 +36,7 @@ pub mod leopard;
 pub mod nomes;
 pub mod palavras; // atalhos de palavra-chave do Spotlight
 pub mod novoarq; // Novo Arquivo (issue #454)
+pub mod popover; // balao com bico comum (material do menu)
 pub mod pressao;
 pub mod rede;
 pub mod semaforo;
