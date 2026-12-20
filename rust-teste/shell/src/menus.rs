@@ -1361,8 +1361,11 @@ pub fn vidro_msg(m: u32, w_: WPARAM, l: LPARAM) -> Option<LRESULT> {
     unsafe {
         let mut c = [0u16; 32];
         let n = GetClassNameW(menu, &mut c);
-        if !IsWindow(menu).as_bool() || String::from_utf16_lossy(&c[..n.max(0) as usize]) != "MenuTahoePopup" {
-            return Some(LRESULT(0)); // só menus nossos
+        let classe = String::from_utf16_lossy(&c[..n.max(0) as usize]).to_string();
+        // menus de contexto nossos e o balao do Tempo (ClimaPopover: corpo
+        // dentro da margem da sombra, bico fora do vidro nesta etapa)
+        if !IsWindow(menu).as_bool() || (classe != "MenuTahoePopup" && classe != "ClimaPopover") {
+            return Some(LRESULT(0)); // só janelas nossas
         }
         let k = menu.0 as isize;
         if code == 0 {
@@ -1418,6 +1421,7 @@ pub fn vidro_msg(m: u32, w_: WPARAM, l: LPARAM) -> Option<LRESULT> {
         let lum = lum_atras(&r);
         backdrop::set_menu(v.back, v.w as f32, v.h as f32, &[backdrop::Piece { r: rf(0.0, 0.0, v.w as f32, v.h as f32), radius: v.radius as f32, ..Default::default() }], clear_menu_tint(v.dark, lum), 4.0);
         let _ = SetWindowPos(v.back, menu, r.left, r.top, v.w, v.h, SWP_NOACTIVATE | SWP_SHOWWINDOW); // logo atrás do menu
+        log!("vidro atras de {classe}: {}x{} margem {} raio {}", v.w, v.h, v.margin, v.radius);
         st.mv.insert(k, v);
         if st.mv_timer == 0 {
             st.mv_timer = SetTimer(None, 0, 50, Some(mv_tick)); // o fade é da Composição: aqui só faxina e a ordem
